@@ -1416,9 +1416,6 @@ html:has(#sheet[open] .remote-control) { overscroll-behavior-y: none; }
   transform: translate3d(0, var(--pet-walk-y, 0px), 0) rotate(var(--pet-walk-tilt, 0deg));
   will-change: transform;
 }
-.morai-pet.is-roaming .pet-tail {
-  animation-duration: 0.65s;
-}
 .morai-pet.is-roaming .pet-ear-l,
 .morai-pet.is-roaming .pet-ear-r {
   animation-duration: 1.8s;
@@ -1493,7 +1490,7 @@ html:has(#sheet[open] .remote-control) { overscroll-behavior-y: none; }
   pointer-events: none;
 }
 .pet-eye-happy, .pet-eye-sleep, .pet-fx-work, .pet-fx-wait, .pet-fx-happy, .pet-fx-sleep, .pet-fx-error { display: none; }
-.pet-body-group, .pet-tail, .pet-ear-l, .pet-ear-r, .pet-halo, .pet-hand-l, .pet-hand-r, .pet-jelly, .pet-hair-l, .pet-hair-r, .pet-ahoge, .pet-blink {
+.pet-body-group, .pet-ear-l, .pet-ear-r, .pet-halo, .pet-hand-l, .pet-hand-r, .pet-sprout, .pet-core, .pet-blink {
   transform-box: fill-box;
   transform-origin: center;
 }
@@ -1502,28 +1499,20 @@ html:has(#sheet[open] .remote-control) { overscroll-behavior-y: none; }
   transition: transform .08s linear;
 }
 .pet-blink { animation: petBlink 4.6s ease-in-out infinite; }
-.pet-hair-l { transform-origin: 85% 12%; animation: petHairSwayL 3.4s ease-in-out infinite; }
-.pet-hair-r { transform-origin: 15% 12%; animation: petHairSwayR 3.4s ease-in-out infinite; }
-.pet-ahoge { transform-origin: 40% 95%; animation: petAhoge 2.9s ease-in-out infinite; }
-.pet-tail { transform-origin: 18% 82%; animation: petTailWag 2.8s ease-in-out infinite; }
 .pet-ear-l { transform-origin: 70% 85%; animation: petEarTwitch 5.2s ease-in-out infinite; }
-.pet-ear-r { transform-origin: 30% 85%; animation: petEarTwitch 5.2s ease-in-out infinite 0.35s; }
+.pet-ear-r { transform-origin: 70% 85%; animation: petEarTwitch 5.2s ease-in-out infinite 0.35s; }
+.pet-sprout { transform-origin: 50% 100%; animation: petLeafSway 2.9s ease-in-out infinite; }
 .pet-halo { animation: petHaloPulse 2.6s ease-in-out infinite; }
 .morai-pet[data-state=idle] .pet-body-group,
 .morai-pet[data-state=idle] .pet-custom-stage,
 .pet-creator-preview[data-state=idle] svg { animation: petFloat 3s ease-in-out infinite; }
-.morai-pet[data-state=idle] .pet-jelly { animation: petJellyIdle 3.2s ease-in-out infinite; }
 .morai-pet[data-state=working] .pet-body-group,
 .morai-pet[data-state=working] .pet-custom-stage,
 .pet-creator-preview[data-state=working] svg { animation: petWork 0.55s ease-in-out infinite; }
-.morai-pet[data-state=working] .pet-tail { animation-duration: 0.7s; }
+.morai-pet[data-state=working] .pet-core { animation: petPower 1s ease-in-out infinite; }
 .morai-pet[data-state=working] .pet-hand-l { animation: petTypeL 0.36s ease-in-out infinite; }
 .morai-pet[data-state=working] .pet-hand-r { animation: petTypeR 0.36s ease-in-out infinite; }
 .morai-pet[data-state=working] .pet-fx-work { display: block; }
-.morai-pet[data-state=working] .pet-code-l1 { animation: petCodePulse 0.8s ease-in-out infinite; }
-.morai-pet[data-state=working] .pet-code-l2 { animation: petCodePulse 0.8s ease-in-out infinite 0.3s; }
-.morai-pet[data-state=working] .pet-spark-1 { animation: petFloat 1.1s ease-in-out infinite; }
-.morai-pet[data-state=working] .pet-spark-2 { animation: petFloat 1.1s ease-in-out infinite 0.45s; }
 .morai-pet[data-state=waiting] .pet-body-group,
 .morai-pet[data-state=waiting] .pet-custom-stage,
 .pet-creator-preview[data-state=waiting] svg { animation: petBounce 0.7s ease-in-out infinite; }
@@ -1531,7 +1520,8 @@ html:has(#sheet[open] .remote-control) { overscroll-behavior-y: none; }
 .morai-pet[data-state=happy] .pet-body-group,
 .morai-pet[data-state=happy] .pet-custom-stage,
 .pet-creator-preview[data-state=happy] svg { animation: petHappy 0.85s ease-in-out infinite; }
-.morai-pet[data-state=happy] .pet-tail { animation-duration: 0.55s; }
+.morai-pet[data-state=happy] .pet-hand-l,
+.morai-pet[data-state=happy] .pet-hand-r { animation: petCheer .85s ease-in-out infinite; }
 .morai-pet[data-state=happy] .pet-eye-normal { display: none; }
 .morai-pet[data-state=happy] .pet-eye-happy, .morai-pet[data-state=happy] .pet-fx-happy { display: block; }
 .morai-pet[data-state=happy] .pet-star-1 { animation: petTwinkle 0.9s ease-in-out infinite; }
@@ -1539,7 +1529,7 @@ html:has(#sheet[open] .remote-control) { overscroll-behavior-y: none; }
 .morai-pet[data-state=sleeping] .pet-body-group,
 .morai-pet[data-state=sleeping] .pet-custom-stage,
 .pet-creator-preview[data-state=sleeping] svg { animation: petFloat 4.5s ease-in-out infinite; }
-.morai-pet[data-state=sleeping] .pet-tail { animation-duration: 5.5s; }
+.morai-pet[data-state=sleeping] .pet-blink { animation: none; opacity: .72; }
 .morai-pet[data-state=sleeping] .pet-eye-normal { display: none; }
 .morai-pet[data-state=sleeping] .pet-eye-sleep, .morai-pet[data-state=sleeping] .pet-fx-sleep { display: block; }
 .morai-pet[data-state=sleeping] .pet-z1 { animation: petZFloat 2.4s ease-in-out infinite; }
@@ -1815,10 +1805,6 @@ html:has(#sheet[open] .remote-control) { overscroll-behavior-y: none; }
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(-4px); }
 }
-@keyframes petJellyIdle {
-  0%, 100% { transform: translateY(0) scale(1, 1); }
-  50% { transform: translateY(-3px) scale(1.04, 0.96); }
-}
 @keyframes petWork {
   0%, 100% { transform: translateY(0) rotate(0deg); }
   50% { transform: translateY(-3px) rotate(-2deg); }
@@ -1836,9 +1822,17 @@ html:has(#sheet[open] .remote-control) { overscroll-behavior-y: none; }
   25% { transform: translateX(-2.5px); }
   75% { transform: translateX(2.5px); }
 }
-@keyframes petTailWag {
-  0%, 100% { transform: rotate(-6deg); }
+@keyframes petLeafSway {
+  0%, 100% { transform: rotate(-9deg); }
   50% { transform: rotate(9deg); }
+}
+@keyframes petPower {
+  0%, 100% { opacity: .65; }
+  50% { transform: scale(1.32); }
+}
+@keyframes petCheer {
+  0%, 100% { transform: translateY(0) rotate(0); }
+  50% { transform: translate(-4px, -6px) rotate(-42deg); }
 }
 @keyframes petEarTwitch {
   0%, 86%, 100% { transform: rotate(0deg); }
@@ -1857,10 +1851,6 @@ html:has(#sheet[open] .remote-control) { overscroll-behavior-y: none; }
   0%, 100% { transform: translateY(-3.5px); }
   50% { transform: translateY(0); }
 }
-@keyframes petCodePulse {
-  0%, 100% { opacity: 0.45; }
-  50% { opacity: 1; }
-}
 @keyframes petTwinkle {
   0%, 100% { opacity: 0.45; transform: scale(0.85); }
   50% { opacity: 1; transform: scale(1.12); }
@@ -1873,17 +1863,9 @@ html:has(#sheet[open] .remote-control) { overscroll-behavior-y: none; }
   0%, 91%, 100% { transform: scaleY(1); }
   94%, 97% { transform: scaleY(0.08); }
 }
-@keyframes petHairSwayL {
-  0%, 100% { transform: rotate(-2.5deg); }
-  50% { transform: rotate(3.5deg); }
-}
-@keyframes petHairSwayR {
-  0%, 100% { transform: rotate(2.5deg); }
-  50% { transform: rotate(-3.5deg); }
-}
-@keyframes petAhoge {
-  0%, 100% { transform: rotate(-4deg); }
-  50% { transform: rotate(7deg); }
+
+@media (prefers-reduced-motion: reduce) {
+  .pet-robot * { animation: none !important; transition: none !important; }
 }
 
 /* Pet Studio Sheet (Gallery, Importer, SVG Creator) */

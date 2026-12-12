@@ -5,12 +5,20 @@ function element(tag, text = '', className = '') {
   return node;
 }
 
+// These IDs are saved in user preferences, including the Android overlay.
 export const BUILTIN_PETS = [
-  { id: 'slime', name: '果冻星灵', shortName: '果冻', subtitle: '极光水晶 · Q弹果冻特效', group: 'mascot' },
-  { id: 'momo', name: '星际小摩', shortName: '小摩', subtitle: '云端机甲精灵 · 霓虹表情屏', group: 'mascot' },
-  { id: 'cat', name: '奶油摩喵', shortName: '摩喵', subtitle: '软萌奶猫 · 摇尾巴铃铛', group: 'mascot' },
-  { id: 'shiba', name: '码农柴柴', shortName: '柴柴', subtitle: '元气柴犬 · 程序员眼镜', group: 'mascot' }
+  { id: 'slime', name: '星环', shortName: '星环', subtitle: '冰蓝光环 · 星光眼', group: 'mascot' },
+  { id: 'momo', name: '桃桃', shortName: '桃桃', subtitle: '蜜桃猫耳 · 弯弯笑眼', group: 'mascot' },
+  { id: 'cat', name: '青芽', shortName: '青芽', subtitle: '薄荷新芽 · 圆环眼', group: 'mascot' },
+  { id: 'shiba', name: '月兔', shortName: '月兔', subtitle: '月金长耳 · 琥珀眼', group: 'mascot' }
 ];
+
+const ROBOTS = {
+  slime: { crest: 'halo', shell: '#dde6ff', shade: '#626ba5', led: '#4af6ff', light: '#c3ffff' },
+  momo: { crest: 'ears', shell: '#ffaac3', shade: '#ae336b', led: '#ff6aa8', light: '#ffcfdf' },
+  cat: { crest: 'leaves', shell: '#77edb4', shade: '#187977', led: '#67ffc1', light: '#ccffe9' },
+  shiba: { crest: 'bunny', shell: '#ffcb70', shade: '#b6552c', led: '#ffca45', light: '#fff4af' }
+};
 
 function sharedFxOverlay() {
   return `
@@ -36,223 +44,131 @@ function sharedFxOverlay() {
   `;
 }
 
-function momoSvg() {
-  return `
-    <svg viewBox="0 0 96 96" class="pet-svg" aria-hidden="true">
-      <defs>
-        <linearGradient id="momoShell" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stop-color="#e0f2fe"/>
-          <stop offset="55%" stop-color="#93c5fd"/>
-          <stop offset="100%" stop-color="#6366f1"/>
-        </linearGradient>
-        <linearGradient id="momoVisor" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#0f172a"/>
-          <stop offset="100%" stop-color="#1e293b"/>
-        </linearGradient>
-        <radialGradient id="momoGlow" cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.7"/>
-          <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
-        </radialGradient>
-      </defs>
-      <ellipse cx="48" cy="83" rx="22" ry="4.8" fill="rgba(15,23,42,0.16)" class="pet-shadow"/>
-      <g class="pet-body-group">
-        <ellipse cx="48" cy="14" rx="18" ry="4" fill="none" stroke="#38bdf8" stroke-width="2.2" opacity="0.85" class="pet-halo"/>
-        <rect x="14" y="34" width="8" height="17" rx="4" fill="#6366f1"/>
-        <rect x="74" y="34" width="8" height="17" rx="4" fill="#6366f1"/>
-        <circle cx="18" cy="42.5" r="2.2" fill="#38bdf8"/>
-        <circle cx="78" cy="42.5" r="2.2" fill="#38bdf8"/>
-        <line x1="48" y1="22" x2="48" y2="12" stroke="#60a5fa" stroke-width="2.6" stroke-linecap="round"/>
-        <circle cx="48" cy="11" r="4" fill="#38bdf8" stroke="#ffffff" stroke-width="1.3"/>
-        <path d="M31 61 Q48 75 65 61 L61 72 Q48 79 35 72 Z" fill="#4f46e5"/>
-        <ellipse cx="48" cy="76" rx="11" ry="4" fill="url(#momoGlow)"/>
-        <rect x="20" y="21" width="56" height="44" rx="21" fill="url(#momoShell)" stroke="#ffffff" stroke-width="1.5"/>
-        <path d="M29 26 Q48 21 67 26" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" fill="none" opacity="0.75"/>
-        <rect x="27" y="29" width="42" height="27" rx="12" fill="url(#momoVisor)" stroke="#38bdf8" stroke-width="1.2" stroke-opacity="0.5"/>
-        <g class="pet-eyes">
-          <g class="pet-eye-normal">
-            <rect x="35" y="37" width="6.5" height="9" rx="3.2" fill="#38bdf8"/>
-            <rect x="54.5" y="37" width="6.5" height="9" rx="3.2" fill="#38bdf8"/>
-            <circle cx="37" cy="39.5" r="1.5" fill="#ffffff"/>
-            <circle cx="56.5" cy="39.5" r="1.5" fill="#ffffff"/>
-          </g>
-          <path d="M34 42 Q38.5 36.5 43 42" stroke="#38bdf8" stroke-width="2.6" fill="none" stroke-linecap="round" class="pet-eye-happy"/>
-          <path d="M53 42 Q57.5 36.5 62 42" stroke="#38bdf8" stroke-width="2.6" fill="none" stroke-linecap="round" class="pet-eye-happy"/>
-          <line x1="34" y1="42" x2="42" y2="42" stroke="#94a3b8" stroke-width="2.6" stroke-linecap="round" class="pet-eye-sleep"/>
-          <line x1="54" y1="42" x2="62" y2="42" stroke="#94a3b8" stroke-width="2.6" stroke-linecap="round" class="pet-eye-sleep"/>
-        </g>
-        <ellipse cx="32" cy="48" rx="3.2" ry="1.7" fill="#f472b6" opacity="0.65"/>
-        <ellipse cx="64" cy="48" rx="3.2" ry="1.7" fill="#f472b6" opacity="0.65"/>
-        <path d="M44 49.5 Q48 53 52 49.5" stroke="#93c5fd" stroke-width="2" fill="none" stroke-linecap="round"/>
-        <circle cx="24" cy="64" r="6" fill="#c7d2fe" stroke="#6366f1" stroke-width="1.5" class="pet-hand-l"/>
-        <circle cx="72" cy="64" r="6" fill="#c7d2fe" stroke="#6366f1" stroke-width="1.5" class="pet-hand-r"/>
+function robotCrest(crest, ref) {
+  if (crest === 'halo') {
+    return `<g class="pet-halo" fill="none" stroke="#39f5ff">
+      <ellipse cx="48" cy="12.5" rx="15" ry="3.4" stroke-width="5" opacity=".21"/>
+      <ellipse cx="48" cy="12.5" rx="15" ry="3.4" stroke-width="2"/>
+      <ellipse cx="48" cy="12.5" rx="15" ry="3.4" stroke="#e1ffff" stroke-width=".7"/>
+    </g>`;
+  }
+  if (crest === 'leaves') {
+    return `<g class="pet-sprout">
+      <path d="M48 23 Q49 16 47 12" fill="none" stroke="#18ad8b" stroke-width="3"/>
+      <ellipse cx="40" cy="12" rx="10" ry="4.8" transform="rotate(26 40 12)" fill="${ref('leaf')}"/>
+      <ellipse cx="55" cy="11" rx="9.5" ry="4.8" transform="rotate(-32 55 11)" fill="${ref('leaf')}"/>
+      <path d="M35 10 L48 16 L60 8" fill="none" stroke="#e8ffbc" stroke-width=".8"/>
+    </g>`;
+  }
+  return ['l', 'r'].map((side, i) => `
+    <g transform="translate(${i * 96} 0) scale(${i ? -1 : 1} 1)">
+      <g class="pet-ear-${side}">
+        ${crest === 'bunny' ? `
+          <g transform="translate(0 -3) rotate(-16 35 22)">
+            <ellipse cx="35" cy="22" rx="7" ry="17.5" fill="${ref('shell')}" stroke="#fff2bf" stroke-width=".8"/>
+            <ellipse cx="35" cy="22" rx="3.8" ry="14" fill="${ref('ear')}"/>
+            <path d="M32 16 Q34 4 37 12" stroke="white" stroke-width="1" fill="none"/>
+          </g>` : `
+          <path d="M21 38 Q17 8 22 8 Q27 6 42 25Z" fill="${ref('shell')}" stroke="#ffe4ef" stroke-width="1"/>
+          <path d="M24 31 Q21 13 23.5 13 Q25 12 35 24Z" fill="${ref('ear')}" stroke="#ffdae8"/>
+        `}
       </g>
-      ${sharedFxOverlay()}
-    </svg>`;
+    </g>`).join('');
 }
 
-function catSvg() {
-  return `
-    <svg viewBox="0 0 96 96" class="pet-svg" aria-hidden="true">
-      <defs>
-        <linearGradient id="catFur" x1="0" y1="0" x2="0.8" y2="1">
-          <stop offset="0%" stop-color="#fffbeb"/>
-          <stop offset="65%" stop-color="#fef3c7"/>
-          <stop offset="100%" stop-color="#fde68a"/>
-        </linearGradient>
-        <linearGradient id="catPatch" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stop-color="#fdba74"/>
-          <stop offset="100%" stop-color="#f97316"/>
-        </linearGradient>
-      </defs>
-      <ellipse cx="48" cy="83" rx="24" ry="4.8" fill="rgba(15,23,42,0.14)" class="pet-shadow"/>
-      <g class="pet-body-group">
-        <path d="M68 68 Q85 62 82 46 Q80 39 74 42" fill="none" stroke="#f59e0b" stroke-width="6.5" stroke-linecap="round" class="pet-tail"/>
-        <path d="M78 44 Q81 40 76 41" fill="none" stroke="#fffbeb" stroke-width="3" stroke-linecap="round" class="pet-tail"/>
-        <ellipse cx="48" cy="64" rx="22" ry="16" fill="url(#catFur)" stroke="#f59e0b" stroke-width="1.6"/>
-        <g class="pet-ear-l">
-          <path d="M23 36 L18 14 L38 25 Z" fill="url(#catPatch)" stroke="#ea580c" stroke-width="1.5" stroke-linejoin="round"/>
-          <path d="M24 32 L22 19 L34 26 Z" fill="#fecdd3"/>
-        </g>
-        <g class="pet-ear-r">
-          <path d="M73 36 L78 14 L58 25 Z" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.5" stroke-linejoin="round"/>
-          <path d="M72 32 L74 19 L62 26 Z" fill="#fecdd3"/>
-        </g>
-        <ellipse cx="48" cy="43" rx="27" ry="22" fill="url(#catFur)" stroke="#f59e0b" stroke-width="1.6"/>
-        <path d="M24 34 Q31 20 44 22 Q36 31 28 38 Z" fill="url(#catPatch)" opacity="0.85"/>
-        <path d="M46 22 L46 27 M51 22 L50 27" stroke="#f59e0b" stroke-width="2" stroke-linecap="round"/>
-        <path d="M31 60 Q48 66 65 60" stroke="#ef4444" stroke-width="4" stroke-linecap="round" fill="none"/>
-        <circle cx="48" cy="65" r="4.5" fill="#facc15" stroke="#ca8a04" stroke-width="1.2"/>
-        <circle cx="48" cy="65.8" r="1.2" fill="#92400e"/>
-        <g class="pet-eyes">
-          <g class="pet-eye-normal">
-            <ellipse cx="36.5" cy="43" rx="4.4" ry="5.2" fill="#1e293b"/>
-            <ellipse cx="59.5" cy="43" rx="4.4" ry="5.2" fill="#1e293b"/>
-            <circle cx="38" cy="41" r="1.8" fill="#ffffff"/>
-            <circle cx="61" cy="41" r="1.8" fill="#ffffff"/>
-            <circle cx="35.3" cy="45" r="0.9" fill="#ffffff"/>
-            <circle cx="58.3" cy="45" r="0.9" fill="#ffffff"/>
-          </g>
-          <path d="M32 43.5 Q36.5 38 41 43.5" stroke="#1e293b" stroke-width="2.5" fill="none" stroke-linecap="round" class="pet-eye-happy"/>
-          <path d="M55 43.5 Q59.5 38 64 43.5" stroke="#1e293b" stroke-width="2.5" fill="none" stroke-linecap="round" class="pet-eye-happy"/>
-          <line x1="32" y1="44" x2="41" y2="44" stroke="#78716c" stroke-width="2.4" stroke-linecap="round" class="pet-eye-sleep"/>
-          <line x1="55" y1="44" x2="64" y2="44" stroke="#78716c" stroke-width="2.4" stroke-linecap="round" class="pet-eye-sleep"/>
-        </g>
-        <polygon points="48,47 45.5,49.5 50.5,49.5" fill="#fb7185"/>
-        <path d="M43 51.5 Q45.5 54 48 51 Q50.5 54 53 51.5" stroke="#78350f" stroke-width="1.8" fill="none" stroke-linecap="round"/>
-        <ellipse cx="29" cy="49" rx="4.2" ry="2.2" fill="#fda4af" opacity="0.65"/>
-        <ellipse cx="67" cy="49" rx="4.2" ry="2.2" fill="#fda4af" opacity="0.65"/>
-        <path d="M19 46 L26 47 M18 50 L25 50 M77 46 L70 47 M78 50 L71 50" stroke="#d97706" stroke-width="1.3" stroke-linecap="round" opacity="0.7"/>
-        <g class="pet-hand-l">
-          <ellipse cx="32" cy="75" rx="7.5" ry="5.5" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.4"/>
-          <circle cx="32" cy="75.5" r="2" fill="#fda4af"/>
-        </g>
-        <g class="pet-hand-r">
-          <ellipse cx="64" cy="75" rx="7.5" ry="5.5" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.4"/>
-          <circle cx="64" cy="75.5" r="2" fill="#fda4af"/>
-        </g>
-      </g>
-      ${sharedFxOverlay()}
-    </svg>`;
+function robotEyes(crest) {
+  if (crest === 'leaves') {
+    return '<circle cx="39" cy="43" r="3.5" stroke-width="2.1"/><circle cx="57" cy="43" r="3.5" stroke-width="2.1"/>';
+  }
+  if (crest === 'ears') {
+    return '<path d="M35 44 Q39 36 43 44 M53 44 Q57 36 61 44" stroke-width="2.6"/>';
+  }
+  return '<path d="M39 40 V46 M57 40 V46" stroke-width="4.4"/>';
 }
 
-function shibaSvg() {
-  return `
-    <svg viewBox="0 0 96 96" class="pet-svg" aria-hidden="true">
-      <defs>
-        <linearGradient id="shibaCoat" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stop-color="#fbbf24"/>
-          <stop offset="100%" stop-color="#d97706"/>
-        </linearGradient>
-      </defs>
-      <ellipse cx="48" cy="83" rx="24" ry="4.8" fill="rgba(15,23,42,0.15)" class="pet-shadow"/>
-      <g class="pet-body-group">
-        <path d="M68 67 Q84 58 76 47 Q70 43 68 50" fill="none" stroke="#d97706" stroke-width="7" stroke-linecap="round" class="pet-tail"/>
-        <ellipse cx="48" cy="65" rx="21" ry="15" fill="url(#shibaCoat)" stroke="#b45309" stroke-width="1.5"/>
-        <ellipse cx="48" cy="67" rx="13" ry="10" fill="#fffbeb"/>
-        <path d="M31 58 Q48 64 65 58 L48 70 Z" fill="#2563eb"/>
-        <g class="pet-ear-l">
-          <path d="M23 35 L19 14 L38 23 Z" fill="url(#shibaCoat)" stroke="#b45309" stroke-width="1.5" stroke-linejoin="round"/>
-          <path d="M25 31 L23 19 L34 25 Z" fill="#fef3c7"/>
-        </g>
-        <g class="pet-ear-r">
-          <path d="M73 35 L77 14 L58 23 Z" fill="url(#shibaCoat)" stroke="#b45309" stroke-width="1.5" stroke-linejoin="round"/>
-          <path d="M71 31 L73 19 L62 25 Z" fill="#fef3c7"/>
-        </g>
-        <ellipse cx="48" cy="42" rx="27" ry="22" fill="url(#shibaCoat)" stroke="#b45309" stroke-width="1.5"/>
-        <path d="M24 46 Q29 36 48 41 Q67 36 72 46 Q68 62 48 62 Q28 62 24 46 Z" fill="#fffbeb"/>
-        <ellipse cx="37" cy="33" rx="3.4" ry="2" fill="#fffbeb"/>
-        <ellipse cx="59" cy="33" rx="3.4" ry="2" fill="#fffbeb"/>
-        <g class="pet-eyes">
-          <g class="pet-eye-normal">
-            <circle cx="36.5" cy="42" r="4" fill="#1e293b"/>
-            <circle cx="59.5" cy="42" r="4" fill="#1e293b"/>
-            <circle cx="37.8" cy="40.5" r="1.5" fill="#ffffff"/>
-            <circle cx="60.8" cy="40.5" r="1.5" fill="#ffffff"/>
-          </g>
-          <path d="M32 42 Q36.5 37 41 42" stroke="#1e293b" stroke-width="2.5" fill="none" stroke-linecap="round" class="pet-eye-happy"/>
-          <path d="M55 42 Q59.5 37 64 42" stroke="#1e293b" stroke-width="2.5" fill="none" stroke-linecap="round" class="pet-eye-happy"/>
-          <line x1="32" y1="42.5" x2="41" y2="42.5" stroke="#78716c" stroke-width="2.4" stroke-linecap="round" class="pet-eye-sleep"/>
-          <line x1="55" y1="42.5" x2="64" y2="42.5" stroke="#78716c" stroke-width="2.4" stroke-linecap="round" class="pet-eye-sleep"/>
-        </g>
-        <rect x="29" y="36" width="15.5" height="11.5" rx="4" fill="rgba(255,255,255,0.18)" stroke="#1e40af" stroke-width="1.8"/>
-        <rect x="51.5" y="36" width="15.5" height="11.5" rx="4" fill="rgba(255,255,255,0.18)" stroke="#1e40af" stroke-width="1.8"/>
-        <line x1="44.5" y1="41.5" x2="51.5" y2="41.5" stroke="#1e40af" stroke-width="1.8"/>
-        <ellipse cx="48" cy="48.5" rx="3.4" ry="2.4" fill="#1e293b"/>
-        <path d="M43 52.5 Q45.5 55 48 51.5 Q50.5 55 53 52.5" stroke="#78350f" stroke-width="1.8" fill="none" stroke-linecap="round"/>
-        <ellipse cx="48" cy="56" rx="2.5" ry="2.8" fill="#fb7185"/>
-        <ellipse cx="29" cy="49" rx="3.8" ry="2" fill="#fda4af" opacity="0.55"/>
-        <ellipse cx="67" cy="49" rx="3.8" ry="2" fill="#fda4af" opacity="0.55"/>
-        <ellipse cx="32" cy="75" rx="7.5" ry="5.5" fill="#fffbeb" stroke="#b45309" stroke-width="1.4" class="pet-hand-l"/>
-        <ellipse cx="64" cy="75" rx="7.5" ry="5.5" fill="#fffbeb" stroke="#b45309" stroke-width="1.4" class="pet-hand-r"/>
-      </g>
-      ${sharedFxOverlay()}
-    </svg>`;
-}
-
-function slimeSvg() {
-  return `
-    <svg viewBox="0 0 96 96" class="pet-svg" aria-hidden="true">
-      <defs>
-        <radialGradient id="slimeGrad" cx="35%" cy="28%" r="72%">
-          <stop offset="0%" stop-color="#a5f3fc"/>
-          <stop offset="48%" stop-color="#38bdf8"/>
-          <stop offset="100%" stop-color="#818cf8"/>
-        </radialGradient>
-      </defs>
-      <ellipse cx="48" cy="83" rx="26" ry="5" fill="rgba(56,189,248,0.22)" class="pet-shadow"/>
-      <g class="pet-body-group pet-jelly">
-        <path d="M48 22 Q48 13 42 10 Q48 11 50 15 Q54 11 58 13 Q52 17 48 22 Z" fill="#34d399" stroke="#059669" stroke-width="1.2"/>
-        <path d="M18 61 C18 35 31 22 48 22 C65 22 78 35 78 61 C78 74 67 79 48 79 C29 79 18 74 18 61 Z" fill="url(#slimeGrad)" stroke="#ffffff" stroke-width="1.8"/>
-        <ellipse cx="34" cy="34" rx="8.5" ry="4.2" transform="rotate(-24 34 34)" fill="#ffffff" opacity="0.68"/>
-        <circle cx="26" cy="43" r="2.4" fill="#ffffff" opacity="0.55"/>
-        <path d="M48 64 L49.6 60 L51.2 64 L55.2 65.6 L51.2 67.2 L49.6 71.2 L48 67.2 L44 65.6 Z" fill="#fef08a" opacity="0.8"/>
-        <g class="pet-eyes">
-          <g class="pet-eye-normal">
-            <ellipse cx="36.5" cy="49" rx="5.2" ry="6" fill="#0f172a"/>
-            <ellipse cx="59.5" cy="49" rx="5.2" ry="6" fill="#0f172a"/>
-            <circle cx="38.2" cy="46.5" r="2.2" fill="#ffffff"/>
-            <circle cx="61.2" cy="46.5" r="2.2" fill="#ffffff"/>
-            <circle cx="35" cy="51.2" r="1.1" fill="#7dd3fc"/>
-            <circle cx="58" cy="51.2" r="1.1" fill="#7dd3fc"/>
-          </g>
-          <path d="M31.5 49.5 Q36.5 43.5 41.5 49.5" stroke="#0f172a" stroke-width="2.6" fill="none" stroke-linecap="round" class="pet-eye-happy"/>
-          <path d="M54.5 49.5 Q59.5 43.5 64.5 49.5" stroke="#0f172a" stroke-width="2.6" fill="none" stroke-linecap="round" class="pet-eye-happy"/>
-          <line x1="31.5" y1="50" x2="41.5" y2="50" stroke="#334155" stroke-width="2.5" stroke-linecap="round" class="pet-eye-sleep"/>
-          <line x1="54.5" y1="50" x2="64.5" y2="50" stroke="#334155" stroke-width="2.5" stroke-linecap="round" class="pet-eye-sleep"/>
-        </g>
-        <ellipse cx="27.5" cy="55" rx="4.2" ry="2.2" fill="#f472b6" opacity="0.55"/>
-        <ellipse cx="68.5" cy="55" rx="4.2" ry="2.2" fill="#f472b6" opacity="0.55"/>
-        <path d="M44 55 Q48 59 52 55" stroke="#0f172a" stroke-width="2" fill="none" stroke-linecap="round"/>
-      </g>
-      ${sharedFxOverlay()}
-    </svg>`;
-}
-
+// The active pet, picker and gallery can all render the same skin in one document.
+let robotSequence = 0;
 export function renderBuiltinPetSvg(skinId) {
-  if (skinId === 'momo') return momoSvg();
-  if (skinId === 'cat') return catSvg();
-  if (skinId === 'shiba') return shibaSvg();
-  return slimeSvg();
+  const id = Object.hasOwn(ROBOTS, skinId) ? skinId : BUILTIN_PETS[0].id;
+  const { crest, shell, shade, led, light } = ROBOTS[id];
+  const prefix = `morai-robot-${++robotSequence}-`;
+  const ref = key => `url(#${prefix}${key})`;
+  const sides = ['l', 'r'].map((side, i) => `
+    <g transform="translate(${i * 96} 0) scale(${i ? -1 : 1} 1)">
+      <g class="pet-hand-${side}">
+        <ellipse cx="24" cy="70" rx="5.1" ry="10.4" transform="rotate(-32 24 70)"
+          fill="${ref('shell')}" stroke="${light}" stroke-width=".7"/>
+      </g>
+      <ellipse cx="19" cy="43" rx="6.7" ry="11.5" fill="${ref('rim')}"/>
+      <ellipse cx="17" cy="43" rx="4.8" ry="8.6" fill="${ref('lamp')}" stroke="${light}" stroke-width=".7"/>
+    </g>`).join('');
+
+  return `<svg viewBox="0 0 96 96" class="pet-svg pet-robot" data-crest="${crest}" aria-hidden="true" color="${led}">
+    <defs>
+      <radialGradient id="${prefix}shell" cx=".37" cy=".22" r=".78">
+        <stop stop-color="#fff"/><stop offset=".29" stop-color="${shell}"/>
+        <stop offset=".68" stop-color="${shade}"/><stop offset=".89" stop-color="#363351"/>
+        <stop offset=".97" stop-color="${shell}"/><stop offset="1" stop-color="#f8fcff"/>
+      </radialGradient>
+      <linearGradient id="${prefix}rim" x2=".92" y2=".36">
+        <stop stop-color="#e0faff"/><stop offset=".12" stop-color="#6f9adc"/>
+        <stop offset=".36" stop-color="#e4ecff"/><stop offset=".67" stop-color="#52557d"/>
+        <stop offset=".9" stop-color="#343350"/><stop offset="1" stop-color="#ffd49f"/>
+      </linearGradient>
+      <radialGradient id="${prefix}glass" cx=".5" cy=".53" r=".52">
+        <stop stop-color="#07081a"/><stop offset=".65" stop-color="#171932"/>
+        <stop offset=".87" stop-color="#303658"/><stop offset=".97" stop-color="#5a6488"/>
+        <stop offset="1" stop-color="#101226"/>
+      </radialGradient>
+      <radialGradient id="${prefix}lamp" cx=".35" cy=".28" r=".74">
+        <stop stop-color="white"/><stop offset=".35" stop-color="${led}"/>
+        <stop offset=".83" stop-color="${shade}"/><stop offset="1" stop-color="#464666"/>
+      </radialGradient>
+      <radialGradient id="${prefix}glow">
+        <stop stop-color="${led}" stop-opacity=".82"/><stop offset=".5" stop-color="${led}" stop-opacity=".24"/>
+        <stop offset="1" stop-color="${led}" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="${prefix}ear">
+        <stop stop-color="#ffdda9"/><stop offset=".62" stop-color="#ff8b79"/><stop offset="1" stop-color="#813a67"/>
+      </radialGradient>
+      <linearGradient id="${prefix}leaf" x2=".25" y2="1">
+        <stop stop-color="#f8ffbb"/><stop offset=".44" stop-color="#a9fa41"/><stop offset="1" stop-color="#0b906a"/>
+      </linearGradient>
+      <radialGradient id="${prefix}cheek">
+        <stop stop-color="#ff587c"/><stop offset="1" stop-color="#ff4770" stop-opacity="0"/>
+      </radialGradient>
+    </defs>
+    <g class="pet-body-group">
+      ${sides}
+      <ellipse cx="48" cy="67" rx="16" ry="17.7" fill="${ref('shell')}" stroke="${shade}" stroke-width=".6"/>
+      <circle cx="48" cy="73" r="5.2" fill="${ref('glass')}" stroke="${ref('rim')}" stroke-width="1"/>
+      <circle cx="48" cy="73" r="3" fill="${ref('lamp')}" class="pet-core"/>
+      ${robotCrest(crest, ref)}
+      <ellipse cx="48" cy="42.5" rx="30.5" ry="25.5" fill="${ref('shell')}" stroke="${shade}" stroke-width=".6"/>
+      <path d="M22 33 C29 18 47 16 62 22 C47 18 33 23 22 33" fill="#fff" opacity=".85"/>
+      <ellipse cx="48" cy="45" rx="26" ry="19" fill="${ref('glass')}" stroke="${ref('rim')}" stroke-width="1.6"/>
+      <path d="M26 38 Q33 25 51 28 Q35 30 26 38" fill="#fff" opacity=".68"/>
+      <ellipse cx="29" cy="45" rx="1.6" ry="5.6" fill="#bce9ff" opacity=".32" transform="rotate(14 29 45)"/>
+      <ellipse cx="68" cy="46" rx="1.2" ry="5" fill="#ffcf93" opacity=".4"/>
+      ${crest === 'ears' || crest === 'bunny' ? `
+        <ellipse cx="32.5" cy="49.5" rx="5.2" ry="3.5" fill="${ref('cheek')}"/>
+        <ellipse cx="63.5" cy="49.5" rx="5.2" ry="3.5" fill="${ref('cheek')}"/>` : ''}
+      ${crest === 'ears' ? `
+        <path d="M24 48 L15 46 M24 51 H14 M25 54 L16 56 M72 48 L81 46 M72 51 H82 M71 54 L80 56"
+          fill="none" stroke="#ffba92" stroke-linecap="round" stroke-width="1.65"/>` : ''}
+      <g class="pet-iris" stroke-linecap="round" fill="none">
+        <g class="pet-blink">
+          <ellipse cx="39" cy="43" rx="9" ry="11" fill="${ref('glow')}"/>
+          <ellipse cx="57" cy="43" rx="9" ry="11" fill="${ref('glow')}"/>
+          <g class="pet-eye-normal" stroke="currentColor">${robotEyes(crest)}</g>
+          <path class="pet-eye-happy" stroke="#76ffff" stroke-width="2.8" d="M35 45 Q39 36 43 45 M53 45 Q57 36 61 45"/>
+          <path class="pet-eye-sleep" stroke="${light}" stroke-width="1.7" d="M35 44 Q39 47 43 44 M53 44 Q57 47 61 44"/>
+        </g>
+        <path d="M44 51 Q48 56.5 52 51" stroke="currentColor" stroke-width="1.6"/>
+      </g>
+    </g>
+    ${sharedFxOverlay()}
+  </svg>`;
 }
 
 function customPetOverlaySvg() {
@@ -776,7 +692,8 @@ export function installFloatingPet({
   host.addEventListener('morai:read-overlay-motions', event => {
     if (typeof event.detail !== 'function') return;
     const pet = findCustomPet(currentSkin);
-    event.detail({ skin: currentSkin, name: pet?.name || '',
+    const name = pet?.name || BUILTIN_PETS.find(item => item.id === currentSkin)?.name || '';
+    event.detail({ skin: currentSkin, name,
       choices: getLive2dMotionChoices(pet, live2dController?.getRuntimeCatalog?.()) });
   });
 
@@ -2555,8 +2472,12 @@ export function installFloatingPet({
         try { localStorage.setItem('morai:pet-pos-v2', JSON.stringify(customPos)); } catch {}
         onPositionChange?.(customPos);
       }
-    } else {
-      if (currentMood === 'waiting' && currentBehavior.clickAction !== 'none') {
+    } else if (currentBehavior.clickAction !== 'none') {
+      const eyes = avatar.querySelector('.pet-robot .pet-blink');
+      if (eyes && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        eyes.animate?.({ transform: ['scaleY(1)', 'scaleY(.07)', 'scaleY(1)'] }, 230);
+      }
+      if (currentMood === 'waiting') {
         closeMenu();
         onJumpApproval?.();
       } else {

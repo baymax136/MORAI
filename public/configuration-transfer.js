@@ -38,6 +38,8 @@ export function installConfigurationTransfer(api, { destinations, flushPreferenc
   const preview = byId('config-transfer-preview');
   const apply = byId('config-transfer-apply');
   const download = byId('config-transfer-download');
+  const saveBackup = byId('config-transfer-save');
+  const exportStatus = byId('config-transfer-export-status');
   let targets = new Map();
   let incoming;
   let receiving;
@@ -54,7 +56,9 @@ export function installConfigurationTransfer(api, { destinations, flushPreferenc
     const groups = chosen('config-backup-group');
     const password = backupPassword.value;
     if (!groups.length) throw new Error('请至少选择一组配置。');
-    if (password.length < 12) throw new Error('备份密码至少需要 12 个字符。');
+    if (password.length < 12 || password.length > 128 || !password.trim()) {
+      throw new Error('请输入 12 至 128 个字符的备份密码。');
+    }
     return { action: 'export', groups, password };
   }
   function updateCopyButtons() {
@@ -152,21 +156,32 @@ export function installConfigurationTransfer(api, { destinations, flushPreferenc
 
   download.addEventListener('click', async () => {
     download.disabled = true;
+    if (saveBackup.href) URL.revokeObjectURL(saveBackup.href);
+    saveBackup.removeAttribute('href');
+    saveBackup.hidden = true;
+    let signal;
     try {
       const options = exportOptions();
+      exportStatus.textContent = '正在生成加密备份…';
       if (flushPreferences) await flushPreferences();
-      const profile = await api(backupEndpoint, options);
+      signal = AbortSignal.timeout?.(120_000);
+      const profile = await api(backupEndpoint, options, { signal });
+      signal?.throwIfAborted();
+      if (profile?.format !== 'morai-encrypted-configuration' || profile?.version !== 2) {
+        throw new Error('电脑端没有返回有效的加密备份，请重新连接后重试。');
+      }
+      saveBackup.href = URL.createObjectURL(new Blob([JSON.stringify(profile, null, 2) + '\n'], { type: 'application/json' }));
+      saveBackup.hidden = false;
       backupPassword.value = '';
-      const url = URL.createObjectURL(new Blob([JSON.stringify(profile, null, 2) + '\n'], { type: 'application/json' }));
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = 'MORAI-config-backup.json';
-      document.body.append(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 30_000);
-      status.textContent = '已导出加密备份。';
-    } catch (error) { report(error); }
+      const canAutoSave = navigator.userActivation?.isActive ?? true;
+      exportStatus.textContent = canAutoSave
+        ? '备份已生成。若浏览器没有自动下载，请点「保存加密备份」。'
+        : '备份已生成，请点「保存加密备份」。';
+      if (canAutoSave) saveBackup.click();
+    } catch (error) {
+      exportStatus.textContent = '';
+      report(signal?.aborted ? new Error('生成加密备份超时，请检查电脑端连接后重试。') : error, exportStatus.id);
+    }
     finally { download.disabled = false; }
   });
 

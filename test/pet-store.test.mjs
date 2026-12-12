@@ -393,15 +393,42 @@ test('composeLive2dForcedParams stacks scenes, accessories, expressions, and act
   });
 });
 
-test('BUILTIN_PETS includes 4 companion mascots with slime as default', () => {
-  assert.equal(BUILTIN_PETS.length, 4);
-  assert.equal(BUILTIN_PETS[0].id, 'slime');
-  assert.match(renderBuiltinPetSvg('unknown-skin'), /pet-jelly/);
-  for (const pet of BUILTIN_PETS) {
-    const svg = renderBuiltinPetSvg(pet.id);
-    assert.match(svg, /<svg\b/);
-    assert.match(svg, /pet-eye-normal/);
-    assert.match(svg, /pet-fx-happy/);
+test('built-in robot choices keep saved skin IDs and match the quick picker', () => {
+  const skins = [['slime', '星环'], ['momo', '桃桃'], ['cat', '青芽'], ['shiba', '月兔']];
+  assert.deepEqual(BUILTIN_PETS.map(({ id, name }) => [id, name]), skins);
+  const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  const buttons = [...html.matchAll(/data-pet-skin="([^"]+)">([^<]+)<\/button>/g)];
+  assert.deepEqual(buttons.map(([, id, label]) => [id, label]), skins);
+  for (const unknown of [undefined, 'unknown-skin', '__proto__', 'constructor']) {
+    assert.match(renderBuiltinPetSvg(unknown), /data-crest="halo"/);
+  }
+});
+
+test('each robot has its own silhouette and supports gaze, blinking and status changes', () => {
+  const crests = { slime: 'halo', momo: 'ears', cat: 'leaves', shiba: 'bunny' };
+  for (const { id } of BUILTIN_PETS) {
+    const svg = renderBuiltinPetSvg(id);
+    assert.ok(svg.includes(`data-crest="${crests[id]}"`));
+    for (const part of ['body-group', 'iris', 'blink', 'eye-normal', 'eye-happy', 'eye-sleep',
+      'hand-l', 'hand-r', 'core', 'fx-wait', 'fx-happy', 'fx-error', 'fx-sleep']) {
+      assert.ok(svg.includes(`class="pet-${part}"`), `${id} missing ${part}`);
+    }
+  }
+});
+
+test('active robot and gallery SVGs only reference their own gradients', () => {
+  const seen = new Set();
+  for (const { id } of [...BUILTIN_PETS, ...BUILTIN_PETS]) {
+    const svg = renderBuiltinPetSvg(id);
+    const defs = [...svg.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]);
+    assert.ok(defs.length);
+    for (const key of defs) {
+      assert.ok(!seen.has(key), `duplicate SVG ID: ${key}`);
+      seen.add(key);
+    }
+    for (const [, key] of svg.matchAll(/url\(#([^)]+)\)/g)) {
+      assert.ok(defs.includes(key), `unresolved paint: ${key}`);
+    }
   }
 });
 

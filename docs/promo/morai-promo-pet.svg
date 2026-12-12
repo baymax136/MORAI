@@ -1,51 +1,83 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" class="pet-svg" aria-hidden="true">
-      <style>[class^="pet-fx-"],.pet-eye-happy,.pet-eye-sleep{display:none}</style><defs>
-        <linearGradient id="momoShell" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stop-color="#e0f2fe"/>
-          <stop offset="55%" stop-color="#93c5fd"/>
-          <stop offset="100%" stop-color="#6366f1"/>
-        </linearGradient>
-        <linearGradient id="momoVisor" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#0f172a"/>
-          <stop offset="100%" stop-color="#1e293b"/>
-        </linearGradient>
-        <radialGradient id="momoGlow" cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.7"/>
-          <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
-        </radialGradient>
-      </defs>
-      <ellipse cx="48" cy="83" rx="22" ry="4.8" fill="rgba(15,23,42,0.16)" class="pet-shadow"/>
-      <g class="pet-body-group">
-        <ellipse cx="48" cy="14" rx="18" ry="4" fill="none" stroke="#38bdf8" stroke-width="2.2" opacity="0.85" class="pet-halo"/>
-        <rect x="14" y="34" width="8" height="17" rx="4" fill="#6366f1"/>
-        <rect x="74" y="34" width="8" height="17" rx="4" fill="#6366f1"/>
-        <circle cx="18" cy="42.5" r="2.2" fill="#38bdf8"/>
-        <circle cx="78" cy="42.5" r="2.2" fill="#38bdf8"/>
-        <line x1="48" y1="22" x2="48" y2="12" stroke="#60a5fa" stroke-width="2.6" stroke-linecap="round"/>
-        <circle cx="48" cy="11" r="4" fill="#38bdf8" stroke="#ffffff" stroke-width="1.3"/>
-        <path d="M31 61 Q48 75 65 61 L61 72 Q48 79 35 72 Z" fill="#4f46e5"/>
-        <ellipse cx="48" cy="76" rx="11" ry="4" fill="url(#momoGlow)"/>
-        <rect x="20" y="21" width="56" height="44" rx="21" fill="url(#momoShell)" stroke="#ffffff" stroke-width="1.5"/>
-        <path d="M29 26 Q48 21 67 26" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" fill="none" opacity="0.75"/>
-        <rect x="27" y="29" width="42" height="27" rx="12" fill="url(#momoVisor)" stroke="#38bdf8" stroke-width="1.2" stroke-opacity="0.5"/>
-        <g class="pet-eyes">
-          <g class="pet-eye-normal">
-            <rect x="35" y="37" width="6.5" height="9" rx="3.2" fill="#38bdf8"/>
-            <rect x="54.5" y="37" width="6.5" height="9" rx="3.2" fill="#38bdf8"/>
-            <circle cx="37" cy="39.5" r="1.5" fill="#ffffff"/>
-            <circle cx="56.5" cy="39.5" r="1.5" fill="#ffffff"/>
-          </g>
-          <path d="M34 42 Q38.5 36.5 43 42" stroke="#38bdf8" stroke-width="2.6" fill="none" stroke-linecap="round" class="pet-eye-happy"/>
-          <path d="M53 42 Q57.5 36.5 62 42" stroke="#38bdf8" stroke-width="2.6" fill="none" stroke-linecap="round" class="pet-eye-happy"/>
-          <line x1="34" y1="42" x2="42" y2="42" stroke="#94a3b8" stroke-width="2.6" stroke-linecap="round" class="pet-eye-sleep"/>
-          <line x1="54" y1="42" x2="62" y2="42" stroke="#94a3b8" stroke-width="2.6" stroke-linecap="round" class="pet-eye-sleep"/>
-        </g>
-        <ellipse cx="32" cy="48" rx="3.2" ry="1.7" fill="#f472b6" opacity="0.65"/>
-        <ellipse cx="64" cy="48" rx="3.2" ry="1.7" fill="#f472b6" opacity="0.65"/>
-        <path d="M44 49.5 Q48 53 52 49.5" stroke="#93c5fd" stroke-width="2" fill="none" stroke-linecap="round"/>
-        <circle cx="24" cy="64" r="6" fill="#c7d2fe" stroke="#6366f1" stroke-width="1.5" class="pet-hand-l"/>
-        <circle cx="72" cy="64" r="6" fill="#c7d2fe" stroke="#6366f1" stroke-width="1.5" class="pet-hand-r"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" class="pet-svg pet-robot" data-crest="halo" aria-hidden="true" color="#4af6ff">
+    <style>[class^="pet-fx-"],.pet-eye-happy,.pet-eye-sleep{display:none}</style><defs>
+      <radialGradient id="morai-robot-1-shell" cx=".37" cy=".22" r=".78">
+        <stop stop-color="#fff"/><stop offset=".29" stop-color="#dde6ff"/>
+        <stop offset=".68" stop-color="#626ba5"/><stop offset=".89" stop-color="#363351"/>
+        <stop offset=".97" stop-color="#dde6ff"/><stop offset="1" stop-color="#f8fcff"/>
+      </radialGradient>
+      <linearGradient id="morai-robot-1-rim" x2=".92" y2=".36">
+        <stop stop-color="#e0faff"/><stop offset=".12" stop-color="#6f9adc"/>
+        <stop offset=".36" stop-color="#e4ecff"/><stop offset=".67" stop-color="#52557d"/>
+        <stop offset=".9" stop-color="#343350"/><stop offset="1" stop-color="#ffd49f"/>
+      </linearGradient>
+      <radialGradient id="morai-robot-1-glass" cx=".5" cy=".53" r=".52">
+        <stop stop-color="#07081a"/><stop offset=".65" stop-color="#171932"/>
+        <stop offset=".87" stop-color="#303658"/><stop offset=".97" stop-color="#5a6488"/>
+        <stop offset="1" stop-color="#101226"/>
+      </radialGradient>
+      <radialGradient id="morai-robot-1-lamp" cx=".35" cy=".28" r=".74">
+        <stop stop-color="white"/><stop offset=".35" stop-color="#4af6ff"/>
+        <stop offset=".83" stop-color="#626ba5"/><stop offset="1" stop-color="#464666"/>
+      </radialGradient>
+      <radialGradient id="morai-robot-1-glow">
+        <stop stop-color="#4af6ff" stop-opacity=".82"/><stop offset=".5" stop-color="#4af6ff" stop-opacity=".24"/>
+        <stop offset="1" stop-color="#4af6ff" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="morai-robot-1-ear">
+        <stop stop-color="#ffdda9"/><stop offset=".62" stop-color="#ff8b79"/><stop offset="1" stop-color="#813a67"/>
+      </radialGradient>
+      <linearGradient id="morai-robot-1-leaf" x2=".25" y2="1">
+        <stop stop-color="#f8ffbb"/><stop offset=".44" stop-color="#a9fa41"/><stop offset="1" stop-color="#0b906a"/>
+      </linearGradient>
+      <radialGradient id="morai-robot-1-cheek">
+        <stop stop-color="#ff587c"/><stop offset="1" stop-color="#ff4770" stop-opacity="0"/>
+      </radialGradient>
+    </defs>
+    <g class="pet-body-group">
+
+    <g transform="translate(0 0) scale(1 1)">
+      <g class="pet-hand-l">
+        <ellipse cx="24" cy="70" rx="5.1" ry="10.4" transform="rotate(-32 24 70)"
+          fill="url(#morai-robot-1-shell)" stroke="#c3ffff" stroke-width=".7"/>
       </g>
+      <ellipse cx="19" cy="43" rx="6.7" ry="11.5" fill="url(#morai-robot-1-rim)"/>
+      <ellipse cx="17" cy="43" rx="4.8" ry="8.6" fill="url(#morai-robot-1-lamp)" stroke="#c3ffff" stroke-width=".7"/>
+    </g>
+    <g transform="translate(96 0) scale(-1 1)">
+      <g class="pet-hand-r">
+        <ellipse cx="24" cy="70" rx="5.1" ry="10.4" transform="rotate(-32 24 70)"
+          fill="url(#morai-robot-1-shell)" stroke="#c3ffff" stroke-width=".7"/>
+      </g>
+      <ellipse cx="19" cy="43" rx="6.7" ry="11.5" fill="url(#morai-robot-1-rim)"/>
+      <ellipse cx="17" cy="43" rx="4.8" ry="8.6" fill="url(#morai-robot-1-lamp)" stroke="#c3ffff" stroke-width=".7"/>
+    </g>
+      <ellipse cx="48" cy="67" rx="16" ry="17.7" fill="url(#morai-robot-1-shell)" stroke="#626ba5" stroke-width=".6"/>
+      <circle cx="48" cy="73" r="5.2" fill="url(#morai-robot-1-glass)" stroke="url(#morai-robot-1-rim)" stroke-width="1"/>
+      <circle cx="48" cy="73" r="3" fill="url(#morai-robot-1-lamp)" class="pet-core"/>
+      <g class="pet-halo" fill="none" stroke="#39f5ff">
+      <ellipse cx="48" cy="12.5" rx="15" ry="3.4" stroke-width="5" opacity=".21"/>
+      <ellipse cx="48" cy="12.5" rx="15" ry="3.4" stroke-width="2"/>
+      <ellipse cx="48" cy="12.5" rx="15" ry="3.4" stroke="#e1ffff" stroke-width=".7"/>
+    </g>
+      <ellipse cx="48" cy="42.5" rx="30.5" ry="25.5" fill="url(#morai-robot-1-shell)" stroke="#626ba5" stroke-width=".6"/>
+      <path d="M22 33 C29 18 47 16 62 22 C47 18 33 23 22 33" fill="#fff" opacity=".85"/>
+      <ellipse cx="48" cy="45" rx="26" ry="19" fill="url(#morai-robot-1-glass)" stroke="url(#morai-robot-1-rim)" stroke-width="1.6"/>
+      <path d="M26 38 Q33 25 51 28 Q35 30 26 38" fill="#fff" opacity=".68"/>
+      <ellipse cx="29" cy="45" rx="1.6" ry="5.6" fill="#bce9ff" opacity=".32" transform="rotate(14 29 45)"/>
+      <ellipse cx="68" cy="46" rx="1.2" ry="5" fill="#ffcf93" opacity=".4"/>
+
+
+      <g class="pet-iris" stroke-linecap="round" fill="none">
+        <g class="pet-blink">
+          <ellipse cx="39" cy="43" rx="9" ry="11" fill="url(#morai-robot-1-glow)"/>
+          <ellipse cx="57" cy="43" rx="9" ry="11" fill="url(#morai-robot-1-glow)"/>
+          <g class="pet-eye-normal" stroke="currentColor"><path d="M39 40 V46 M57 40 V46" stroke-width="4.4"/></g>
+          <path class="pet-eye-happy" stroke="#76ffff" stroke-width="2.8" d="M35 45 Q39 36 43 45 M53 45 Q57 36 61 45"/>
+          <path class="pet-eye-sleep" stroke="#c3ffff" stroke-width="1.7" d="M35 44 Q39 47 43 44 M53 44 Q57 47 61 44"/>
+        </g>
+        <path d="M44 51 Q48 56.5 52 51" stroke="currentColor" stroke-width="1.6"/>
+      </g>
+    </g>
 
     <g class="pet-fx-work"></g>
     <g class="pet-fx-wait">
@@ -67,4 +99,4 @@
       <path d="M20 28 Q18 34 20 36 Q22 34 20 28 Z" fill="#60a5fa"/>
     </g>
 
-    </svg>
+  </svg>

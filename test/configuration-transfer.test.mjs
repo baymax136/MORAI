@@ -1,5 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+import { decryptBackup, encryptBackup } from '../lib/configuration-backup.mjs';
 import { exportConfiguration, planConfigurationImport } from '../lib/configuration-transfer.mjs';
 import { normalizeClientDefaults } from '../lib/client-defaults.mjs';
 import { normalizeSpeechConfig } from '../lib/speech-config.mjs';
@@ -52,4 +57,79 @@ test('migration keeps working modes when native models or platform support are a
   profile.settings.speech.mode = 'local-stream';
   assert.match(planConfigurationImport(profile, target, prerequisites).skipped[0], /尚未部署/);
   assert.throws(() => planConfigurationImport({ ...profile, version: 2 }, target, prerequisites), /第 1 版/);
+});
+
+const chrome = [chromium.executablePath(),
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/chromium'
+].find(existsSync);
+
+test('encrypted backup explains validation failures and can be saved after browser activation expires', { skip: !chrome }, async t => {
+  const password = 'configuration-backup-fixture';
+  const contents = { settings: { theme: 'dark' } };
+  const encrypted = await encryptBackup(contents, password);
+  const browser = await chromium.launch({ executablePath: chrome });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ acceptDownloads: true });
+  const publicFile = name => fileURLToPath(new URL('../public/' + name, import.meta.url));
+  const origin = 'https://morai-backup.test';
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.origin === origin && url.pathname === '/settings') {
+      return route.fulfill({ path: publicFile('index.html') });
+    }
+    if (url.origin === origin && url.pathname === '/configuration-transfer.js') {
+      return route.fulfill({ path: publicFile('configuration-transfer.js') });
+    }
+    return route.abort();
+  });
+  await page.goto(origin + '/settings');
+  await page.evaluate(async () => {
+    const { installConfigurationTransfer } = await import('/configuration-transfer.js');
+    document.querySelector('#configuration').hidden = false;
+    document.querySelector('#config-transfer').hidden = false;
+    Object.defineProperty(navigator, 'userActivation', { value: { isActive: false } });
+    installConfigurationTransfer((path, body) => new Promise(resolve => {
+      window.backupRequest = { path, body, resolve };
+    }), {
+      destinations: () => [],
+      report: (error, target = 'config-transfer-status') => {
+        document.getElementById(target).textContent = error.message;
+      }
+    });
+  });
+
+  const button = page.getByRole('button', { name: '导出加密备份' });
+  const status = page.locator('#config-transfer-export-status');
+  await button.click();
+  assert.match(await status.textContent({ timeout: 3000 }), /备份密码/);
+  assert.equal(await page.evaluate(() => !!window.backupRequest), false);
+
+  await page.locator('#config-backup-password').fill(password);
+  await button.click();
+  assert.match(await status.textContent(), /正在生成/);
+  assert.equal(await button.isDisabled(), true);
+  assert.deepEqual(await page.evaluate(() => {
+    const { path, body } = window.backupRequest;
+    return { path, body };
+  }), {
+    path: '/api/configuration/transfer/backup',
+    body: { action: 'export', groups: ['settings', 'accounts', 'keys', 'pairing'], password }
+  });
+
+  let automaticDownloads = 0;
+  page.on('download', () => { automaticDownloads++; });
+  await page.evaluate(profile => window.backupRequest.resolve(profile), encrypted);
+  const link = page.getByRole('link', { name: '保存加密备份' });
+  await link.waitFor();
+  assert.match(await status.textContent(), /请点.*保存加密备份/);
+  assert.equal(automaticDownloads, 0);
+  assert.equal(await page.locator('#config-backup-password').inputValue(), '');
+
+  const [download] = await Promise.all([page.waitForEvent('download'), link.click()]);
+  assert.equal(download.suggestedFilename(), 'MORAI-config-backup.json');
+  const saved = JSON.parse(await readFile(await download.path(), 'utf8'));
+  assert.deepEqual(await decryptBackup(saved, password), contents);
+  assert.equal(await link.isVisible(), true);
 });

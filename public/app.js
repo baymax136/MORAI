@@ -9,7 +9,7 @@ import { installTaskPanels } from './task-panels.js';
 import { countTranscriptKeywords, createTranscript, highlightTranscriptKeywords } from './turns.js';
 import { filterReferences, installReferenceSuggestions } from './reference-suggestions.js';
 import { installQuestions, numberedOption, optionNumber } from './questions.js';
-import { installConfiguration } from './configuration.js';
+import { installConfiguration } from './configuration.js?v=backup-download-1';
 import { installMachines } from './machines.js?v=relay-machines-1';
 import { installChatgpt } from './chatgpt.js';
 import { defaultConversationId } from './conversation-selection.js';
@@ -303,8 +303,9 @@ function syncPreferences() {
 syncPreferences();
 dark.addEventListener('change', syncPreferences);
 
-async function api(path, body) {
-  return request(path, body === undefined ? {} : {
+async function api(path, body, { signal } = {}) {
+  return request(path, body === undefined ? { signal } : {
+    signal,
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
   });
 }
@@ -4045,7 +4046,7 @@ byId('quick-show-pet')?.addEventListener('change', event => {
 });
 for (const button of document.querySelectorAll('#quick-pet-skin-group [data-pet-skin]')) {
   button.addEventListener('click', () => {
-    const skin = button.dataset.petSkin || 'momo';
+    const skin = button.dataset.petSkin || 'slime';
     savePreference('pet-skin', skin);
     floatingPet.setSkin(skin);
     renderSettingsMenu();

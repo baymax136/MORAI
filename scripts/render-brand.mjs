@@ -204,10 +204,10 @@ writeFileSync(join(brand, 'morai-wordmark-dark.svg'), wordmark('dark'));
 writeFileSync(join(brand, 'morai-wordmark-light.svg'), wordmark('light'));
 writeFileSync(join(brand, 'morai-social-preview.svg'), socialPreview());
 writeFileSync(join(brand, 'morai-banner.svg'), banner());
-const promoPet = renderBuiltinPetSvg('momo')
+const promoPet = renderBuiltinPetSvg('slime')
   .replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ')
   .replace('<defs>', '<style>[class^="pet-fx-"],.pet-eye-happy,.pet-eye-sleep{display:none}</style><defs>');
-writeFileSync(join(root, 'docs', 'promo', 'morai-promo-pet.svg'), promoPet.trim() + '\n');
+writeFileSync(join(root, 'docs', 'promo', 'morai-promo-pet.svg'), promoPet.trim().replace(/^[ \t]+$/gm, '') + '\n');
 console.log('已生成派生 SVG');
 
 if (process.argv.includes('--svg-only')) process.exit(0);

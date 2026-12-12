@@ -1,4 +1,4 @@
-import { installConfigurationTransfer } from './configuration-transfer.js';
+import { installConfigurationTransfer } from './configuration-transfer.js?v=backup-download-1';
 import { localizeError } from './error-text.js';
 import { icon } from './icons.js';
 import { copyText, element } from './message.js';
@@ -891,7 +891,7 @@ export function installConfiguration(api, { onAgentsChanged, transferDestination
       onTransferApplied?.();
       await reload();
     },
-    report: error => report('config-transfer-status', error)
+    report: (error, target = 'config-transfer-status') => report(target, error)
   });
 
   function clearStatus() {
