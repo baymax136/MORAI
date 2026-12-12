@@ -1,0 +1,10 @@
+node_modules/
+release/
+relay-server/node_modules/
+relay-server/static/
+relay-server/lib/
+relay-server/.env
+relay-server/Caddyfile
+relay-server/turnserver.conf
+# 生产节点内部运维记录。面向自建用户的部署文档见 relay-server/README.md。
+/relay-server/SERVER_A_DEPLOYMENT.md

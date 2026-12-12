@@ -1,0 +1,579 @@
+import { localizeError, localizeErrorMessage } from '../public/error-text.js';
+
+const $ = id => document.getElementById(id);
+const elements = Object.fromEntries([
+  'platform', 'server-status', 'mode', 'mode-description', 'start', 'stop', 'manage', 'error', 'cdp-status',
+  'cdp-badge', 'restart-cdp', 'agy-cdp-status', 'agy-cdp-badge', 'restart-agy-cdp', 'kimi-status', 'kimi-badge',
+  'qr', 'qr-placeholder', 'pairing-code', 'copy-pairing-code', 'open-pairing', 'pairing-relay-settings', 'logs', 'version'
+].map(id => [id, $(id)]));
+
+async function copyCodeWithFeedback(button, text) {
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.append(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+  }
+  const orig = button.dataset.origLabel || button.textContent;
+  button.dataset.origLabel = orig;
+  button.textContent = '已复制';
+  clearTimeout(button.__copyTimer);
+  button.__copyTimer = setTimeout(() => { button.textContent = orig; }, 1800);
+}
+let state;
+let busy = false;
+let selectedMode;
+let lastLogsText = '';
+
+const labels = { stopped: '未启动', starting: '启动中', running: '运行中', stopping: '停止中', failed: '启动失败' };
+
+function setText(el, value) {
+  const nextText = String(value ?? '');
+  if (el.textContent !== nextText) el.textContent = nextText;
+}
+
+function render(next) {
+  const previousMode = state?.mode;
+  state = next;
+  if (selectedMode === undefined || next.mode !== previousMode) selectedMode = next.mode;
+  setText(elements.platform, next.platformLabel);
+  setText(elements.version, `版本 ${next.version}`);
+  setText(elements['server-status'], labels[next.server] || next.server);
+  if (elements['server-status'].dataset.state !== next.server) elements['server-status'].dataset.state = next.server;
+  if (elements.mode.options.length !== next.modes.length) {
+    elements.mode.replaceChildren(...next.modes.map(mode => {
+      const option = document.createElement('option');
+      option.value = mode.id;
+      option.textContent = mode.label;
+      return option;
+    }));
+    $('mode-guide-content').replaceChildren(...next.modes.map(mode => {
+      const item = document.createElement('div');
+      item.className = 'mode-guide-item';
+      const title = document.createElement('strong');
+      title.textContent = mode.label;
+      const description = document.createElement('p');
+      description.textContent = mode.detail;
+      const drawback = document.createElement('p');
+      drawback.className = 'mode-drawback';
+      drawback.textContent = `局限：${mode.drawback}`;
+      item.append(title, description, drawback);
+      return item;
+    }));
+  }
+  if (selectedMode === undefined) selectedMode = next.mode;
+  if (document.activeElement !== elements.mode && elements.mode.value !== selectedMode) elements.mode.value = selectedMode;
+  const mode = next.modes.find(item => item.id === selectedMode);
+  setText(elements['mode-description'], mode?.description || '');
+  setText(elements.start, next.server === 'stopped' || next.server === 'failed' ? '启动服务' : '重启服务');
+  elements.start.disabled = busy || next.server === 'starting' || next.server === 'stopping';
+  elements.stop.disabled = busy || next.server === 'stopped' || next.server === 'stopping';
+  elements.mode.disabled = busy || next.server === 'starting' || next.server === 'stopping';
+  elements.manage.disabled = !next.managementUrl;
+  elements['pairing-relay-settings'].disabled = !next.managementUrl;
+  elements['open-pairing'].disabled = !next.pairingUrl;
+  setText(elements.error, next.error ? localizeErrorMessage(next.error, '服务运行异常，请查看日志。') : '');
+  elements.error.hidden = !next.error;
+  const activeEp = (next.qrEndpoints || []).find(ep => ep.origin === next.qrOrigin);
+  const isAccountDirect = Boolean(activeEp?.accountDirect);
+  $('pairing-mode-note').hidden = !isAccountDirect;
+  $('pairing-code-label').hidden = isAccountDirect;
+  $('pairing-code-box').hidden = isAccountDirect;
+  setText(elements['pairing-code'], next.pairingCode || '—');
+  elements['copy-pairing-code'].disabled = !next.pairingCode;
+  const qrSelect = $('main-qr-origin');
+  const endpoints = next.qrEndpoints || [];
+  const endpointKey = endpoints.map(endpoint => endpoint.origin).join('|');
+  if (qrSelect.dataset.endpointKey !== endpointKey) {
+    qrSelect.dataset.endpointKey = endpointKey;
+    qrSelect.replaceChildren(...endpoints.map(endpoint => {
+      const option = document.createElement('option');
+      option.value = endpoint.origin;
+      option.textContent = endpoint.label.startsWith('公网 E2EE ')
+        ? `公网 E2EE · ${new URL(endpoint.origin).host}`
+        : endpoint.label.startsWith('公网 ') ? `公网 · ${new URL(endpoint.origin).host}` :
+        endpoint.label === '本地' ? '本地 IPv4' : endpoint.label;
+      return option;
+    }));
+  }
+  qrSelect.hidden = !endpoints.length;
+  if (qrSelect.value !== next.qrOrigin) qrSelect.value = next.qrOrigin;
+  elements.qr.hidden = !next.qrCode;
+  elements['qr-placeholder'].hidden = Boolean(next.qrCode);
+  setText(elements['qr-placeholder'], next.qrError || '启动服务后显示配对二维码');
+  if (next.qrCode && elements.qr.src !== next.qrCode) elements.qr.src = next.qrCode;
+  setText(elements['cdp-badge'], next.cdp.cdp ? 'CDP 已连接' : next.cdp.running ? '未开启 CDP' : '桌面未运行');
+  if (elements['cdp-badge'].dataset.active !== String(Boolean(next.cdp.cdp))) {
+    elements['cdp-badge'].dataset.active = String(Boolean(next.cdp.cdp));
+  }
+  setText(elements['cdp-status'], !next.cdp.supported ? '当前系统暂不支持 CDP 启动器' :
+    next.cdp.cdp ? `桌面 PID ${next.cdp.pid} · 本机端口 ${next.cdp.port}` :
+    next.cdp.running ? `检测到 Codex 桌面 PID ${next.cdp.pid}，但没有可用的 CDP 代理` : '未检测到 Codex 桌面进程');
+  elements['restart-cdp'].hidden = !next.cdp.supported;
+  elements['restart-cdp'].disabled = busy;
+  const agy = next.antigravityCdp || { supported: false, installed: false, running: false, cdp: false };
+  setText(elements['agy-cdp-badge'], agy.cdp ? 'CDP 已连接' : !agy.installed ? '未安装' : agy.running ? '未开启 CDP' : '桌面未运行');
+  if (elements['agy-cdp-badge'].dataset.active !== String(Boolean(agy.cdp))) {
+    elements['agy-cdp-badge'].dataset.active = String(Boolean(agy.cdp));
+  }
+  setText(elements['agy-cdp-status'], !agy.supported ? '当前系统暂不支持 CDP 启动器' :
+    !agy.installed ? '未检测到 Antigravity 桌面安装，如已安装可配置 MORAI_ANTIGRAVITY_BIN' :
+    agy.cdp ? `桌面 PID ${agy.pid} · 本机端口 ${agy.port}` :
+    agy.running ? `检测到 Antigravity 桌面 PID ${agy.pid}，但没有可用的 CDP 代理` : '未检测到 Antigravity 桌面进程');
+  elements['restart-agy-cdp'].hidden = !agy.supported || !agy.installed;
+  elements['restart-agy-cdp'].disabled = busy;
+  const kimi = next.kimiState || { supported: false, desktopInstalled: false, desktopRunning: false, cliReady: false, hasData: false };
+  setText(elements['kimi-badge'], kimi.cliReady ? 'ACP 已就绪' : kimi.hasData || kimi.desktopInstalled ? '本地只读' : '未安装');
+  if (elements['kimi-badge'].dataset.active !== String(Boolean(kimi.cliReady))) {
+    elements['kimi-badge'].dataset.active = String(Boolean(kimi.cliReady));
+  }
+  const kimiParts = [
+    kimi.cliReady ? 'CLI ACP：已就绪' : 'CLI ACP：未检测到',
+    kimi.desktopRunning ? `Desktop：运行中（PID ${kimi.desktopPid}）` : kimi.desktopInstalled ? 'Desktop：已安装（未运行）' : 'Desktop：未安装'
+  ];
+  setText(elements['kimi-status'], !kimi.supported ? '当前系统暂不支持 Kimi Code 检测' :
+    (!kimi.cliReady && !kimi.desktopInstalled && !kimi.hasData) ? '未检测到 Kimi Code Desktop 或 CLI，安装后自动接入' : kimiParts.join(' · '));
+  const logsText = next.logs.join('\n') || '暂无日志';
+  if (logsText !== lastLogsText) {
+    const nearBottom = elements.logs.scrollHeight - elements.logs.scrollTop - elements.logs.clientHeight < 28;
+    lastLogsText = logsText;
+    elements.logs.textContent = logsText;
+    if (nearBottom) elements.logs.scrollTop = elements.logs.scrollHeight;
+  }
+}
+
+async function run(action) {
+  if (busy) return;
+  busy = true;
+  elements.error.hidden = true;
+  render(state);
+  try {
+    const next = await action();
+    if (next) render(next);
+  } catch (error) {
+    elements.error.textContent = localizeError(error, '操作失败，请稍后重试。');
+    elements.error.hidden = false;
+  } finally {
+    busy = false;
+    if (state) render(state);
+  }
+}
+
+elements.mode.addEventListener('change', () => {
+  selectedMode = elements.mode.value;
+  if (state?.server !== 'stopped') void run(() => window.morai.setMode(selectedMode));
+  else render({ ...state, mode: selectedMode });
+});
+elements.start.addEventListener('click', () => void run(() => window.morai.start(selectedMode)));
+elements.stop.addEventListener('click', () => void run(() => window.morai.stop()));
+elements['open-pairing'].addEventListener('click', () => window.morai.openLink('pairing'));
+elements['copy-pairing-code'].addEventListener('click', () => {
+  if (state?.pairingCode) void copyCodeWithFeedback(elements['copy-pairing-code'], state.pairingCode);
+});
+$('main-qr-origin').addEventListener('change', event => void window.morai.selectQrOrigin(event.target.value));
+elements['restart-cdp'].addEventListener('click', () => void run(() => window.morai.restartCdp()));
+elements['restart-agy-cdp'].addEventListener('click', () => void run(() => window.morai.restartAntigravityCdp()));
+
+let configuration;
+let configurationBusy = false;
+const errorText = error => error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+
+function syncNetworkAddress() {
+  $('network-address-field').hidden = $('network-ipv6').value !== 'manual';
+}
+
+function displayPairing(pairing) {
+  $('pairing-long-state').textContent = !pairing ? '配对文件不可用' : pairing.enabled ? '已启用，可在重启后继续配对。' : '已关闭';
+  $('pairing-long-copy').hidden = true;
+  $('pairing-long-copy').dataset.code = '';
+  $('pairing-long-show').hidden = !pairing;
+  $('pairing-long-show').textContent = '查看长效码';
+  $('pairing-long-show').dataset.visible = 'false';
+  $('pairing-long-toggle').textContent = pairing?.enabled ? '关闭长效码' : '启用长效码';
+  for (const id of ['pairing-long-toggle', 'pairing-regenerate']) $(id).disabled = !pairing;
+}
+
+function renderRelay(relay) {
+  if (!relay) return;
+  const cfg = relay.config || {};
+  const st = relay.status || {};
+  $('relay-enabled').checked = Boolean(cfg.enabled);
+  $('relay-p2p').checked = cfg.enableP2p !== false;
+  $('relay-token').value = '';
+  $('relay-token').placeholder = cfg.hasAccessToken ? `已配置 (${cfg.accessTokenPreview})，留空不修改` : '未设置（公开或无密钥）';
+  $('relay-allow-terminal').checked = cfg.policy?.allowTerminal !== false;
+  $('relay-allow-remote').checked = cfg.policy?.allowRemoteControl !== false;
+  $('relay-allow-config').checked = cfg.policy?.allowConfiguration !== false;
+  $('relay-allow-fullauto').checked = cfg.policy?.allowFullAuto !== false;
+  const sub = (st.nodes || []).find(n => n.subscription)?.subscription;
+  const subEl = $('relay-subscription');
+  if (subEl) {
+    subEl.textContent = sub
+      ? `订阅账号：${sub.email} · ${sub.planLabel || sub.plan}（剩余 ${sub.remainingDays} 天，额度 ${sub.maxHosts} 台电脑）`
+      : '';
+  }
+  $('relay-fingerprint').textContent = st.fingerprint
+    ? `主机安全指纹：${st.fingerprint} · 当前在线公网连接：${st.activeSessions || 0}`
+    : '';
+
+  const nodes = st.nodes || [];
+  $('relay-nodes').replaceChildren(...(nodes.length ? nodes.map((node, index) => {
+    const row = document.createElement('div');
+    row.className = 'relay-row';
+    const left = document.createElement('div');
+    const title = document.createElement('strong');
+    title.textContent = `${index === 0 ? '主节点' : `备节点 ${index}`} · ${node.origin}`;
+    const detail = document.createElement('small');
+    const stateLabel = { connected: '已连接', connecting: '连接中…', error: '异常', offline: '未连接', disabled: '未启用' }[node.status] || node.status;
+    detail.textContent = `${stateLabel}${node.hasTurn ? ' · TURN 就绪' : ''} · 在线设备 ${node.activeClients || 0}${node.lastError ? ` · ${node.lastError}` : ''}`;
+    left.append(title, detail);
+    const badge = document.createElement('span');
+    badge.className = 'badge';
+    badge.dataset.active = String(node.status === 'connected');
+    badge.textContent = stateLabel;
+    row.append(left, badge);
+    return row;
+  }) : [Object.assign(document.createElement('p'), { className: 'muted', textContent: '尚未配置公网中继节点。' })]));
+
+  const qrEndpoints = relay.endpoints || [];
+  $('relay-qr-cards').replaceChildren(...qrEndpoints.map((ep, idx) => {
+    const card = document.createElement('article');
+    card.className = 'qr-card';
+    const title = document.createElement('h4');
+    title.textContent = idx === 0 ? '公网 E2EE 配对码（主节点）' : `公网 E2EE 配对码（备节点 ${idx}）`;
+    const origin = document.createElement('p');
+    origin.textContent = ep.origin;
+    const image = document.createElement('img');
+    image.alt = `${ep.origin} 公网 E2EE 配对二维码`;
+    if (ep.qrCode) image.src = ep.qrCode;
+    else image.hidden = true;
+    card.append(title, origin, image);
+    if (ep.pairingCode) {
+      const codeRow = document.createElement('div');
+      codeRow.className = 'qr-card-code-row';
+      const code = document.createElement('code');
+      code.textContent = ep.pairingCode;
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'secondary copy-code-btn';
+      copyBtn.textContent = '复制';
+      copyBtn.addEventListener('click', () => void copyCodeWithFeedback(copyBtn, ep.pairingCode));
+      codeRow.append(code, copyBtn);
+      card.append(codeRow);
+    }
+    if (ep.qrError) {
+      const msg = document.createElement('p');
+      msg.textContent = ep.qrError;
+      card.append(msg);
+    }
+    return card;
+  }));
+
+  const devices = st.devices || [];
+  $('relay-devices').replaceChildren(...(devices.length ? devices.map(dev => {
+    const row = document.createElement('div');
+    row.className = 'relay-row';
+    const info = document.createElement('div');
+    const title = document.createElement('strong');
+    title.textContent = `${dev.name}${dev.online ? `（在线 · ${dev.lastTransport === 'p2p' ? 'P2P直连' : '中继'}）` : dev.revoked ? '（已吊销）' : '（离线）'}`;
+    const detail = document.createElement('small');
+    detail.textContent = `指纹 ${dev.fingerprint} · 最近活跃 ${dev.lastSeenAt ? new Date(dev.lastSeenAt).toLocaleString('zh-CN') : '—'}`;
+    info.append(title, detail);
+    const actions = document.createElement('div');
+    actions.className = 'relay-row-actions';
+    if (!dev.revoked) {
+      const revokeBtn = document.createElement('button');
+      revokeBtn.type = 'button';
+      revokeBtn.className = 'secondary';
+      revokeBtn.textContent = '吊销';
+      revokeBtn.addEventListener('click', async () => {
+        try {
+          const res = await window.morai.relayRevokeDevice(dev.id);
+          renderRelay(res.relay);
+          $('relay-status').textContent = `已吊销设备 ${dev.name} 并立即断开连接。`;
+        } catch (err) {
+          $('relay-status').textContent = errorText(err);
+        }
+      });
+      actions.append(revokeBtn);
+    }
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'secondary';
+    delBtn.textContent = '删除';
+    delBtn.addEventListener('click', async () => {
+      try {
+        const res = await window.morai.relayDeleteDevice(dev.id);
+        renderRelay(res.relay);
+        $('relay-status').textContent = `已删除设备 ${dev.name}。`;
+      } catch (err) {
+        $('relay-status').textContent = errorText(err);
+      }
+    });
+    actions.append(delBtn);
+    row.append(info, actions);
+    return row;
+  }) : [Object.assign(document.createElement('p'), { className: 'muted', textContent: '暂无已配对的公网设备。' })]));
+}
+
+function renderConfiguration(result) {
+  configuration = result;
+  $('network-origins').value = result.config.origins.join('\n');
+  $('network-ipv6').value = result.config.ipv6Mode;
+  $('network-address').value = result.config.ipv6Address;
+  syncNetworkAddress();
+  const listeners = result.listenHosts.map(ip => ip.includes(':') ? `[${ip}]:${result.port}` : `${ip}:${result.port}`);
+  $('network-listeners').textContent = `当前监听 ${listeners.join('、')}。${result.restartRequired ? 'IPv6 设置将在重启 MORAI 后启用。' : ''}`;
+  if (result.relay) renderRelay(result.relay);
+  displayPairing(result.longPairing);
+  $('qr-cards').replaceChildren(...result.endpoints.map(endpoint => {
+    const card = document.createElement('article');
+    card.className = 'qr-card';
+    const title = document.createElement('h4');
+    title.textContent = endpoint.label.startsWith('公网 ') ? '公网入口' : endpoint.label;
+    const origin = document.createElement('p');
+    origin.textContent = endpoint.origin;
+    const image = document.createElement('img');
+    image.alt = `${endpoint.origin} 的配对二维码`;
+    if (endpoint.qrCode) image.src = endpoint.qrCode;
+    else image.hidden = true;
+    const codeRow = document.createElement('div');
+    codeRow.className = 'qr-card-code-row';
+    const code = document.createElement('code');
+    code.textContent = endpoint.pairingCode || '—';
+    codeRow.append(code);
+    if (endpoint.pairingCode) {
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'secondary copy-code-btn';
+      copyBtn.textContent = '复制';
+      copyBtn.addEventListener('click', () => void copyCodeWithFeedback(copyBtn, endpoint.pairingCode));
+      codeRow.append(copyBtn);
+    }
+    card.append(title, origin, image, codeRow);
+    if (endpoint.qrError) {
+      const message = document.createElement('p');
+      message.textContent = endpoint.qrError;
+      card.append(message);
+    }
+    return card;
+  }));
+}
+
+async function loadConfiguration() {
+  if (configurationBusy) return;
+  configurationBusy = true;
+  $('network-status').textContent = '正在读取配置…';
+  try {
+    renderConfiguration(await window.morai.configurationGet());
+    $('network-status').textContent = '';
+    $('pairing-status').textContent = '';
+  } catch (error) {
+    $('network-status').textContent = errorText(error);
+  } finally {
+    configurationBusy = false;
+  }
+}
+
+function activateSettingsTab(name = 'general') {
+  for (const tab of document.querySelectorAll('.settings-tab')) {
+    const active = tab.dataset.settingsTab === name;
+    tab.classList.toggle('is-active', active);
+    tab.setAttribute('aria-selected', String(active));
+  }
+  for (const pane of document.querySelectorAll('.settings-pane')) {
+    const active = pane.dataset.settingsPane === name;
+    pane.classList.toggle('is-active', active);
+    pane.hidden = !active;
+  }
+}
+
+function openSettings(tab = 'general') {
+  for (const input of document.querySelectorAll('[name="close-action"]')) input.checked = input.value === state.closeAction;
+  $('settings-status').textContent = '';
+  activateSettingsTab(tab);
+  $('settings-dialog').showModal();
+  const activeTab = document.querySelector(`.settings-tab[data-settings-tab="${tab}"]`);
+  activeTab?.focus({ preventScroll: true });
+  activeTab?.blur();
+  void loadConfiguration();
+}
+
+for (const tab of document.querySelectorAll('.settings-tab')) {
+  tab.addEventListener('click', () => activateSettingsTab(tab.dataset.settingsTab));
+}
+
+elements.manage.addEventListener('click', () => openSettings('network'));
+elements['pairing-relay-settings'].addEventListener('click', () => openSettings('relay'));
+$('settings-open').addEventListener('click', () => openSettings('general'));
+$('settings-close').addEventListener('click', () => $('settings-dialog').close());
+$('settings-dialog').addEventListener('click', event => {
+  if (event.target === $('settings-dialog')) $('settings-dialog').close();
+});
+for (const input of document.querySelectorAll('[name="close-action"]')) {
+  input.addEventListener('change', async () => {
+    try {
+      const next = await window.morai.setCloseAction(input.value);
+      render(next);
+      $('settings-status').textContent = '关闭设置已保存。';
+    } catch (error) {
+      $('settings-status').textContent = errorText(error);
+    }
+  });
+}
+
+$('network-ipv6').addEventListener('change', syncNetworkAddress);
+$('network-reload').addEventListener('click', () => void loadConfiguration());
+$('network-save').addEventListener('click', async () => {
+  if (!configuration) return;
+  $('network-save').disabled = true;
+  try {
+    const config = {
+      origins: $('network-origins').value.split(/\r?\n/).map(line => line.trim()).filter(Boolean),
+      ipv6Mode: $('network-ipv6').value,
+      ipv6Address: $('network-address').value
+    };
+    renderConfiguration(await window.morai.configurationSave(configuration.revision, config));
+    $('network-status').textContent = '网络设置已保存。';
+  } catch (error) {
+    $('network-status').textContent = errorText(error);
+  } finally {
+    $('network-save').disabled = false;
+  }
+});
+
+$('pairing-long-show').addEventListener('click', async () => {
+  const button = $('pairing-long-show');
+  if (button.dataset.visible === 'true') {
+    displayPairing(configuration?.longPairing);
+    return;
+  }
+  try {
+    const { code } = await window.morai.configurationLongCode();
+    $('pairing-long-state').textContent = code;
+    $('pairing-long-copy').dataset.code = code;
+    $('pairing-long-copy').hidden = !code;
+    button.textContent = '隐藏长效码';
+    button.dataset.visible = 'true';
+  } catch (error) {
+    $('pairing-status').textContent = errorText(error);
+  }
+});
+$('pairing-long-copy').addEventListener('click', () => {
+  const code = $('pairing-long-copy').dataset.code;
+  if (code) void copyCodeWithFeedback($('pairing-long-copy'), code);
+});
+
+async function changePairing(action, code) {
+  if (!configuration?.longPairing) return;
+  const question = {
+    disable: '关闭长效配对？用长效码配对或管理的设备将断开。',
+    regenerate: '生成新的长效配对码并断开使用旧码的设备？'
+  }[action];
+  if (question && !window.confirm(question)) return;
+  try {
+    const next = await window.morai.configurationPair(action, configuration.longPairing.revision, code);
+    renderConfiguration(next);
+    $('pairing-code-editor').open = false;
+    $('pairing-new-code').value = '';
+    $('pairing-status').textContent = action === 'set' ? '已保存长效配对码。' :
+      action === 'regenerate' ? '已生成新的长效配对码。' : '已更新长效配对设置。';
+  } catch (error) {
+    $('pairing-status').textContent = errorText(error);
+  }
+}
+
+$('pairing-long-toggle').addEventListener('click', () => void changePairing(configuration?.longPairing?.enabled ? 'disable' : 'enable'));
+$('pairing-regenerate').addEventListener('click', () => void changePairing('regenerate'));
+$('pairing-code-form').addEventListener('submit', event => {
+  event.preventDefault();
+  void changePairing('set', $('pairing-new-code').value);
+});
+
+$('relay-open-portal')?.addEventListener('click', () => {
+  void window.morai.openLink('relay-portal');
+});
+
+$('relay-reload').addEventListener('click', async () => {
+  $('relay-status').textContent = '正在刷新公网节点状态…';
+  try {
+    const res = await window.morai.relayGet();
+    renderRelay(res.relay);
+    $('relay-status').textContent = '';
+  } catch (error) {
+    $('relay-status').textContent = errorText(error);
+  }
+});
+
+$('relay-save').addEventListener('click', async () => {
+  $('relay-save').disabled = true;
+  $('relay-status').textContent = '正在保存并同步主备中继…';
+  try {
+    const tokenInput = $('relay-token').value.trim();
+    const payload = {
+      enabled: $('relay-enabled').checked,
+      enableP2p: $('relay-p2p').checked,
+      useBuiltinRelays: true,
+      accessToken: tokenInput ? tokenInput : '__KEEP__',
+      policy: {
+        allowTerminal: $('relay-allow-terminal').checked,
+        allowRemoteControl: $('relay-allow-remote').checked,
+        allowConfiguration: $('relay-allow-config').checked,
+        allowFullAuto: $('relay-allow-fullauto').checked
+      }
+    };
+    const res = await window.morai.relaySave(payload);
+    renderRelay(res.relay);
+    $('relay-status').textContent = payload.enabled ? '公网主备中继已保存并开始连接。' : '已关闭公网安全中继。';
+  } catch (error) {
+    $('relay-status').textContent = errorText(error);
+  } finally {
+    $('relay-save').disabled = false;
+  }
+});
+
+$('relay-rotate-key').addEventListener('click', async () => {
+  if (!window.confirm('轮换主机身份密钥后，所有已配对公网手机都需要重新扫描新的公网二维码。确认继续？')) return;
+  try {
+    const res = await window.morai.relayRotateIdentity();
+    renderRelay(res.relay);
+    $('relay-status').textContent = '已生成新的主机安全密钥并清空旧设备授权。';
+  } catch (error) {
+    $('relay-status').textContent = errorText(error);
+  }
+});
+
+$('copy-logs')?.addEventListener('click', () => {
+  const text = elements.logs.textContent || '';
+  if (text && text !== '暂无日志') void copyCodeWithFeedback($('copy-logs'), text);
+});
+
+const applyMaximizedState = maximized => {
+  document.documentElement.classList.toggle('is-maximized', Boolean(maximized));
+  const btn = $('win-maximize');
+  if (btn) {
+    const label = maximized ? '还原' : '最大化';
+    btn.setAttribute('aria-label', label);
+    btn.title = label;
+  }
+};
+
+$('win-minimize')?.addEventListener('click', () => void window.morai.minimizeWindow?.());
+$('win-maximize')?.addEventListener('click', () => void window.morai.toggleMaximizeWindow?.().then(applyMaximizedState));
+$('win-close')?.addEventListener('click', () => void window.morai.closeWindow?.());
+$('titlebar')?.addEventListener('dblclick', event => {
+  if (event.target.closest('button, select, input, a')) return;
+  void window.morai.toggleMaximizeWindow?.().then(applyMaximizedState);
+});
+window.morai.isMaximized?.().then(applyMaximizedState);
+window.morai.onMaximizedChange?.(applyMaximizedState);
+
+window.morai.getState().then(render);
+window.morai.onState(render);

@@ -1,0 +1,14 @@
+html, body, .morai-pet, .morai-pet-avatar, .pet-live2d-stage, .pet-live2d-canvas { background: transparent !important; }
+html, body { overflow: hidden; }
+.morai-pet .morai-pet-avatar { filter: none !important; }
+.morai-pet { left: 50% !important; top: 50% !important; transform: translate(-50%, -50%); }
+.morai-pet-bubble, .morai-pet-menu, .morai-pet-menu-backdrop { display: none !important; }
+#overlay-status {
+  position: fixed; z-index: 45; bottom: 2px; left: 50%; transform: translateX(-50%);
+  max-width: calc(100% - 4px); padding: 3px 6px; border-radius: 9px; color: white;
+  background: #243247; white-space: nowrap; font-size: 11px; line-height: 1.25;
+}
+#overlay-status[data-event="approval"] { background: #854709; }
+#overlay-status[data-event="complete"] { background: #166534; }
+#overlay-status[data-event="error"] { background: #991b1b; }
+.morai-pet.is-live2d[data-state="idle"] .pet-live2d-stage { animation: petFloat 4s ease-in-out infinite; }

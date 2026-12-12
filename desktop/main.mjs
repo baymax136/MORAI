@@ -1,0 +1,536 @@
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
+import QRCode from 'qrcode';
+import { execFile, spawn } from 'node:child_process';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { defaultLauncherMode, launcherModes, launcherScript, parseLauncherLine } from './launcher-utils.mjs';
+import { closeActionForDialog, validCloseAction } from './close-action.mjs';
+import { createConfigurationClient } from './configuration.mjs';
+import { prioritizeQrEndpoints, qrPairingUrl } from './qr-endpoints.mjs';
+import { closeAntigravityDesktop, closeCodexDesktop, detectAntigravityCdp, detectCodexCdp, detectDesktopCdpStates, launchAntigravityCdp, runningAntigravityTaskCount, runningCodexTasks } from './cdp.mjs';
+
+const execute = promisify(execFile);
+const workspace = fileURLToPath(new URL('../', import.meta.url));
+const settingsPath = join(app.getPath('userData'), 'launcher.json');
+const relaySiteUrl = 'https://morai.huivos.com/';
+const relayPortalUrl = new URL('/portal', relaySiteUrl).href;
+const communityUrl = new URL('/community.html', relaySiteUrl).href;
+const state = {
+  version: app.getVersion(),
+  platformLabel: process.platform === 'win32' ? 'Windows（10 / 11，64 位）' :
+    `macOS（${process.arch === 'arm64' ? 'Apple 芯片（M 系列）' : 'Intel 芯片（x86）'}）`,
+  modes: launcherModes(),
+  mode: defaultLauncherMode(),
+  server: 'stopped',
+  closeAction: 'ask',
+  qrEndpoints: [],
+  qrOrigin: '',
+  cdp: { supported: ['win32', 'darwin'].includes(process.platform), running: false, cdp: false },
+  antigravityCdp: { supported: ['win32', 'darwin'].includes(process.platform), installed: false, running: false, cdp: false },
+  kimiState: { supported: ['win32', 'darwin'].includes(process.platform), desktopInstalled: false, desktopRunning: false, cliReady: false, hasData: false },
+  logs: []
+};
+const configuration = createConfigurationClient(() => state.managementUrl);
+let mainWindow;
+let runtime;
+let operation = Promise.resolve();
+let cdpTimer;
+let publishTimer;
+let lastCdpProbeAt = 0;
+let probing = false;
+let quitting = false;
+
+app.setName('MORAI');
+
+function publish(immediate = true) {
+  state.closeAction = closeAction;
+  if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()) return;
+  if (immediate) {
+    if (publishTimer) { clearTimeout(publishTimer); publishTimer = undefined; }
+    mainWindow.webContents.send('state:changed', state);
+    return;
+  }
+  if (publishTimer) return;
+  publishTimer = setTimeout(() => {
+    publishTimer = undefined;
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
+      mainWindow.webContents.send('state:changed', state);
+    }
+  }, 50);
+}
+
+function isNoisyNativeLog(line) {
+  return /\bsherpa-onnx\b.*(?:Ignore OOV|OOV (?:word|character) skipped|is deprecated)/i.test(line);
+}
+
+function appendLog(line) {
+  if (isNoisyNativeLog(line)) return;
+  state.logs.push(line);
+  if (state.logs.length > 300) state.logs.splice(0, state.logs.length - 300);
+  const parsed = parseLauncherLine(line);
+  let urgent = false;
+  if (parsed?.managementUrl) {
+    state.managementUrl = parsed.managementUrl;
+    state.server = 'running';
+    urgent = true;
+    void refreshQrEndpoints();
+  }
+  if (parsed?.pairingUrl) {
+    state.pairingUrl = parsed.pairingUrl;
+    urgent = true;
+    void updateQr(parsed.pairingUrl);
+  }
+  if (parsed?.pairingCode) {
+    state.pairingCode = parsed.pairingCode;
+    urgent = true;
+  }
+  publish(urgent);
+}
+
+let qrRefresh = 0;
+
+function selectQrEndpoint(origin) {
+  const endpoint = state.qrEndpoints.find(item => item.origin === origin);
+  if (!endpoint) return false;
+  state.qrOrigin = endpoint.origin;
+  state.qrCode = endpoint.qrCode;
+  state.qrError = endpoint.qrError || '';
+  state.pairingUrl = endpoint.qrCode ? qrPairingUrl(endpoint) : '';
+  state.pairingCode = endpoint.pairingCode;
+  publish();
+  return true;
+}
+
+async function refreshQrEndpoints() {
+  const request = ++qrRefresh;
+  try {
+    const result = await configuration.view();
+    if (request !== qrRefresh) return;
+    const relayEndpoints = result.relay?.config?.enabled ? (result.relay.endpoints || []) : [];
+    state.qrEndpoints = prioritizeQrEndpoints([...relayEndpoints, ...result.endpoints]);
+    if (!state.qrEndpoints.some(endpoint => endpoint.origin === state.qrOrigin)) {
+      state.qrOrigin = state.qrEndpoints[0]?.origin || '';
+    }
+    if (state.qrOrigin) selectQrEndpoint(state.qrOrigin);
+  } catch (error) {
+    appendLog(`入口二维码读取失败：${error.message}`);
+  }
+}
+
+async function updateQr(url) {
+  try {
+    const qrCode = await QRCode.toDataURL(url, { width: 420, margin: 2, color: { dark: '#17211b', light: '#ffffff' } });
+    if (state.qrEndpoints.length || state.pairingUrl !== url) return;
+    state.qrCode = qrCode;
+    publish();
+  } catch (error) {
+    appendLog(`二维码生成失败：${error.message}`);
+  }
+}
+
+let closeAction = 'ask';
+
+async function saveMode() {
+  await mkdir(dirname(settingsPath), { recursive: true });
+  await writeFile(settingsPath, JSON.stringify({ mode: state.mode, closeAction }), 'utf8');
+}
+
+async function childProcesses(pid) {
+  const command = `[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_Process -Filter "ParentProcessId = ${pid}" | Select-Object ProcessId,Name,CommandLine)`;
+  const { stdout } = await execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], {
+    windowsHide: true, timeout: 6000
+  });
+  return JSON.parse(stdout || '[]');
+}
+
+async function stopProcessTree(child) {
+  if (process.platform === 'win32') {
+    const children = await childProcesses(child.pid).catch(() => []);
+    for (const process of children) {
+      if (['chatgpt.exe', 'codex.exe', 'antigravity.exe', 'kimi code.exe'].includes(process.Name?.toLowerCase())) continue;
+      await execute('taskkill.exe', ['/PID', String(process.ProcessId), '/T', '/F'], { windowsHide: true }).catch(() => {});
+    }
+    if (child.exitCode === null && child.signalCode === null) {
+      await execute('taskkill.exe', ['/PID', String(child.pid), '/F'], { windowsHide: true }).catch(() => {});
+    }
+    return;
+  }
+  try { process.kill(-child.pid, 'SIGTERM'); } catch {}
+}
+
+async function stopServer() {
+  const current = runtime;
+  if (!current) {
+    state.server = 'stopped';
+    publish();
+    return;
+  }
+  current.intentional = true;
+  state.server = 'stopping';
+  publish();
+  await stopProcessTree(current.child).catch(error => appendLog(`停止进程时出现问题：${error.message}`));
+  if (runtime === current) runtime = undefined;
+  state.server = 'stopped';
+  publish();
+}
+
+async function startServer(mode) {
+  const script = launcherScript(mode);
+  if (runtime) await stopServer();
+  state.mode = mode;
+  state.server = 'starting';
+  state.error = '';
+  state.managementUrl = '';
+  state.pairingUrl = '';
+  state.pairingCode = '';
+  state.qrCode = '';
+  state.qrEndpoints = [];
+  state.qrOrigin = '';
+  state.qrError = '';
+  qrRefresh++;
+  publish();
+  await saveMode().catch(() => {});
+
+  const child = spawn(process.execPath, [join(workspace, 'scripts', script)], {
+    cwd: workspace,
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', MORAI_DESKTOP_LAUNCHER: '1',
+      MORAI_LAUNCHER_SETTINGS_FILE: settingsPath },
+    windowsHide: true,
+    detached: process.platform !== 'win32',
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  const current = { child, mode, intentional: false };
+  runtime = current;
+  appendLog(`正在以「${state.modes.find(item => item.id === mode)?.label}」启动 MORAI。`);
+  for (const stream of [child.stdout, child.stderr]) {
+    const lines = createInterface({ input: stream });
+    lines.on('line', appendLog);
+  }
+  child.once('error', error => {
+    if (runtime !== current) return;
+    state.error = error.message;
+    state.server = 'failed';
+    publish();
+  });
+  child.once('exit', (code, signal) => {
+    if (runtime !== current) return;
+    runtime = undefined;
+    const reason = signal ? `信号 ${signal}` : `退出码 ${code}`;
+    appendLog(`MORAI 启动器已退出（${reason}）。`);
+    state.server = current.intentional || code === 0 ? 'stopped' : 'failed';
+    if (!current.intentional && mode === 'cdp-guard' && !quitting) {
+      state.server = 'starting';
+      setTimeout(() => {
+        if (!runtime && state.mode === mode && !quitting) void enqueue(() => startServer(mode));
+      }, code === 42 ? 150 : 2000);
+    }
+    publish();
+  });
+}
+
+function enqueue(work) {
+  const result = operation.then(work, work);
+  operation = result.catch(() => {});
+  return result.then(() => state);
+}
+
+async function restartToCdp() {
+  const desktop = await detectCodexCdp();
+  if (!desktop.supported) throw new Error('当前系统暂不支持 CDP 启动器。');
+  if (desktop.multiple) throw new Error('检测到多个 Codex 桌面主进程，请先只保留一个窗口。');
+  if (desktop.running && !desktop.cdp) {
+    const running = runningCodexTasks();
+    if (running) throw new Error(`检测到 ${running} 条仍在运行的 Codex 任务，请等任务结束后再重启桌面。`);
+    const choice = await dialog.showMessageBox(mainWindow, {
+      type: 'warning',
+      title: '重启 Codex 到 CDP 模式',
+      message: '需要关闭并重新打开 Codex 桌面，才能启用 CDP 代理。',
+      detail: '当前没有检测到运行中的任务。MORAI 服务也会切换到 CDP 模式。',
+      buttons: ['取消', '关闭并重启'],
+      defaultId: 0,
+      cancelId: 0
+    });
+    if (choice.response !== 1) return;
+    await stopServer();
+    await closeCodexDesktop(desktop.pid);
+  }
+  await startServer('cdp');
+  await refreshCdp(true);
+}
+
+async function restartAntigravityToCdp() {
+  const desktop = await detectAntigravityCdp();
+  if (!desktop.supported) throw new Error('当前系统暂不支持 Antigravity CDP 启动器。');
+  if (!desktop.installed) throw new Error('当前电脑未检测到 Antigravity 桌面安装包。');
+  if (desktop.multiple) throw new Error('检测到多个 Antigravity 桌面主进程，请先只保留一个窗口。');
+  if (desktop.running && !desktop.cdp) {
+    const running = runningAntigravityTaskCount();
+    if (running) throw new Error(`检测到 ${running} 条仍在运行的 Antigravity 任务，请等任务结束后再重启。`);
+    const choice = await dialog.showMessageBox(mainWindow, {
+      type: 'warning',
+      title: '重启 Antigravity 到 CDP 模式',
+      message: '需要关闭并重新打开 Antigravity 桌面，才能启用 CDP 代理。',
+      detail: '当前没有检测到运行中的任务。重启后 MORAI 将自动接入 Antigravity。',
+      buttons: ['取消', '关闭并重启'],
+      defaultId: 0,
+      cancelId: 0
+    });
+    if (choice.response !== 1) return;
+    await closeAntigravityDesktop(desktop.pid);
+  }
+  if (!desktop.cdp) {
+    await launchAntigravityCdp();
+  }
+  await refreshCdp(true);
+  if (runtime) await startServer(state.mode);
+}
+
+async function refreshCdp(force = false) {
+  if (probing || !['win32', 'darwin'].includes(process.platform)) return;
+  if (!force && (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible() || mainWindow.isMinimized())) return;
+  probing = true;
+  lastCdpProbeAt = Date.now();
+  try {
+    const prevCodex = JSON.stringify(state.cdp);
+    const prevAgy = JSON.stringify(state.antigravityCdp);
+    const prevKimi = JSON.stringify(state.kimiState);
+    const { codex, antigravity, kimi } = await detectDesktopCdpStates({
+      codex: state.cdp,
+      antigravity: state.antigravityCdp
+    });
+    state.cdp = codex;
+    state.antigravityCdp = antigravity;
+    if (kimi) state.kimiState = kimi;
+    if (JSON.stringify(codex) !== prevCodex || JSON.stringify(antigravity) !== prevAgy || JSON.stringify(state.kimiState) !== prevKimi) {
+      publish();
+    }
+  } finally {
+    probing = false;
+  }
+}
+
+function stopCdpPolling() {
+  if (cdpTimer) {
+    clearInterval(cdpTimer);
+    cdpTimer = undefined;
+  }
+}
+
+function startCdpPolling() {
+  if (quitting || cdpTimer) return;
+  cdpTimer = setInterval(() => void refreshCdp(), 15_000);
+}
+
+let tray;
+let closePrompt = false;
+
+async function chooseCloseAction() {
+  if (closePrompt) return;
+  closePrompt = true;
+  try {
+    const choice = await dialog.showMessageBox(mainWindow, {
+      type: 'question',
+      title: '关闭 MORAI',
+      message: '要最小化到系统托盘，还是退出 MORAI？',
+      detail: '最小化后服务会继续在后台运行。勾选记住后，以后关闭窗口将直接执行同一操作。',
+      buttons: ['最小化到托盘', '退出'],
+      defaultId: 0,
+      cancelId: 0,
+      checkboxLabel: '记住我的选择，以后不再询问',
+      checkboxChecked: false
+    });
+    const remembered = closeActionForDialog(choice.response, choice.checkboxChecked);
+    if (remembered) {
+      closeAction = remembered;
+      await saveMode().catch(() => {});
+    }
+    if (choice.response === 0) mainWindow?.hide();
+    else if (choice.response === 1) app.quit();
+  } finally {
+    closePrompt = false;
+  }
+}
+
+function createWindow() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+    return;
+  }
+  mainWindow = new BrowserWindow({
+    width: 980,
+    height: 820,
+    minWidth: 740,
+    minHeight: 620,
+    frame: false,
+    transparent: true,
+    hasShadow: false,
+    show: false,
+    autoHideMenuBar: true,
+    backgroundColor: '#00000000',
+    title: 'MORAI',
+    icon: join(workspace, 'build', 'icon.png'),
+    webPreferences: {
+      preload: join(workspace, 'desktop', 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  });
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (url === relaySiteUrl || url === relayPortalUrl || url === communityUrl) {
+      void shell.openExternal(url).catch(error => appendLog(`无法打开链接：${error.message}`));
+    }
+    return { action: 'deny' };
+  });
+  const syncMaximized = () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('window:maximized', mainWindow.isMaximized());
+    }
+  };
+  mainWindow.once('ready-to-show', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.show();
+    syncMaximized();
+  });
+  mainWindow.on('maximize', syncMaximized);
+  mainWindow.on('unmaximize', syncMaximized);
+  mainWindow.loadFile(join(workspace, 'desktop', 'index.html'));
+  mainWindow.on('close', event => {
+    if (quitting) return;
+    event.preventDefault();
+    if (closeAction === 'quit') app.quit();
+    else if (closeAction === 'tray') mainWindow.hide();
+    else void chooseCloseAction();
+  });
+  mainWindow.on('show', () => {
+    publish(true);
+    startCdpPolling();
+    void refreshCdp(true);
+  });
+  mainWindow.on('restore', () => {
+    publish(true);
+    startCdpPolling();
+    void refreshCdp(true);
+  });
+  mainWindow.on('focus', () => {
+    if (Date.now() - lastCdpProbeAt > 5000) void refreshCdp(true);
+  });
+  mainWindow.on('hide', () => stopCdpPolling());
+  mainWindow.on('minimize', () => stopCdpPolling());
+  mainWindow.on('closed', () => {
+    stopCdpPolling();
+    if (publishTimer) { clearTimeout(publishTimer); publishTimer = undefined; }
+    mainWindow = undefined;
+  });
+}
+
+function createTray() {
+  let trayIcon = join(workspace, 'build', process.platform === 'win32' ? 'tray.ico' : 'icon.png');
+  if (process.platform === 'darwin') {
+    const icon = nativeImage.createFromPath(trayIcon);
+    const size = 16;
+    trayIcon = icon.resize({ width: size });
+    trayIcon.addRepresentation({
+      scaleFactor: 2,
+      dataURL: icon.resize({ width: size * 2 }).toDataURL()
+    });
+  }
+  tray = new Tray(trayIcon);
+  tray.setToolTip('MORAI - 后台运行');
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: '显示 MORAI', click: () => createWindow() },
+    { type: 'separator' },
+    { label: '退出 MORAI', click: () => app.quit() }
+  ]));
+  tray.on('click', () => createWindow());
+}
+
+const singleInstance = app.requestSingleInstanceLock();
+if (!singleInstance) app.quit();
+else {
+  app.on('second-instance', () => createWindow());
+  app.on('activate', () => createWindow());
+  app.on('window-all-closed', () => {});
+  app.on('before-quit', event => {
+    if (quitting) return;
+    event.preventDefault();
+    quitting = true;
+    stopCdpPolling();
+    if (publishTimer) { clearTimeout(publishTimer); publishTimer = undefined; }
+    void stopServer().finally(() => {
+      tray?.destroy();
+      app.exit(0);
+    });
+  });
+
+  app.whenReady().then(async () => {
+    try {
+      const settings = JSON.parse(await readFile(settingsPath, 'utf8'));
+      if (state.modes.some(mode => mode.id === settings.mode)) state.mode = settings.mode;
+      closeAction = validCloseAction(settings.closeAction);
+    } catch {}
+    ipcMain.handle('window:minimize', () => {
+      mainWindow?.minimize();
+    });
+    ipcMain.handle('window:toggle-maximize', () => {
+      if (!mainWindow || mainWindow.isDestroyed()) return false;
+      if (mainWindow.isMaximized()) mainWindow.unmaximize();
+      else mainWindow.maximize();
+      return mainWindow.isMaximized();
+    });
+    ipcMain.handle('window:close', () => {
+      mainWindow?.close();
+    });
+    ipcMain.handle('window:is-maximized', () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isMaximized()));
+    ipcMain.handle('state:get', () => ({ ...state, closeAction }));
+    ipcMain.handle('mode:set', (_event, mode) => enqueue(() => startServer(mode)));
+    ipcMain.handle('server:start', (_event, mode) => enqueue(() => startServer(mode)));
+    ipcMain.handle('server:stop', () => enqueue(() => stopServer()));
+    ipcMain.handle('desktop:restart-cdp', () => enqueue(() => restartToCdp()));
+    ipcMain.handle('desktop:restart-antigravity-cdp', () => enqueue(() => restartAntigravityToCdp()));
+    ipcMain.handle('settings:close-action', async (_event, value) => {
+      closeAction = validCloseAction(value);
+      await saveMode();
+      publish();
+      return { ...state, closeAction };
+    });
+    ipcMain.handle('configuration:get', () => configuration.view());
+    ipcMain.handle('configuration:save', (_event, revision, config) => configuration.save(revision, config));
+    ipcMain.handle('configuration:pair', (_event, action, revision, code) => configuration.pair(action, revision, code));
+    ipcMain.handle('configuration:long-code', () => configuration.longCode());
+    ipcMain.handle('relay:get', () => configuration.relayGet());
+    ipcMain.handle('relay:save', async (_event, payload) => {
+      const res = await configuration.relaySave(payload);
+      void refreshQrEndpoints();
+      return res;
+    });
+    ipcMain.handle('relay:revoke-device', (_event, id) => configuration.relayRevokeDevice(id));
+    ipcMain.handle('relay:delete-device', (_event, id) => configuration.relayDeleteDevice(id));
+    ipcMain.handle('relay:rotate-identity', async () => {
+      const res = await configuration.relayRotateIdentity();
+      void refreshQrEndpoints();
+      return res;
+    });
+    ipcMain.handle('pairing:origin', (_event, origin) => selectQrEndpoint(origin));
+    ipcMain.handle('link:open', async (_event, kind) => {
+      if (kind === 'relay-portal') {
+        await shell.openExternal(relayPortalUrl);
+        return;
+      }
+      if (kind !== 'pairing') return;
+      const url = state.pairingUrl && new URL(state.pairingUrl);
+      if (url && ['http:', 'https:'].includes(url.protocol)) await shell.openExternal(url.href);
+    });
+    Menu.setApplicationMenu(null);
+    createTray();
+    createWindow();
+    void refreshCdp(true);
+    startCdpPolling();
+    void enqueue(() => startServer(state.mode));
+  });
+}

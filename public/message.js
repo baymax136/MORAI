@@ -1,0 +1,866 @@
+import { Marked } from '/vendor/marked.js';
+import DOMPurify from '/vendor/dompurify.js';
+import { icon, iconButton, referenceIcon } from './icons.js';
+import { mathExtensions, renderFormulas } from './markdown-math.js';
+import { handoffButton, handoffSourceLink } from './thread-handoff.js';
+import { t } from './i18n.js';
+import { parseWorkspaceLink } from './workspace-link.js';
+import {
+  getCachedTranslation,
+  getTargetLang,
+  getTranslationState,
+  isScopeEnabled,
+  needsTranslationClient,
+  requestTranslation,
+  subscribeTranslation
+} from './translator.js';
+
+const cjkStrongExtension = {
+  name: 'cjkStrong',
+  level: 'inline',
+  start(src) {
+    return src.indexOf('**');
+  },
+  tokenizer(src) {
+    if (src.startsWith('***')) return;
+    const match = /^\*\*(?=\S)([^\n*]+?(?:\*(?!\*)[^\n*]+?)*)(?<=\S)\*\*(?!\*)/.exec(src);
+    if (!match) return;
+    const inner = match[1];
+    // Fix CommonMark flanking delimiter edge cases with CJK / full-width punctuation.
+    if (!/(?:^[\p{P}\p{S}]|[\p{P}\p{S}]$)/u.test(inner)) return;
+    return {
+      type: 'strong',
+      raw: match[0],
+      text: inner,
+      tokens: this.lexer.inlineTokens(inner)
+    };
+  }
+};
+
+const markdown = new Marked({ breaks: true, extensions: [...mathExtensions, cjkStrongExtension] });
+DOMPurify.addHook('beforeSanitizeAttributes', node => {
+  if (node.nodeName !== 'A') return;
+  node.removeAttribute('data-morai-workspace-link');
+  const href = node.getAttribute('href');
+  const fileReference = node.hasAttribute('data-file-reference');
+  const link = parseWorkspaceLink(href, { fileReference });
+  if (link?.explicit) {
+    node.setAttribute('data-morai-workspace-link', href);
+    node.setAttribute('href', '#');
+  } else if (fileReference) {
+    node.removeAttribute('href');
+  }
+});
+let highlighter;
+let powershell;
+
+export function element(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+export async function copyText(text) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // The local HTTP page can still copy during a button click.
+    }
+  }
+  const buffer = element('textarea', '', 'copy-buffer');
+  const focused = document.activeElement;
+  buffer.value = text;
+  buffer.readOnly = true;
+  (focused?.closest('dialog') ?? document.body).append(buffer);
+  buffer.focus({ preventScroll: true });
+  buffer.select();
+  const copied = document.execCommand('copy');
+  buffer.remove();
+  focused?.focus({ preventScroll: true });
+  if (!copied) throw new Error('复制失败');
+}
+
+function copyButton(readText) {
+  const button = iconButton('copy', '复制');
+  let timer;
+  button.addEventListener('click', async () => {
+    clearTimeout(timer);
+    let result;
+    try {
+      await copyText(readText());
+      result = '已复制';
+      button.replaceChildren(icon('check'));
+    } catch {
+      result = '复制失败';
+    }
+    button.title = result;
+    button.setAttribute('aria-label', result);
+    timer = setTimeout(() => {
+      button.replaceChildren(icon('copy'));
+      button.title = '复制';
+      button.setAttribute('aria-label', '复制');
+    }, 1450);
+  });
+  return button;
+}
+
+function codeBlock(pre, previous) {
+  const original = pre.firstElementChild;
+  const source = (original?.textContent ?? pre.textContent).replace(/\n$/, '');
+  const language = original?.className?.match(/(?:^|\s)language-([\w+-]+)/)?.[1] || '纯文本';
+  const block = element('div', '', 'code-block');
+  const toolbar = element('div', '', 'code-toolbar');
+  const actions = element('div', '', 'code-actions');
+  pre.dataset.numbered = previous?.dataset.numbered ?? 'true';
+  pre.dataset.wrap = previous?.dataset.wrap ?? 'false';
+  for (const [flag, glyph, on, off] of [
+    ['numbered', 'number', '显示行号', '隐藏行号'],
+    ['wrap', 'wrap', '开启自动换行', '关闭自动换行']
+  ]) {
+    const enabled = pre.dataset[flag] === 'true';
+    const button = iconButton(glyph, enabled ? off : on);
+    button.setAttribute('aria-pressed', enabled);
+    button.addEventListener('click', () => {
+      const pressed = pre.dataset[flag] !== 'true';
+      pre.dataset[flag] = pressed;
+      button.setAttribute('aria-pressed', pressed);
+      button.setAttribute('aria-label', pressed ? off : on);
+      button.title = pressed ? off : on;
+    });
+    actions.append(button);
+  }
+  actions.append(copyButton(() => source));
+  toolbar.append(element('span', language), actions);
+  const code = setCodeLines(pre, source);
+  pre.replaceWith(block);
+  block.append(toolbar, pre);
+  if (previous) {
+    const scroll = previous.scrollLeft;
+    queueMicrotask(() => { pre.scrollLeft = scroll; });
+  }
+  if (language !== '纯文本') {
+    highlighter ??= import('/vendor/highlight.js').then(module => module.default);
+    return highlighter.then(async engine => {
+      if (['powershell', 'ps1', 'pwsh', 'ps'].includes(language.toLowerCase()) && !engine.getLanguage('powershell')) {
+        powershell ??= import('/vendor/highlight-powershell.js').then(module => engine.registerLanguage('powershell', module.default));
+        await powershell;
+      }
+      const syntax = language.toLowerCase() === 'pwsh' ? 'powershell' : language;
+      if (!code.isConnected || !engine.getLanguage(syntax)) return;
+      const value = engine.highlight(source, { language: syntax, ignoreIllegals: true }).value;
+      const tokens = DOMPurify.sanitize(value, { RETURN_DOM_FRAGMENT: true, ALLOWED_TAGS: ['span'], ALLOWED_ATTR: ['class'] });
+      let line = 0;
+      function colorize(node, classes = '') {
+        if (node.nodeType === Node.TEXT_NODE) {
+          const parts = node.textContent.split('\n');
+          for (const [index, part] of parts.entries()) {
+            if (index) line++;
+            if (part) code.children[line]?.append(classes ? element('span', part, classes) : document.createTextNode(part));
+          }
+        } else {
+          const next = [classes, node.className].filter(Boolean).join(' ');
+          node.childNodes.forEach(child => colorize(child, next));
+        }
+      }
+      for (const row of code.children) row.replaceChildren();
+      colorize(tokens);
+    }).catch(() => {});
+  }
+}
+
+function setCodeLines(pre, source) {
+  const code = element('code');
+  code.append(...source.split('\n').map(line => element('span', line, 'code-line')));
+  pre.replaceChildren(code);
+  return code;
+}
+
+export function renderMarkdown(container, text) {
+  return renderMessageMarkup(container, markdown.parse(text));
+}
+
+function sanitizeMessageMarkup(markup, options) {
+  const fragment = DOMPurify.sanitize(markup, {
+    RETURN_DOM_FRAGMENT: true,
+    ALLOW_DATA_ATTR: false,
+    ADD_URI_SAFE_ATTR: ['data-morai-workspace-link'],
+    ALLOWED_TAGS: [
+      'p', 'br', 'hr', 'strong', 'em', 'del', 'blockquote', 'ol', 'ul', 'li',
+      'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre', 'code', 'a', 'span',
+      'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td',
+      'img', 'figure', 'figcaption', 'sup', 'sub', 'input'
+    ],
+    ALLOWED_ATTR: [
+      'href', 'title', 'class', 'start', 'data-morai-math', 'data-morai-workspace-link',
+      'src', 'alt', 'width', 'height', 'align', 'colspan', 'rowspan',
+      'type', 'checked', 'disabled'
+    ],
+    ...options
+  });
+  for (const node of fragment.querySelectorAll('[class]:not(code)')) node.removeAttribute('class');
+  return fragment;
+}
+
+function markdownSearchContent(text, markup) {
+  const content = element('div', '', 'message-text');
+  content.append(sanitizeMessageMarkup(markup ?? markdown.parse(text), { FORBID_TAGS: ['img', 'input'] }));
+  for (const pre of content.querySelectorAll('pre')) {
+    const source = (pre.firstElementChild?.textContent ?? pre.textContent).replace(/\n$/, '');
+    setCodeLines(pre, source);
+  }
+  return content;
+}
+
+export function transcriptSearchContent(item, text) {
+  const wrapper = element('div');
+  if (['agentMessage', 'reasoning', 'plan'].includes(item.kind)) {
+    const reasoning = item.kind === 'reasoning';
+    const original = markdownSearchContent(text, text === item.text ? item.html : undefined);
+    const translated = isScopeEnabled(reasoning ? 'reasoning' : 'replies') &&
+      getCachedTranslation(text, reasoning ? 'reasoning' : 'reply');
+    if (translated && translated !== text) {
+      if (getTranslationState().display === 'bilingual') wrapper.append(original);
+      wrapper.append(markdownSearchContent(translated));
+    } else wrapper.append(original);
+  } else if (item.kind === 'userMessage') {
+    const body = element('div', '', 'message-text');
+    renderUserText(body, text, item.questionReplies);
+    wrapper.append(body);
+    for (const details of body.querySelectorAll('details:not([open])')) {
+      for (const child of details.children) if (child.tagName !== 'SUMMARY') child.hidden = true;
+    }
+  } else {
+    const fields = item.kind === 'event' ? [text] : [item.label, item.summary];
+    for (const field of fields.filter(Boolean)) wrapper.append(element('div', field));
+  }
+  return wrapper;
+}
+
+export function renderMessageMarkup(container, markup) {
+  const previous = [...container.querySelectorAll('.code-block pre')];
+  const fragment = sanitizeMessageMarkup(markup);
+  for (const input of fragment.querySelectorAll('input')) {
+    if (input.getAttribute('type')?.toLowerCase() !== 'checkbox') {
+      input.remove();
+    } else {
+      input.disabled = true;
+      input.className = 'task-checkbox';
+    }
+  }
+  for (const anchor of fragment.querySelectorAll('a[href]')) {
+    if (anchor.hasAttribute('data-morai-workspace-link')) continue;
+    anchor.target = '_blank';
+    anchor.rel = 'noreferrer noopener';
+  }
+  for (const img of [...fragment.querySelectorAll('img')]) {
+    const src = (img.getAttribute('src') || '').trim();
+    if (!/^(?:\/api\/|https?:\/\/|data:image\/)/i.test(src)) {
+      img.remove();
+      continue;
+    }
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.className = 'markdown-image';
+    if (!img.closest('a')) {
+      const link = element('a', '', 'markdown-image-link');
+      link.href = src;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.title = img.alt ? `${img.alt}（点击查看原图）` : '点击查看原图';
+      img.replaceWith(link);
+      link.append(img);
+    }
+  }
+  const code = [...fragment.querySelectorAll('pre')].map((pre, index) => codeBlock(pre, previous[index]));
+  for (const table of fragment.querySelectorAll('table')) {
+    for (const cell of table.querySelectorAll('th[align], td[align]')) {
+      const align = cell.getAttribute('align')?.toLowerCase();
+      if (['left', 'center', 'right'].includes(align)) {
+        cell.style.textAlign = align;
+      }
+    }
+    const wrap = element('div', '', 'table-wrap');
+    table.replaceWith(wrap);
+    wrap.append(table);
+    queueMicrotask(() => {
+      if (wrap.isConnected && wrap.scrollWidth > wrap.clientWidth) wrap.dataset.wide = 'true';
+    });
+  }
+  const formulas = renderFormulas(fragment);
+  container.replaceChildren(fragment);
+  return Promise.all([...code, formulas]);
+}
+
+export function formatTime(value, includeDate = false) {
+  if (!Number.isFinite(value) || value < 1) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const time = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }).format(date);
+  if (!includeDate || date.toDateString() === new Date().toDateString()) return time;
+  return new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' }).format(date) + ' ' + time;
+}
+
+export function formatStatus(status) {
+  return ({
+    inProgress: '进行中', pending: '等待中', completed: '已完成', failed: '失败',
+    declined: '已拒绝', interrupted: '已中断', timedOut: '超时', running: '运行中',
+    pendingInit: '等待启动', shutdown: '已停止', notFound: '不可用', errored: '失败'
+  })[status] ?? '';
+}
+
+const handoffSpace = '(?:\\s|&#x20;|&#32;|&nbsp;)*';
+const handoffTag = name => '\\\\*(?:<|&lt;|&#60;|&#x3c;)' +
+  (name.startsWith('/') ? '\\\\*' + name : name) + '\\\\*(?:>|&gt;|&#62;|&#x3e;)';
+const handoffStart = new RegExp('^' + handoffSpace + [
+  handoffTag('realtime_delegation'),
+  handoffTag('source') + 'transcript_tail_flush' + handoffTag('/source'),
+  handoffTag('input') + '[\\s\\S]*?' + handoffTag('/input'),
+  handoffTag('transcript_delta')
+].join(handoffSpace));
+const handoffEnd = new RegExp(handoffTag('/transcript_delta') + handoffSpace + handoffTag('/realtime_delegation'));
+
+function formatInlineNotification(raw) {
+  const match = /^\s*<notification\b([^>]*)>([\s\S]*?)<\/notification>\s*$/i.exec(String(raw || ''));
+  if (!match) return null;
+  const attrs = {};
+  for (const attr of match[1].matchAll(/([a-zA-Z0-9_:-]+)\s*=\s*"([^"]*)"/g)) attrs[attr[1]] = attr[2];
+  const inner = match[2]
+    .replace(/<output-file\b[^>]*>[\s\S]*?<\/output-file>/gi, '')
+    .replace(/<output-file\b[^>]*\/>/gi, '');
+  let title = '';
+  let wallTime = '';
+  const body = [];
+  for (const line of inner.split(/\r?\n/).map(s => s.trim()).filter(Boolean)) {
+    if (/^Title\s*:/i.test(line)) title = line.replace(/^Title\s*:\s*/i, '').trim();
+    else if (/^Severity\s*:/i.test(line) || /^Read the output file to retrieve the result\s*:/i.test(line)) continue;
+    else if (/^Wall\s*time\s*:/i.test(line)) {
+      const m = /([\d.]+)\s*s(?:ec(?:ond)?s?)?/i.exec(line);
+      if (m) {
+        const sec = Number(m[1]);
+        if (Number.isFinite(sec)) {
+          wallTime = sec < 60
+            ? `${sec < 10 ? sec.toFixed(1) : Math.round(sec)} 秒`
+            : `${Math.floor(sec / 60)} 分 ${Math.round(sec % 60)} 秒`.replace(/ 0 秒$/, '钟');
+        }
+      }
+    } else body.push(line);
+  }
+  const type = String(attrs.type || '').toLowerCase();
+  const lowerTitle = title.toLowerCase();
+  const prefix = type.includes('completed') || lowerTitle.includes('completed') ? '后台任务已完成'
+    : type.includes('timed_out') || type.includes('timeout') || lowerTitle.includes('timed') ? '后台任务超时'
+      : type.includes('killed') || type.includes('stopped') || lowerTitle.includes('killed') ? '后台任务已停止'
+        : type.includes('lost') || lowerTitle.includes('lost') ? '后台任务已断开'
+          : type.includes('failed') || type.includes('error') || lowerTitle.includes('failed') ? '后台任务失败'
+            : '后台通知';
+  let summary = body.join(' · ')
+    .replace(/\s+(?:completed|failed|timed out|was stopped by user|was stopped)\.?$/i, '')
+    .trim();
+  if (!summary && title && !/^Background process\b/i.test(title)) summary = title;
+  return [prefix, summary].filter(Boolean).join(' · ') + (wallTime ? `（${wallTime}）` : '');
+}
+
+function renderUserText(container, text, replies) {
+  if (replies?.length) {
+    container.classList.remove('has-voice-handoff');
+    const list = element('dl', '', 'question-replies');
+    for (const { question, answer } of replies) {
+      const pair = element('div');
+      pair.append(element('dt', question), element('dd', answer));
+      list.append(pair);
+    }
+    container.replaceChildren(list);
+    return replies.map(({ question, answer }) => question + '：' + answer).join('\n');
+  }
+  const formattedNote = formatInlineNotification(text);
+  if (formattedNote) {
+    container.classList.remove('has-voice-handoff');
+    container.textContent = formattedNote;
+    return formattedNote;
+  }
+  const start = handoffStart.exec(text);
+  container.classList.toggle('has-voice-handoff', Boolean(start));
+  if (!start) {
+    const source = handoffSourceLink(text);
+    if (source) {
+      const link = element('a', source.label, 'handoff-source-link');
+      link.href = source.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      container.replaceChildren(source.head, link, source.tail);
+    } else container.textContent = text;
+    return text;
+  }
+  const tail = text.slice(start[0].length);
+  const end = handoffEnd.exec(tail);
+  const transcript = tail.slice(0, end?.index ?? tail.length);
+  const comment = end ? tail.slice(end.index + end[0].length).trim() : '';
+  const card = element('details', '', 'voice-handoff');
+  card.open = container.querySelector('.voice-handoff')?.open ?? false;
+  const header = element('summary');
+  header.append(icon('mic'), element('span', '语音会话转写'), icon('chevron-right'));
+  const body = element('div', '', 'voice-handoff-body');
+
+  const rows = transcript.split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => {
+    const role = /^(assistant|user|助手|用户)\s*[:：]\s*/i.exec(line);
+    return role ? { speaker: /^(?:user|用户)$/i.test(role[1]) ? '用户' : '助手', text: line.slice(role[0].length) }
+      : { text: line };
+  });
+  const speakers = new Set(rows.flatMap(row => row.speaker ? [row.speaker] : []));
+  let previous;
+  for (const row of rows) {
+    if (row.speaker && row.speaker !== previous) {
+      if (speakers.size > 1) body.append(element('strong', row.speaker));
+      previous = row.speaker;
+    }
+    body.append(element('p', row.text));
+  }
+  if (!body.childElementCount) body.append(element('p', '没有转写文字。'));
+  card.append(header, body);
+  container.replaceChildren(card);
+  if (comment) container.append(element('div', comment, 'voice-handoff-comment'));
+  return [rows.map(row => row.speaker ? row.speaker + '：' + row.text : row.text).join('\n'), comment].filter(Boolean).join('\n\n');
+}
+
+export function createMessage(item, loadText, threadId, tts, onPromote, onHandoff) {
+  const node = element('article', '', 'message ' + item.kind);
+  const user = item.kind === 'userMessage';
+  const assistant = item.kind === 'agentMessage';
+  const translatable = assistant || item.kind === 'plan';
+  if (user || assistant) node.setAttribute('aria-label', user ? '你发送的消息' : '助手回复');
+  const text = element('div', '', 'message-text' + (user ? '' : ' markdown'));
+  const translatedBox = element('div', '', 'message-translated');
+  translatedBox.hidden = true;
+  const translatedLabel = element('div', '译文', 'message-translated-label');
+  const translatedBody = element('div', '', 'message-translated-body markdown');
+  translatedBox.append(translatedLabel, translatedBody);
+  const attachments = element('div', '', 'message-attachments');
+  attachments.hidden = true;
+  const contextWrap = element('div', '', 'message-context-blocks');
+  contextWrap.hidden = true;
+  const metadata = element('div', '', 'message-meta');
+  const queueStatus = element('span', '', 'message-status');
+  queueStatus.hidden = true;
+  const promoteButton = element('button', t('引导'), 'queue-promote-btn');
+  promoteButton.type = 'button';
+  promoteButton.hidden = true;
+  let currentItem = item;
+  let promoting = false;
+  promoteButton.addEventListener('click', async () => {
+    if (promoting || !onPromote) return;
+    promoting = true;
+    promoteButton.disabled = true;
+    promoteButton.textContent = t('正在提交…');
+    try {
+      await onPromote(currentItem);
+    } catch {
+      // The transcript owner displays the delivery error.
+    } finally {
+      promoting = false;
+      promoteButton.disabled = false;
+      promoteButton.textContent = t(currentItem.queueAction === 'next' ? '优先发送' : '引导');
+    }
+  });
+  const time = element('time');
+  let lastText = '';
+  let preview = '';
+  let lastMarkup;
+  let lastReplies;
+  let userCopy = '';
+  let lastAttachments = '';
+  let lastContextBlocks = '';
+  let translatedText = '';
+  let translatedForSource = '';
+  let translatedForLang = '';
+  let translating = false;
+  let userTranslateOverride = null; // null | 'translated' | 'original'
+  let autoTranslateTimer = null;
+  let retryTimer = null;
+  let retryCount = 0;
+  let translateSeq = 0;
+  let lastRenderSig = '';
+  let everConnected = false;
+
+  function activeDisplayedText() {
+    if (user) return userCopy;
+    if (translatable && shouldShowTranslated() && translatedText && translatedForSource === lastText && translatedForLang === getTargetLang()) {
+      return translatedText;
+    }
+    return lastText;
+  }
+
+  function shouldShowTranslated() {
+    if (!translatable || !lastText.trim()) return false;
+    if (userTranslateOverride === 'original') return false;
+    if (userTranslateOverride === 'translated') return true;
+    return isScopeEnabled('replies');
+  }
+
+  let translateButton;
+  function renderOriginalBody() {
+    if (user) userCopy = renderUserText(text, lastText, lastReplies ? JSON.parse(lastReplies) : undefined);
+    else if (lastMarkup) renderMessageMarkup(text, lastMarkup);
+    else renderMarkdown(text, lastText);
+  }
+
+  function syncTranslateUi() {
+    if (!translatable) return;
+    if (node.isConnected) everConnected = true;
+    const trState = getTranslationState();
+    const targetLang = trState.effectiveTarget;
+    const want = shouldShowTranslated();
+    if (want && (!translatedText || translatedForSource !== lastText || translatedForLang !== targetLang)) {
+      const cached = getCachedTranslation(lastText, 'reply', targetLang);
+      if (cached !== null) {
+        translatedText = cached;
+        translatedForSource = lastText;
+        translatedForLang = targetLang;
+      }
+    }
+    const hasFresh = Boolean(translatedText && translatedForSource === lastText && translatedForLang === targetLang && translatedText !== lastText);
+    const showingTranslated = want && hasFresh;
+
+    if (translateButton) {
+      translateButton.hidden = !lastText.trim();
+      translateButton.disabled = translating;
+      translateButton.setAttribute('aria-pressed', String(showingTranslated));
+      translateButton.dataset.translating = String(translating);
+      const label = translating
+        ? t('翻译中…')
+        : showingTranslated
+          ? t('查看原文')
+          : t('翻译此回复');
+      translateButton.title = label;
+      translateButton.setAttribute('aria-label', label);
+    }
+
+    const renderSig = showingTranslated
+      ? `tr|${trState.display}|${targetLang}|${lastText}|${translatedText}|${lastMarkup || ''}`
+      : `orig|${lastText}|${lastMarkup || ''}|${lastReplies || ''}`;
+    if (renderSig === lastRenderSig) return;
+    lastRenderSig = renderSig;
+
+    if (showingTranslated) {
+      if (trState.display === 'bilingual') {
+        renderOriginalBody();
+        translatedLabel.textContent = targetLang === 'en' ? 'Translation (EN)' : '译文（中文）';
+        renderMarkdown(translatedBody, translatedText);
+        translatedBox.hidden = false;
+      } else {
+        translatedBox.hidden = true;
+        renderMarkdown(text, translatedText);
+      }
+    } else {
+      translatedBox.hidden = true;
+      renderOriginalBody();
+    }
+  }
+
+  function scheduleRetry(source, targetLang) {
+    clearTimeout(retryTimer);
+    if (retryCount >= 2) return;
+    retryCount++;
+    retryTimer = setTimeout(() => {
+      if (node.isConnected && shouldShowTranslated() && lastText === source && getTargetLang() === targetLang) {
+        void runTranslate();
+      }
+    }, 5_500);
+  }
+
+  async function runTranslate({ force = false } = {}) {
+    if (!translatable || !lastText.trim()) return;
+    clearTimeout(retryTimer);
+    const source = lastText;
+    const targetLang = getTargetLang();
+    if (!force && !needsTranslationClient(source, targetLang)) {
+      translatedText = '';
+      translatedForSource = source;
+      translatedForLang = targetLang;
+      syncTranslateUi();
+      return;
+    }
+    const cached = !force ? getCachedTranslation(source, 'reply', targetLang) : null;
+    if (cached !== null) {
+      translatedText = cached;
+      translatedForSource = source;
+      translatedForLang = targetLang;
+      retryCount = 0;
+      syncTranslateUi();
+      return;
+    }
+    const seq = ++translateSeq;
+    translating = true;
+    syncTranslateUi();
+    try {
+      const res = await requestTranslation(source, 'reply', { targetLang, force });
+      if (seq !== translateSeq || source !== lastText || targetLang !== getTargetLang()) return;
+      if (res?.failed) {
+        if (force) userTranslateOverride = null;
+        else scheduleRetry(source, targetLang);
+        return;
+      }
+      retryCount = 0;
+      translatedText = res?.skipped ? '' : (res?.translated || '');
+      translatedForSource = source;
+      translatedForLang = targetLang;
+    } catch {
+      if (seq !== translateSeq) return;
+      if (force) userTranslateOverride = null;
+      else scheduleRetry(source, targetLang);
+    } finally {
+      if (seq === translateSeq) {
+        translating = false;
+        syncTranslateUi();
+      }
+    }
+  }
+
+  function scheduleAutoTranslate(immediate = false) {
+    clearTimeout(autoTranslateTimer);
+    if (!translatable || !shouldShowTranslated() || !lastText.trim()) return;
+    const targetLang = getTargetLang();
+    if (translatedForSource === lastText && translatedForLang === targetLang) {
+      syncTranslateUi();
+      return;
+    }
+    const cached = getCachedTranslation(lastText, 'reply', targetLang);
+    if (cached !== null) {
+      translatedText = cached;
+      translatedForSource = lastText;
+      translatedForLang = targetLang;
+      retryCount = 0;
+      syncTranslateUi();
+      return;
+    }
+    if (!needsTranslationClient(lastText, targetLang)) return;
+    if (immediate) {
+      void runTranslate();
+    } else {
+      autoTranslateTimer = setTimeout(() => {
+        if (node.isConnected && shouldShowTranslated()) void runTranslate();
+      }, 850);
+    }
+  }
+
+  const more = element('button', '继续阅读', 'action-button reply-more');
+  more.type = 'button';
+  more.hidden = true;
+  async function loadMore({ throwOnError = false } = {}) {
+    if (more.disabled || more.hidden) return false;
+    more.disabled = true;
+    const before = lastText;
+    try {
+      const page = await loadText(before.length);
+      if (before !== lastText) return false;
+      lastText += page.text;
+      translatedForSource = '';
+      if (user) userCopy = renderUserText(text, lastText);
+      else renderMarkdown(text, lastText);
+      more.hidden = page.next === null;
+      more.textContent = '继续阅读';
+      if (translatable) scheduleAutoTranslate(true);
+      return lastText.length > before.length;
+    } catch (error) {
+      more.textContent = '重新加载';
+      more.title = error.message;
+      if (throwOnError) throw error;
+      return false;
+    } finally { more.disabled = false; }
+  }
+  more.addEventListener('click', () => void loadMore());
+  let speakButton;
+  let speakId = item.id;
+  let syncSpeak = () => {};
+  if (translatable) {
+    translateButton = iconButton('translate', '翻译此回复', 'icon-button translate-button');
+    translateButton.setAttribute('aria-pressed', 'false');
+    translateButton.addEventListener('click', () => {
+      if (translating) return;
+      const targetLang = getTargetLang();
+      const currentlyShowing = shouldShowTranslated() && translatedText && translatedForSource === lastText && translatedForLang === targetLang;
+      if (currentlyShowing) {
+        userTranslateOverride = 'original';
+        syncTranslateUi();
+      } else {
+        userTranslateOverride = 'translated';
+        void runTranslate({ force: true });
+      }
+    });
+    const unsubscribeTranslate = subscribeTranslation(() => {
+      if (!node.isConnected) {
+        if (everConnected) {
+          clearTimeout(autoTranslateTimer);
+          clearTimeout(retryTimer);
+          unsubscribeTranslate();
+        }
+        return;
+      }
+      everConnected = true;
+      userTranslateOverride = null;
+      retryCount = 0;
+      syncTranslateUi();
+      if (shouldShowTranslated()) scheduleAutoTranslate(true);
+    });
+  }
+  if (assistant && tts) {
+    speakButton = iconButton('volume', '朗读回复', 'icon-button speak-button');
+    speakButton.setAttribute('aria-pressed', 'false');
+    syncSpeak = () => {
+      const active = tts.isPlaying(speakId);
+      const queuedPos = tts.queuePosition ? tts.queuePosition(speakId) : 0;
+      const queued = queuedPos > 0;
+      speakButton.setAttribute('aria-pressed', String(active || queued));
+      speakButton.dataset.speaking = String(active);
+      speakButton.dataset.queued = String(queued);
+      if (queued) speakButton.dataset.queuePos = String(queuedPos);
+      else delete speakButton.dataset.queuePos;
+      const label = active
+        ? '停止当前朗读'
+        : queued
+          ? `排队朗读中（第 ${queuedPos} 位，点击取消排队）`
+          : '朗读回复（播放中将自动排队）';
+      speakButton.title = label;
+      speakButton.setAttribute('aria-label', label);
+    };
+    speakButton.addEventListener('click', () => {
+      tts.toggle(speakId, activeDisplayedText());
+      syncSpeak();
+    });
+    tts.subscribe(() => { if (speakButton.isConnected) syncSpeak(); });
+    syncSpeak();
+    metadata.append(queueStatus, promoteButton, time, translateButton, speakButton, copyButton(() => activeDisplayedText()));
+  } else if (translatable) {
+    metadata.append(queueStatus, promoteButton, time, translateButton, copyButton(() => activeDisplayedText()));
+  } else {
+    metadata.append(queueStatus, promoteButton, time, copyButton(() => user ? userCopy : lastText));
+  }
+  const handoff = assistant && onHandoff && handoffButton([text, translatedBody], activeDisplayedText,
+    (excerpt, hasSelection) => onHandoff({ threadId, text: excerpt, partial: !hasSelection && !more.hidden }));
+  if (handoff) metadata.append(handoff);
+  if (item.kind === 'plan') node.append(element('strong', '计划'));
+  node.append(attachments, contextWrap, text, translatedBox, more, metadata);
+  return {
+    node,
+    loadMore,
+    searchText: () => lastText,
+    update(next) {
+      currentItem = next;
+      if (handoff) handoff.hidden = !next.text?.trim();
+      speakId = next.id || speakId;
+      if (speakButton) {
+        speakButton.hidden = !next.text || tts?.isEnabled?.() === false;
+        syncSpeak();
+      }
+      const replies = next.questionReplies && JSON.stringify(next.questionReplies);
+      const contentChanged = preview !== next.text || lastMarkup !== next.html || lastReplies !== replies;
+      if (contentChanged) {
+        const hadPrev = Boolean(preview);
+        preview = lastText = next.text;
+        lastMarkup = next.html;
+        lastReplies = replies;
+        retryCount = 0;
+        if (translatable) {
+          syncTranslateUi();
+          scheduleAutoTranslate(!hadPrev);
+        } else {
+          renderOriginalBody();
+        }
+      } else if (translatable) {
+        syncTranslateUi();
+      }
+      more.hidden = lastText.length >= (next.textLength ?? preview.length);
+      node.dataset.phase = next.phase || '';
+      node.dataset.queueState = next.queueState || '';
+      queueStatus.textContent = next.queueStatus || '';
+      queueStatus.hidden = !next.queueStatus;
+      const showPromote = Boolean(onPromote && next.queueState === 'queued' && next.canPromote);
+      promoteButton.hidden = !showPromote;
+      if (showPromote && !promoting) promoteButton.textContent = t(next.queueAction === 'next' ? '优先发送' : '引导');
+      if (!showPromote) {
+        promoting = false;
+        promoteButton.disabled = false;
+        promoteButton.textContent = t('引导');
+      } else if (!promoting) {
+        promoteButton.textContent = t('引导');
+      }
+      text.hidden = !next.text && !(next.questionReplies?.length);
+      const ctxSig = JSON.stringify(next.contextBlocks ?? []);
+      if (ctxSig !== lastContextBlocks) {
+        const openTitles = new Set([...contextWrap.querySelectorAll('details[open]')].map(d => d.dataset.ctxKey));
+        lastContextBlocks = ctxSig;
+        contextWrap.replaceChildren();
+        for (const [idx, block] of (next.contextBlocks ?? []).entries()) {
+          const details = element('details', '', 'message-context-block');
+          const key = `${idx}:${block.title || ''}`;
+          details.dataset.ctxKey = key;
+          details.dataset.kind = block.kind || 'envelope';
+          if (openTitles.has(key)) details.open = true;
+          const summary = element('summary', '', 'message-context-summary');
+          const glyph = block.kind === 'ide' || block.kind === 'instructions' ? 'file'
+            : block.kind === 'command' ? 'terminal'
+            : 'info';
+          summary.append(icon(glyph), element('span', block.title || '附加信息', 'message-context-title'));
+          if (block.summary) summary.append(element('span', block.summary, 'message-context-preview'));
+          const chevron = icon('chevron-right');
+          chevron.classList.add('message-context-chevron');
+          summary.append(chevron);
+          const body = element('pre', block.content || '', 'message-context-body');
+          details.append(summary, body);
+          contextWrap.append(details);
+        }
+        contextWrap.hidden = !contextWrap.childElementCount;
+      }
+      const signature = JSON.stringify([next.references, next.attachments]);
+      if (signature !== lastAttachments) {
+        lastAttachments = signature;
+        attachments.replaceChildren();
+        for (const reference of next.references ?? []) {
+          const badge = element('span', '', 'message-reference');
+          badge.append(referenceIcon(reference, threadId), element('span', reference.label));
+          attachments.append(badge);
+        }
+        const photos = (next.attachments ?? []).filter(f => f.kind === 'image' && f.url);
+        attachments.dataset.photoCount = String(photos.length);
+        for (const file of next.attachments ?? []) {
+          const isPhoto = file.kind === 'image' && file.url;
+          const link = element(file.url ? 'a' : 'span', '', isPhoto ? 'message-photo' : 'message-document');
+          if (file.url) {
+            link.href = !isPhoto && file.url.startsWith('/api/chatgpt/assets/')
+              ? file.url + (file.url.includes('?') ? '&download=1' : '?download=1')
+              : file.url;
+          }
+          if (isPhoto) {
+            const image = element('img');
+            image.loading = 'lazy';
+            image.decoding = 'async';
+            image.src = file.url;
+            image.alt = file.name || '图片';
+            link.target = '_blank';
+            link.rel = 'noopener';
+            link.title = file.name ? `${file.name}（点击查看原图）` : '点击查看原图';
+            link.append(image);
+          } else {
+            if (file.url) {
+              link.download = file.name || 'file';
+              link.target = '_blank';
+              link.rel = 'noopener';
+            }
+            const extMatch = /\.([a-z0-9]{1,8})$/i.exec(file.name || '');
+            const badge = file.meta || (extMatch ? extMatch[1].toUpperCase() : '');
+            const info = element('span', '', 'message-doc-info');
+            info.append(element('span', file.name || '文件', 'message-doc-name'));
+            if (badge) info.append(element('small', badge, 'message-doc-meta'));
+            link.append(icon('file'), info);
+          }
+          attachments.append(link);
+        }
+        attachments.hidden = !attachments.childElementCount;
+      }
+      time.textContent = formatTime(next.timestamp, true);
+      time.hidden = !time.textContent;
+    }
+  };
+}

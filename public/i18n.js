@@ -1,0 +1,597 @@
+const STORAGE_KEY = 'morai:ui-lang';
+const VALID_LOCALES = new Set(['zh-CN', 'en']);
+
+const listeners = new Set();
+let persistHook = null;
+let currentLocale = readStoredLocale();
+let observer = null;
+let applyingDom = false;
+
+const origTextNodes = new WeakMap();
+const origAttrs = new WeakMap();
+
+const SKIP_SELECTOR = [
+  '[data-no-ui-i18n]',
+  'script',
+  'style',
+  'code',
+  'pre',
+  'textarea',
+  '.markdown',
+  '.message-text',
+  '.message-translated',
+  '.reasoning-translated',
+  '.thread-row strong',
+  '.thread-row .thread-preview',
+  '.workspace-toggle > span',
+  '.workspace-toggle small',
+  '#workspace-name',
+  '#thread-name',
+  '#chatgpt-title',
+  '.terminal-text',
+  '.diff-output',
+  '.code-block',
+  '.fulltext-hit'
+].join(', ');
+
+export const ZH_TO_EN = Object.freeze({
+  // Topbar & Sidebar
+  '收起会话侧栏': 'Collapse sidebar',
+  '展开会话侧栏': 'Expand sidebar',
+  '拖动调整会话侧栏宽度': 'Drag to resize sidebar',
+  '调整会话侧栏宽度': 'Resize sidebar',
+  '切换会话 / 工作区': 'Switch session / workspace',
+  '选择 ChatGPT 对话': 'Select ChatGPT chat',
+  '选择对话': 'Select chat',
+  '切换电脑': 'Switch computer',
+  '客户端与设置': 'Clients & Settings',
+  '客户端与常用设置': 'Clients & Quick Settings',
+  '对话': 'Chat',
+  '会话模式': 'Conversation mode',
+  '会话与工作区': 'Sessions & Workspaces',
+  '会话分组': 'Session grouping',
+  '新建会话': 'New Chat',
+  '新建工作区': 'New Workspace',
+  '新建对话': 'New Chat',
+  '连接能力': 'Capabilities',
+  '远程画面': 'Remote Screen',
+  '打开远程画面': 'Open Remote Screen',
+  '最近会话': 'Recent',
+  '按工作区': 'By Workspace',
+  '搜索会话或工作区': 'Search chats or workspaces',
+  '搜索最近对话': 'Search recent chats',
+  '刷新': 'Refresh',
+  '刷新中': 'Refreshing',
+  '刷新会话和工作区': 'Refresh chats & workspaces',
+  '刷新 ChatGPT 对话': 'Refresh ChatGPT chats',
+  '置顶': 'Pinned',
+  '没有匹配的会话': 'No matching chats',
+  '暂无会话': 'No chats yet',
+  '桌面侧栏当前未显示该工作区的会话。': 'No sessions visible for this workspace in desktop sidebar.',
+  '展开更多': 'Show more',
+  '收起': 'Collapse',
+  '使用对话链接': 'Open via chat link',
+  'ChatGPT 对话链接': 'ChatGPT chat URL',
+  '引入': 'Import',
+  '打开': 'Open',
+  '手机登录 ChatGPT': 'Sign in ChatGPT on phone',
+  '重新连接 ChatGPT': 'Reconnect ChatGPT',
+  '打开配置中心': 'Open Settings',
+  '复制文件夹路径': 'Copy folder path',
+
+  // Quick settings menu
+  '切换客户端': 'Switch Client',
+  '常用设置': 'Quick Settings',
+  '外观': 'Theme',
+  '外观主题': 'Appearance theme',
+  '浅色': 'Light',
+  '深色': 'Dark',
+  '自动': 'Auto',
+  '系统语言': 'Language',
+  '界面语言': 'Interface Language',
+  '全局翻译': 'Auto Translate',
+  '内容翻译': 'Content Translation',
+  '译文显示': 'Display',
+  '仅译文': 'Translated',
+  '译文': 'Translated',
+  '双语': 'Bilingual',
+  '原文': 'Original',
+  '运行中发送': 'While busy',
+  '运行中发送方式': 'Send while busy',
+  '排队': 'Queue',
+  '引导': 'Steer',
+  '排队模式': 'Queue mode',
+  '引导模式': 'Steer mode',
+  '已切换为引导模式。': 'Switched to Steer mode.',
+  '已切换为排队模式。': 'Switched to Queue mode.',
+  '优先发送': 'Send next',
+  '已置为下一条发送': 'Moved to the front of the queue',
+  '已请求优先发送': 'Priority send requested',
+  '已排队 · 优先发送': 'Queued · Next to send',
+  '正在上屏…': 'Sending…',
+  '正在引导…': 'Steering…',
+  '已请求引导': 'Steering requested',
+  '已发送引导': 'Steering message sent',
+  '引导失败，请稍后重试。': 'Could not steer. Try again shortly.',
+  '已加入排队，等待当前回复完成': 'Queued until the current reply finishes',
+  '已排队 · 等待当前回复完成': 'Queued · Waiting for current reply',
+  '显示语音输入': 'Voice input',
+  '语音触发': 'Voice trigger',
+  '语音触发方式': 'Voice trigger mode',
+  '点击': 'Tap',
+  '长按': 'Hold',
+  '语音上屏': 'Voice mode',
+  '语音上屏方式': 'Voice delivery mode',
+  '实时': 'Live',
+  '整段': 'Whole',
+  '预览精修': 'Hybrid',
+  '语音栏位': 'Voice layout',
+  '语音按钮位置': 'Voice button layout',
+  '单语音键': 'Single',
+  '独立行': 'Bar',
+  '工具栏': 'Toolbar',
+  '上下文圆环': 'Context ring',
+  'Token 数值': 'Token count',
+  '剩余额度': 'Quota remaining',
+  '自动朗读回复': 'Auto-read replies',
+  '任务完成/审批提示音': 'Completion / approval sound',
+  '浏览器系统通知': 'Browser notifications',
+  '公网连接角标': 'Relay status badge',
+  '窗口悬浮桌宠': 'Floating pet',
+  '桌宠形象': 'Pet avatar',
+  '悬浮桌宠形象': 'Floating pet avatar',
+  '果冻': 'Slime',
+  '小摩': 'Momo',
+  '摩喵': 'Cat',
+  '柴柴': 'Shiba',
+  '桌宠大小': 'Pet size',
+  '桌宠显示大小': 'Pet display size',
+  '桌宠透明度': 'Pet opacity',
+  '桌宠工坊 / 自定义': 'Pet Studio / Custom',
+  '详细设置': 'Full Settings',
+  '退出到主页': 'Return to Home',
+
+  // Pairing & Relay
+  '配对电脑': 'Pair Computer',
+  '继续上次连接': 'Reconnect to Last Computer',
+  '输入长效配对码，或扫描电脑管理页中对应地址的二维码。': 'Enter the long-term pairing code or scan the QR code on your computer.',
+  '配对码': 'Pairing code',
+  '输入配对码': 'Enter pairing code',
+  '配对': 'Pair',
+  '记住配对码': 'Remember pairing code',
+  '扫码配对': 'Scan QR',
+  '公网连接方式': 'Public relay sign-in method',
+  '账号登录': 'Account Sign-in',
+  '账号邮箱': 'Email',
+  '密码': 'Password',
+  '请输入密码（至少 8 位）': 'Enter password (min 8 chars)',
+  '登录并查找在线电脑': 'Sign in & find online PCs',
+  '没有账号？免费注册': 'No account? Sign up free',
+  '已有账号？返回登录': 'Have an account? Sign in',
+  '订阅与密钥管理 ↗': 'Subscription & Keys ↗',
+  '门户': 'Portal',
+  '退出': 'Sign out',
+  '复制': 'Copy',
+  '已复制': 'Copied',
+  '复制失败': 'Copy failed',
+  '授权': 'Authorize',
+  '输入电脑端配对码完成首次授权': 'Enter PC pairing code for first-time authorization',
+  '改用扫码授权': 'Use QR scan instead',
+  '返回列表': 'Back to list',
+  '扫描电脑端公网二维码': 'Scan PC Public QR Code',
+  '或粘贴公网配对链接': 'Or paste public pairing link',
+  '连接': 'Connect',
+
+  // Composer & Chat & Transcript
+  '发送': 'Send',
+  '停止': 'Stop',
+  '语音输入': 'Voice input',
+  '发送消息': 'Send message',
+  '给当前会话发消息…': 'Message current session…',
+  '给 ChatGPT 发消息…': 'Message ChatGPT…',
+  '输入消息，Enter 发送，Shift+Enter 换行': 'Type a message, Enter to send, Shift+Enter for newline',
+  '附加文件': 'Attach files',
+  '添加参考': 'Add reference',
+  '工作区文件': 'Workspace files',
+  '网页终端': 'Web terminal',
+  '终端': 'Terminal',
+  '继续阅读': 'Read more',
+  '重新加载': 'Reload',
+  '加载更多': 'Load more',
+  '重试': 'Retry',
+  '正在加载…': 'Loading…',
+  '暂无输出': 'No output',
+  '自动换行': 'Word wrap',
+  '显示行号': 'Show line numbers',
+  '隐藏行号': 'Hide line numbers',
+  '开启自动换行': 'Enable word wrap',
+  '关闭自动换行': 'Disable word wrap',
+  '纯文本': 'Plain text',
+  '朗读回复': 'Read reply aloud',
+  '停止当前朗读': 'Stop reading',
+  '朗读回复（播放中将自动排队）': 'Read reply aloud (queues automatically)',
+  '推理摘要': 'Reasoning',
+  '思考过程': 'Thinking',
+  '执行过程': 'Execution',
+  '工具调用': 'Tool Call',
+  '运行命令': 'Run command',
+  '工具': 'Tool',
+  '工具输出图片': 'Tool output image',
+  '变更文件': 'Changed files',
+  '文件变更': 'File changes',
+  '此文件没有可显示的 diff。': 'No diff available for this file.',
+  '待办': 'Todo',
+  '待处理': 'Pending',
+  '计划': 'Plan',
+  '进行中': 'In progress',
+  '等待中': 'Pending',
+  '已完成': 'Completed',
+  '失败': 'Failed',
+  '已拒绝': 'Declined',
+  '已中断': 'Interrupted',
+  '超时': 'Timed out',
+  '运行中': 'Running',
+  '等待启动': 'Starting',
+  '已停止': 'Stopped',
+  '不可用': 'Unavailable',
+  '这一轮已停止': 'This turn was stopped',
+  '这一轮执行失败，请重试。': 'This turn failed. Please try again.',
+  '语音会话转写': 'Voice transcript',
+  '没有转写文字。': 'No transcript text.',
+  '附加信息': 'Context',
+  '你发送的消息': 'Your message',
+  '助手回复': 'Assistant reply',
+  '交给另一个助手': 'Hand off to another assistant',
+  '这台电脑暂无可接收交接的其他助手。': 'No other assistant on this computer can receive a handoff.',
+  '请选择助手': 'Select an assistant',
+  '请选择会话': 'Select a conversation',
+  '目标助手': 'Target assistant',
+  '目标会话': 'Target conversation',
+  '原会话': 'Original conversation',
+  '打开原会话': 'Open original conversation',
+  '文件路径': 'File path',
+  '交接内容（可编辑）': 'Handoff content (editable)',
+  '确认发送': 'Confirm and send',
+  '预览包含已加载的内容。返回原会话可加载更多。': 'This preview includes the loaded content. Return to the conversation to load more.',
+  '长内容将作为 Markdown 附件随消息发送。': 'Long content will be sent as a Markdown attachment.',
+  '交接内容超过附件大小限制，请缩小选择范围。': 'The handoff exceeds the attachment size limit. Select a shorter excerpt.',
+  '正在加载目标会话…': 'Loading conversations…',
+  '该助手还没有可选会话。': 'This assistant has no conversations to select.',
+  '目标助手当前为只读，连接后可重试。': 'The target assistant is read-only. Connect it and try again.',
+  '加载目标会话失败，请重试。': 'Could not load conversations. Try again.',
+  '正在加入发送队列…': 'Adding to the send queue…',
+  '交接未能加入发送队列，请重试。': 'Could not queue the handoff. Try again.',
+  '交接已加入发送队列，目标会话接通后自动发送。': 'Handoff queued. It will send when the target conversation connects.',
+  '目标会话暂不可用。重新打开该会话后将继续发送队列中的交接。': 'The target conversation is unavailable. Reopen it to send the queued handoff.',
+  '当前电脑已切换，请重新打开交接。': 'The connected computer changed. Reopen the handoff.',
+  '提问': 'User message',
+  '附件：{name}': 'Attachment: {name}',
+  '未命名附件': 'Unnamed attachment',
+  '图片无法加载：{name}': 'Image unavailable: {name}',
+  '查看原尺寸长图': 'Open full-size image',
+  '无法加载长图排版样式。': 'Could not load the image layout.',
+  'MORAI 对话分享': 'MORAI Conversation',
+  '由 MORAI 生成 · {date}': 'Exported by MORAI · {date}',
+  '过程说明': 'Progress update',
+  '生成分享长图': 'Share as an image',
+  '起始消息': 'Start message',
+  '结束消息': 'End message',
+  '加载更早消息': 'Load earlier messages',
+  '正在加载更早消息…': 'Loading earlier messages…',
+  '加载更早消息失败，请重试。': 'Could not load earlier messages. Please try again.',
+  '生成长图': 'Generate image',
+  '当前对话暂无可导出的文字消息。': 'This conversation has no text messages to export.',
+  '结束消息须在起始消息处或之后。': 'The end message must be at or after the start message.',
+  '正在绘制分享长图…': 'Generating image…',
+  '对话分享长图': 'Conversation image',
+  '保存 PNG 长图': 'Save PNG',
+  '系统分享': 'Share',
+  '部分消息读取失败，请重试。': 'Could not load some messages. Please try again.',
+  '生成分享长图失败。': 'Could not generate the image.',
+  '无法生成分享图片。': 'Could not generate the image.',
+  '无法生成分享图片，请缩小导出范围后重试。': 'Could not generate the image. Select a shorter range and try again.',
+  '所选内容太长，无法生成单张图片，请缩小导出范围。': 'The selected content is too long for one image. Select a shorter range.',
+  '会话轮次': 'Conversation turn',
+  '翻译': 'Translate',
+  '翻译中…': 'Translating…',
+  '查看原文': 'Original',
+  '查看译文': 'Translated',
+  '重新翻译': 'Retranslate',
+  '译文（点击切换原文）': 'Translated (click to show original)',
+  '翻译此回复': 'Translate this reply',
+  '切换原文 / 译文': 'Toggle original / translation',
+  '后台任务已完成': 'Background task completed',
+  '后台任务超时': 'Background task timed out',
+  '后台任务已停止': 'Background task stopped',
+  '后台任务已断开': 'Background task disconnected',
+  '后台任务失败': 'Background task failed',
+  '后台通知': 'Background notice',
+
+  // Configuration Center
+  '配置中心': 'Settings',
+  '配置分区': 'Settings sections',
+  '返回会话': 'Back to Chat',
+  '返回会话 ↗': 'Back to Chat ↗',
+  '使用偏好': 'Preferences',
+  '项目与订阅': 'Project & Subscription',
+  '续费与兑换': 'Renew & Redeem',
+  'MORAI 官网': 'MORAI Website',
+  '开源仓库': 'Source Repository',
+  '使用文档': 'Documentation',
+  '语言与翻译': 'Language & Translation',
+  '管理解锁': 'Admin Unlock',
+  '多账号管理': 'Accounts',
+  'MCP 工具': 'MCP Tools',
+  '语音输出': 'Voice Output (TTS)',
+  '公网安全中继': 'Public E2EE Relay',
+  '访问地址': 'Access Endpoints',
+  '客户端默认配置': 'Client Defaults',
+  '通知提醒': 'Notifications',
+  '浏览器界面与交互': 'Interface & Interaction',
+  '页面缩放': 'Page Zoom',
+  '文字大小': 'Font Size',
+  '恢复默认比例': 'Reset Default Zoom',
+  '显示语音输入按钮': 'Show voice input button',
+  '显示剩余额度圆环': 'Show quota ring',
+  '显示上下文圆环': 'Show context ring',
+  '显示上下文 token 数值': 'Show context token count',
+  '自动朗读助手回复': 'Auto-read assistant replies',
+  '显示悬浮桌宠': 'Show floating pet',
+  '显示公网连接角标': 'Show public relay status badge',
+  '当前会话': 'Current Session',
+  '模型、推理与权限': 'Model, Reasoning & Permissions',
+  '审批策略': 'Approval Policy',
+  '复制会话链接': 'Copy Session Link',
+  '长效配对码': 'Long-term Pairing Code',
+  '解锁': 'Unlock',
+  '保存': 'Save',
+  '保存设置': 'Save Settings',
+  '保存翻译配置': 'Save Translation Config',
+  '刷新状态': 'Refresh Status',
+  '取消': 'Cancel',
+  '确定': 'Confirm',
+  '删除': 'Delete',
+  '关闭': 'Close',
+  '测试翻译': 'Test Translation',
+  '清空翻译缓存': 'Clear Translation Cache',
+  '启用全局内容翻译': 'Enable global content translation',
+  '翻译目标语言': 'Target language',
+  '目标语言': 'Target Language',
+  '跟随界面语言': 'Follow UI language',
+  '简体中文': 'Simplified Chinese',
+  '英文 (English)': 'English',
+  '译文显示方式': 'Display mode',
+  '仅显示译文（可随时切回原文）': 'Translated only (toggleable to original)',
+  '双语对照（原文 + 译文）': 'Bilingual (original + translation)',
+  '翻译内容范围': 'Translation Scope',
+  '项目列表（工作区名称）': 'Project list (workspace names)',
+  '对话名称（会话标题与预览）': 'Conversation titles & previews',
+  '思考过程（推理摘要）': 'Thinking / reasoning process',
+  'AI 回复（助手消息）': 'AI replies (assistant messages)',
+  '服务端翻译引擎': 'Server Translation Engine',
+  '翻译引擎': 'Translation Engine',
+  '智能自动（推荐：免配置免费引擎，配好大模型后自动优先）': 'Auto (Recommended: free zero-config engine, prefers LLM if configured)',
+  'MyMemory 免费翻译（国内直连，免 Key）': 'MyMemory Free Translate (No API key)',
+  '微软免费翻译（免 Key）': 'Microsoft Free Translate (No API key)',
+  'Google 免费翻译（免 Key，需外网/代理）': 'Google Free Translate (No API key)',
+  'AI 大模型翻译（OpenAI 兼容接口）': 'AI LLM Translate (OpenAI-compatible)',
+  '快捷预设': 'Quick Presets',
+  '接口地址 (Base URL)': 'API Base URL',
+  '模型名称': 'Model Name',
+  '清除已保存 Key': 'Clear Saved Key',
+  '已保存翻译设置。': 'Translation settings saved.',
+  '已清空翻译缓存。': 'Translation cache cleared.',
+  '全局语言与内容翻译': 'Global Language & Translation',
+  '切换系统界面语言（中文 / English），并配置自动翻译项目列表、对话名称、思考过程与 AI 回复。': 'Switch UI language (Chinese / English) and configure automatic translation for project lists, chat titles, thinking traces, and AI replies.',
+  '无需填写任何 Key 即可使用“智能自动 / 微软免费翻译”。如需更高技术准确度，可切换 AI 大模型并填写 OpenAI 兼容接口（与语音 AI 纠错同域名时自动复用 Key）。': 'Works out of the box with Auto / Microsoft Free Translate (no API key needed). For higher technical accuracy, switch to AI LLM (automatically reuses Speech Polish API key when on the same host).'
+});
+
+const DYNAMIC_PATTERNS = [
+  [/^已选 (\d+) 条消息，含 (\d+) 条你的消息$/, (_, n, users) => `${n} ${n === '1' ? 'message' : 'messages'} selected (${users} from you)`],
+  [/^长图已生成，包含 (\d+) 条消息，其中 (\d+) 条是你发送的。$/, (_, n, users) => `Image ready with ${n} ${n === '1' ? 'message' : 'messages'} (${users} from you).`],
+  [/^执行过程 · (\d+) 项工具调用$/, (_, n) => `Execution · ${n} tool ${n === '1' ? 'call' : 'calls'}`],
+  [/^工具调用 · (\d+) 项$/, (_, n) => `Tool calls · ${n}`],
+  [/^(\d+) 项进行中$/, (_, n) => `${n} running`],
+  [/^(\d+) 项失败$/, (_, n) => `${n} failed`],
+  [/^(\d+) 项进行中 · (\d+) 项失败$/, (_, r, f) => `${r} running · ${f} failed`],
+  [/^变更文件 · (\d+) 个$/, (_, n) => `Changed files · ${n}`],
+  [/^(\d+(?:\.\d+)?) 秒$/, (_, s) => `${s}s`],
+  [/^退出码 (-?\d+)$/, (_, c) => `Exit code ${c}`],
+  [/^聊天全文匹配（(\d+)）$/, (_, n) => `Full-text matches (${n})`],
+  [/^正在全文搜索「(.+)」…$/, (_, q) => `Searching "${q}"…`],
+  [/^在 (.+) 新建会话$/, (_, name) => `New chat in ${name}`],
+  [/^(.+) 的选项$/, (_, name) => `Options for ${name}`],
+  [/^(.+) 连接能力$/, (_, name) => `${name} Capabilities`],
+  [/^(.+) 远程画面$/, (_, name) => `${name} Remote Screen`],
+  [/^排队朗读中（第 (\d+) 位，点击取消排队）$/, (_, n) => `Queued for TTS (#${n}, click to cancel)`],
+  [/^点击恢复默认大小 \((\d+)%\)$/, (_, n) => `Click to reset default size (${n}%)`],
+  [/^点击恢复不透明 \((\d+)%\)$/, (_, n) => `Click to reset opacity (${n}%)`],
+  [/^已缓存 (\d+) 条译文$/, (_, n) => `${n} cached translations`]
+];
+
+function readStoredLocale() {
+  try {
+    const val = localStorage.getItem(STORAGE_KEY);
+    if (VALID_LOCALES.has(val)) return val;
+  } catch { /* ignore */ }
+  return 'zh-CN';
+}
+
+export function getLocale() {
+  return currentLocale;
+}
+
+export function isEnglish() {
+  return currentLocale === 'en';
+}
+
+export function setLocalePersist(fn) {
+  persistHook = typeof fn === 'function' ? fn : null;
+}
+
+export function onLocaleChange(fn) {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+export function translateUiString(raw) {
+  if (typeof raw !== 'string' || !raw) return raw;
+  if (currentLocale !== 'en') return raw;
+  const trimmed = raw.trim();
+  if (!trimmed) return raw;
+  let translated = ZH_TO_EN[trimmed];
+  if (!translated) {
+    for (const [pattern, replacer] of DYNAMIC_PATTERNS) {
+      const m = pattern.exec(trimmed);
+      if (m) {
+        translated = replacer(...m);
+        break;
+      }
+    }
+  }
+  if (!translated) return raw;
+  const lead = raw.slice(0, raw.indexOf(trimmed));
+  const trail = raw.slice(raw.indexOf(trimmed) + trimmed.length);
+  return lead + translated + trail;
+}
+
+export function t(zhText, vars) {
+  let out = currentLocale === 'en' ? translateUiString(zhText) : zhText;
+  if (vars && typeof vars === 'object') {
+    out = out.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
+  }
+  return out;
+}
+
+function shouldSkipElement(el) {
+  if (!el || el.nodeType !== Node.ELEMENT_NODE) return true;
+  if (el.closest?.(SKIP_SELECTOR)) return true;
+  return false;
+}
+
+function applyElementAttributes(el) {
+  if (shouldSkipElement(el)) return;
+  const attrs = ['placeholder', 'title', 'aria-label'];
+  let saved = origAttrs.get(el);
+  for (const attr of attrs) {
+    const val = el.getAttribute(attr);
+    if (val === null || val === '') continue;
+    if (!saved) {
+      saved = {};
+      origAttrs.set(el, saved);
+    }
+    const knownEn = saved[attr] !== undefined ? translateUiString(saved[attr]) : null;
+    if (saved[attr] === undefined || (val !== saved[attr] && val !== knownEn)) {
+      // Capture latest Chinese source (or original source)
+      if (/[\u3400-\u9FFF]/.test(val) || saved[attr] === undefined) {
+        saved[attr] = val;
+      }
+    }
+    const desired = currentLocale === 'en' ? translateUiString(saved[attr]) : saved[attr];
+    if (desired !== val) el.setAttribute(attr, desired);
+  }
+}
+
+function applyTextNode(node) {
+  const parent = node.parentElement;
+  if (!parent || shouldSkipElement(parent)) return;
+  const val = node.nodeValue;
+  if (!val || !val.trim()) return;
+  let orig = origTextNodes.get(node);
+  if (orig === undefined) {
+    if (!/[\u3400-\u9FFF]/.test(val)) return;
+    orig = val;
+    origTextNodes.set(node, orig);
+  } else {
+    const knownEn = translateUiString(orig);
+    if (val !== orig && val !== knownEn && /[\u3400-\u9FFF]/.test(val)) {
+      orig = val;
+      origTextNodes.set(node, orig);
+    }
+  }
+  const desired = currentLocale === 'en' ? translateUiString(orig) : orig;
+  if (desired !== val) node.nodeValue = desired;
+}
+
+export function applyDomTranslations(root = document.body) {
+  if (!root || applyingDom) return;
+  applyingDom = true;
+  try {
+    if (root.nodeType === Node.ELEMENT_NODE) applyElementAttributes(root);
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      if (node.nodeType === Node.ELEMENT_NODE) applyElementAttributes(node);
+      else if (node.nodeType === Node.TEXT_NODE) applyTextNode(node);
+    }
+  } finally {
+    applyingDom = false;
+  }
+}
+
+export function setLocale(next, { persist = true, notify = true } = {}) {
+  const normalized = VALID_LOCALES.has(next) ? next : 'zh-CN';
+  const changed = normalized !== currentLocale;
+  currentLocale = normalized;
+  if (typeof document !== 'undefined') {
+    document.documentElement.lang = normalized;
+    document.documentElement.dataset.lang = normalized;
+  }
+  if (persist) {
+    try { localStorage.setItem(STORAGE_KEY, normalized); } catch { /* ignore */ }
+    try { persistHook?.(normalized); } catch { /* ignore */ }
+  }
+  if (typeof document !== 'undefined' && document.body) {
+    applyDomTranslations(document.body);
+  }
+  if (changed && notify) {
+    for (const fn of listeners) {
+      try { fn(normalized); } catch { /* ignore */ }
+    }
+  }
+  return normalized;
+}
+
+export function installDomI18n() {
+  if (typeof document === 'undefined' || !document.body) return;
+  document.documentElement.lang = currentLocale;
+  document.documentElement.dataset.lang = currentLocale;
+  if (currentLocale === 'en') applyDomTranslations(document.body);
+  if (observer) return;
+  observer = new MutationObserver(mutations => {
+    if (applyingDom || currentLocale !== 'en') return;
+    applyingDom = true;
+    try {
+      for (const m of mutations) {
+        if (m.type === 'characterData' && m.target?.nodeType === Node.TEXT_NODE) {
+          applyTextNode(m.target);
+        } else if (m.type === 'attributes' && m.target?.nodeType === Node.ELEMENT_NODE) {
+          applyElementAttributes(m.target);
+        } else if (m.type === 'childList') {
+          for (const added of m.addedNodes) {
+            if (added.nodeType === Node.TEXT_NODE) {
+              applyTextNode(added);
+            } else if (added.nodeType === Node.ELEMENT_NODE && !shouldSkipElement(added)) {
+              applyElementAttributes(added);
+              const walker = document.createTreeWalker(added, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+              let node;
+              while ((node = walker.nextNode())) {
+                if (node.nodeType === Node.ELEMENT_NODE) applyElementAttributes(node);
+                else if (node.nodeType === Node.TEXT_NODE) applyTextNode(node);
+              }
+            }
+          }
+        }
+      }
+    } finally {
+      applyingDom = false;
+    }
+  });
+  observer.observe(document.body, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+    attributes: true,
+    attributeFilter: ['placeholder', 'title', 'aria-label']
+  });
+}

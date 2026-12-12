@@ -1,0 +1,86 @@
+package com.huivos.morai;
+
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Bundle;
+import android.webkit.WebView;
+import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.WebViewListener;
+import org.json.JSONObject;
+
+public class MainActivity extends BridgeActivity {
+    private WorkspaceFileSaver fileSaver;
+    private PetOverlaySource petSource;
+    private NativeSpeechBridge speech;
+
+    @Override
+    public void onCreate(Bundle saved) {
+        registerPlugin(MoraiPlugin.class);
+        super.onCreate(saved);
+        if (getBridge() != null) {
+            ConfigurationBack.install(this, getBridge().getWebView());
+            petSource = new PetOverlaySource(this, getBridge().getWebView(), null);
+            getBridge().addWebViewListener(new WebViewListener() {
+                @Override
+                public void onPageStarted(WebView view) { speech.stop(); }
+
+                @Override
+                public void onPageCommitVisible(WebView view, String url) { petSource.syncVisibility(); }
+            });
+            openConversation(getIntent());
+        }
+    }
+
+    @Override
+    protected void load() {
+        fileSaver = new WorkspaceFileSaver(this);
+        var webView = (android.webkit.WebView) findViewById(com.getcapacitor.android.R.id.webview);
+        fileSaver.attach(webView, TaskNotificationBridge.APP_ORIGIN);
+        speech = new NativeSpeechBridge(this);
+        speech.attach(webView, TaskNotificationBridge.APP_ORIGIN);
+        new TaskNotificationBridge(this).attach(webView, TaskNotificationBridge.APP_ORIGIN, true);
+        super.load();
+    }
+
+    void openPetSettings() {
+        runOnUiThread(() -> { if (petSource != null) petSource.openSettings(); });
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (speech != null) speech.resume();
+        if (petSource != null) petSource.resume();
+    }
+
+    @Override
+    public void onPause() {
+        if (speech != null) speech.pause();
+        if (petSource != null) petSource.pause();
+        super.onPause();
+    }
+
+    @Override
+    public void onDestroy() {
+        if (speech != null) speech.pause();
+        if (fileSaver != null) fileSaver.close();
+        super.onDestroy();
+    }
+
+    @Override
+    public void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        openConversation(intent);
+    }
+
+    private void openConversation(Intent intent) {
+        String session = intent.getStringExtra(PetOverlaySource.SESSION);
+        if (session != null && getBridge() != null) {
+            intent.removeExtra(PetOverlaySource.SESSION);
+            try {
+                Uri target = PetOverlaySource.conversationUri(new JSONObject(session), Uri.parse(getBridge().getLocalUrl()));
+                PetOverlaySource.returnToConversation(getBridge().getWebView(), target);
+            } catch (Exception ignored) { }
+        }
+    }
+}

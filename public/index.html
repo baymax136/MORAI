@@ -1,0 +1,1343 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#1c1c1c">
+  <meta name="description" content="MORAI 让你在手机浏览器继续电脑上的 Codex、Antigravity 和 Kimi 会话。支持局域网直连和公网端到端加密配对。">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" type="image/svg+xml" href="/morai-icon.svg">
+  <link rel="apple-touch-icon" href="/morai-icon-192.png">
+  <title>MORAI · 用手机继续桌面 AI 会话</title>
+  <link rel="stylesheet" href="/app.css?v=pwa-colors-1">
+  <link rel="stylesheet" href="/configuration.css?v=config-safe-area-1">
+  <link rel="stylesheet" href="/landing.css?v=pwa-colors-1">
+  <script src="/app.js?v=0.1.9" type="module"></script>
+</head>
+<body>
+  <main class="shell">
+    <aside id="conversation-sidebar" class="conversation-sidebar" aria-label="会话与工作区" hidden>
+      <div class="sidebar-header">
+        <span class="sidebar-brand"><img src="/morai-icon.svg" width="24" height="24" alt="">MORAI</span>
+        <button id="sidebar-hide" class="icon-button" type="button" aria-label="收起会话侧栏" title="收起会话侧栏" aria-controls="conversation-sidebar" data-icon="sidebar"></button>
+      </div>
+      <div id="mode-switch" class="mode-switch sidebar-mode-switch" role="group" aria-label="会话模式" hidden>
+        <button id="mode-codex" type="button" aria-pressed="true">Codex</button>
+        <button id="mode-chatgpt" type="button" aria-label="ChatGPT 对话" aria-pressed="false">对话</button>
+      </div>
+      <div id="sidebar-content" class="sidebar-content"></div>
+      <div id="chatgpt-sidebar-content" class="sidebar-content" hidden></div>
+    </aside>
+    <div id="sidebar-resizer" class="sidebar-resizer" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="conversation-sidebar" aria-label="调整会话侧栏宽度" title="拖动调整会话侧栏宽度" hidden></div>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <button id="sidebar-show" class="icon-button" type="button" aria-label="展开会话侧栏" title="展开会话侧栏" aria-controls="conversation-sidebar" data-icon="sidebar" hidden></button>
+        <button id="thread-trigger" class="breadcrumbs" type="button" aria-label="切换会话 / 工作区" aria-haspopup="dialog" disabled>
+          <span id="workspace-name" class="workspace-name">MORAI</span>
+          <span class="slash" aria-hidden="true">/</span>
+          <strong id="thread-name">Codex</strong>
+          <span data-icon="chevron-down"></span>
+        </button>
+        <button id="chatgpt-trigger" class="breadcrumbs" type="button" aria-label="选择 ChatGPT 对话" aria-haspopup="dialog" hidden>
+          <strong id="chatgpt-title">选择对话</strong><span data-icon="chevron-down"></span>
+        </button>
+        <button id="quota" class="quota-indicator" type="button" aria-haspopup="dialog" hidden></button>
+        <button id="machine-trigger" class="icon-button" type="button" aria-label="切换电脑" title="切换电脑" aria-haspopup="dialog" data-icon="computer"></button>
+        <div id="settings-anchor" class="settings-anchor">
+          <button id="settings-trigger" class="icon-button" type="button" aria-label="客户端与设置" title="客户端与设置" aria-haspopup="menu" aria-expanded="false" aria-controls="settings-menu" data-icon="settings"></button>
+          <div id="settings-menu" class="settings-menu" role="menu" aria-label="客户端与常用设置" hidden>
+            <div class="settings-menu-section">
+              <div class="settings-menu-heading">切换客户端</div>
+              <div id="settings-client-list" class="settings-client-list"></div>
+            </div>
+            <div class="settings-menu-section">
+              <div class="settings-menu-heading">常用设置</div>
+              <div class="settings-quick-row">
+                <span>外观</span>
+                <div id="quick-theme-group" class="quick-segmented" role="group" aria-label="外观主题">
+                  <button type="button" data-theme-choice="light">浅色</button>
+                  <button type="button" data-theme-choice="dark">深色</button>
+                  <button type="button" data-theme-choice="system">自动</button>
+                </div>
+              </div>
+              <div class="settings-quick-row">
+                <span>系统语言</span>
+                <div id="quick-lang-group" class="quick-segmented" role="group" aria-label="系统语言">
+                  <button type="button" data-ui-lang="zh-CN">中文</button>
+                  <button type="button" data-ui-lang="en">English</button>
+                </div>
+              </div>
+              <label class="settings-quick-toggle">
+                <span>全局翻译</span>
+                <input id="quick-translate-enabled" type="checkbox">
+              </label>
+              <div id="quick-translate-display-row" class="settings-quick-row" hidden>
+                <span>译文显示</span>
+                <div id="quick-translate-display-group" class="quick-segmented" role="group" aria-label="译文显示">
+                  <button type="button" data-translate-display="replace">仅译文</button>
+                  <button type="button" data-translate-display="bilingual">双语</button>
+                </div>
+              </div>
+              <div class="settings-quick-row">
+                <span>运行中发送</span>
+                <div id="quick-send-behavior-group" class="quick-segmented" role="group" aria-label="运行中发送方式">
+                  <button type="button" data-send-behavior="queue">排队</button>
+                  <button type="button" data-send-behavior="immediate">引导</button>
+                </div>
+              </div>
+              <label class="settings-quick-toggle">
+                <span>显示语音输入</span>
+                <input id="quick-show-voice" type="checkbox">
+              </label>
+              <div class="settings-quick-row">
+                <span>语音触发</span>
+                <div id="quick-voice-trigger-group" class="quick-segmented" role="group" aria-label="语音触发方式">
+                  <button type="button" data-voice-trigger="toggle">点击</button>
+                  <button type="button" data-voice-trigger="hold">长按</button>
+                </div>
+              </div>
+              <div class="settings-quick-row">
+                <span>语音上屏</span>
+                <div id="quick-voice-delivery-group" class="quick-segmented" role="group" aria-label="语音上屏方式">
+                  <button type="button" data-voice-delivery="stream">实时</button>
+                  <button type="button" data-voice-delivery="whole">整段</button>
+                  <button type="button" data-voice-delivery="hybrid">预览精修</button>
+                </div>
+              </div>
+              <div class="settings-quick-row">
+                <span>语音栏位</span>
+                <div id="quick-voice-layout-group" class="quick-segmented" role="group" aria-label="语音按钮位置">
+                  <button type="button" data-voice-layout="single">单语音键</button>
+                  <button type="button" data-voice-layout="bar">独立行</button>
+                  <button type="button" data-voice-layout="toolbar">工具栏</button>
+                </div>
+              </div>
+              <label class="settings-quick-toggle">
+                <span>上下文圆环</span>
+                <input id="quick-show-context" type="checkbox">
+              </label>
+              <label class="settings-quick-toggle">
+                <span>Token 数值</span>
+                <input id="quick-show-token-summary" type="checkbox">
+              </label>
+              <label id="quick-quota-row" class="settings-quick-toggle">
+                <span id="quick-quota-label">剩余额度</span>
+                <input id="quick-show-quota" type="checkbox">
+              </label>
+              <label class="settings-quick-toggle">
+                <span>自动朗读回复</span>
+                <input id="quick-auto-speak" type="checkbox">
+              </label>
+              <label class="settings-quick-toggle">
+                <span>任务完成/审批提示音</span>
+                <input id="quick-notify-sound" type="checkbox">
+              </label>
+              <label class="settings-quick-toggle">
+                <span>系统通知</span>
+                <input id="quick-notify-browser" type="checkbox">
+              </label>
+              <label id="quick-relay-badge-row" class="settings-quick-toggle" hidden>
+                <span>公网连接角标</span>
+                <input id="quick-show-relay-badge" type="checkbox">
+              </label>
+              <label class="settings-quick-toggle">
+                <span>窗口悬浮桌宠</span>
+                <input id="quick-show-pet" type="checkbox">
+              </label>
+              <div class="settings-quick-row">
+                <span>桌宠形象</span>
+                <div id="quick-pet-skin-group" class="quick-segmented" role="group" aria-label="悬浮桌宠形象">
+                  <button type="button" data-pet-skin="slime">果冻</button>
+                  <button type="button" data-pet-skin="momo">小摩</button>
+                  <button type="button" data-pet-skin="cat">摩喵</button>
+                  <button type="button" data-pet-skin="shiba">柴柴</button>
+                </div>
+              </div>
+              <div class="settings-quick-row settings-pet-size-row">
+                <span>桌宠大小</span>
+                <div class="quick-pet-size-ctrl">
+                  <input id="quick-pet-size" type="range" min="30" max="350" step="5" value="100" aria-label="桌宠显示大小">
+                  <button id="quick-pet-size-reset" type="button" class="quick-pet-size-value" title="点击恢复默认大小 (100%)">100%</button>
+                </div>
+              </div>
+              <div id="quick-pet-size-presets" class="quick-pet-size-presets" role="group" aria-label="常用桌宠大小">
+                <button type="button" data-pet-size="50">50%</button>
+                <button type="button" data-pet-size="75">75%</button>
+                <button type="button" data-pet-size="100">100%</button>
+                <button type="button" data-pet-size="150">150%</button>
+                <button type="button" data-pet-size="200">200%</button>
+                <button type="button" data-pet-size="250">250%</button>
+                <button type="button" data-pet-size="300">300%</button>
+              </div>
+              <div class="settings-quick-row settings-pet-size-row">
+                <span>桌宠透明度</span>
+                <div class="quick-pet-size-ctrl">
+                  <input id="quick-pet-opacity" type="range" min="15" max="100" step="5" value="100" aria-label="桌宠透明度">
+                  <button id="quick-pet-opacity-reset" type="button" class="quick-pet-size-value" title="点击恢复不透明 (100%)">100%</button>
+                </div>
+              </div>
+              <div id="quick-pet-opacity-presets" class="quick-pet-size-presets" role="group" aria-label="常用桌宠透明度">
+                <button type="button" data-pet-opacity="30">30%</button>
+                <button type="button" data-pet-opacity="50">50%</button>
+                <button type="button" data-pet-opacity="75">75%</button>
+                <button type="button" data-pet-opacity="90">90%</button>
+                <button type="button" data-pet-opacity="100">100%</button>
+              </div>
+              <div class="settings-quick-actions">
+                <button id="quick-pet-studio" class="settings-menu-item" type="button"><span data-icon="sparkles"></span><span>桌宠工坊 / 自定义</span></button>
+                <button id="quick-remote" class="settings-menu-item" type="button" hidden><span data-icon="computer"></span><span>远程画面</span></button>
+                <button id="quick-capabilities" class="settings-menu-item" type="button"><span data-icon="shield"></span><span>连接能力</span></button>
+              </div>
+            </div>
+            <div class="settings-menu-footer">
+              <button id="settings-open-full" class="settings-menu-full" type="button">
+                <span data-icon="settings"></span>
+                <span>详细设置</span>
+                <span data-icon="chevron-right"></span>
+              </button>
+              <a class="settings-menu-home" href="/?view=home">
+                <span>退出到主页</span><span data-icon="chevron-right" aria-hidden="true"></span>
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <div id="viewport" class="viewport">
+      <div id="pairing-screen" class="site-landing" hidden>
+        <header class="site-header" data-landing-content>
+          <a class="site-brand" href="/?view=home" aria-label="MORAI 首页"><img src="/morai-icon.svg" width="36" height="36" alt=""><span>MORAI</span></a>
+          <nav class="site-nav" aria-label="网站导航">
+            <a href="#morai-overview">项目介绍</a>
+            <a href="/download.html" data-official-only>下载</a>
+            <a href="/guide.html">使用文档</a>
+            <a href="/community.html">交流与反馈</a>
+            <a href="https://github.com/baymax136/MORAI">GitHub ↗</a>
+          </nav>
+        </header>
+
+        <section id="morai-overview" class="site-intro" aria-labelledby="morai-title" data-landing-content>
+          <p class="site-eyebrow">Windows / macOS <span aria-hidden="true">·</span> MIT 开源</p>
+          <h1 id="morai-title">用手机继续<br>桌面 AI 会话</h1>
+          <p class="site-lead">在电脑上运行 MORAI，就能用手机浏览器接入 Codex、Antigravity 和 Kimi。任务还在跑，你可以随时看进度、处理审批或追加指令。</p>
+          <div class="site-intro-actions">
+            <a class="site-button" href="#pairing">连接电脑 <span aria-hidden="true">↗</span></a>
+            <a class="site-text-link" href="/guide.html#quick-start">查看快速开始 <span aria-hidden="true">→</span></a>
+          </div>
+        </section>
+
+        <section id="pairing" class="pairing" aria-labelledby="pairing-title" hidden>
+          <img class="pairing-mark" src="/morai-icon.svg" width="42" height="42" alt="MORAI">
+          <h2 id="pairing-title">配对电脑</h2>
+          <p id="pairing-subtitle">输入长效配对码，或扫描电脑管理页中对应地址的二维码。</p>
+          <a id="pairing-resume" class="action-button pairing-resume" href="/" hidden><span data-icon="computer" aria-hidden="true"></span><span>继续上次连接</span></a>
+          <div id="pairing-lan-pane">
+            <form id="pairing-form">
+              <label for="pairing-code">配对码</label>
+              <div class="pairing-code-row">
+                <input id="pairing-code" type="password" placeholder="输入配对码" maxlength="48" required spellcheck="false" autocapitalize="off" autocomplete="off">
+                <button id="pairing-submit" class="action-button primary" type="submit">配对</button>
+              </div>
+              <label class="pairing-remember" for="pairing-remember">
+                <input id="pairing-remember" type="checkbox" checked>
+                记住配对码
+              </label>
+            </form>
+            <button id="pair-scan-open" class="action-button pairing-scan-button" type="button" aria-haspopup="dialog"><span data-icon="scan"></span>扫码配对</button>
+          </div>
+          <div id="pairing-relay-pane" class="relay-pairing" hidden>
+            <div id="relay-pair-tabs" class="relay-pair-tabs" role="tablist" aria-label="公网连接方式">
+              <button id="relay-account-tab" type="button" role="tab" data-relay-tab="account" aria-selected="true" aria-controls="relay-tab-account">账号登录</button>
+              <button id="relay-scan-tab" type="button" role="tab" data-relay-tab="scan" aria-selected="false" aria-controls="relay-tab-scan" tabindex="-1">扫码配对</button>
+            </div>
+            <div id="relay-tab-account" class="relay-tab-panel" role="tabpanel" aria-labelledby="relay-account-tab">
+              <form id="relay-account-form" class="relay-account-form">
+                <label for="relay-email">账号邮箱</label>
+                <input id="relay-email" type="email" placeholder="you@example.com" required autocomplete="email">
+                <label for="relay-password">密码</label>
+                <input id="relay-password" type="password" placeholder="请输入密码（至少 8 位）" minlength="8" required autocomplete="current-password">
+                <button id="relay-account-submit" class="action-button primary relay-full-btn" type="submit">登录并查找在线电脑</button>
+                <div class="relay-account-links">
+                  <button id="relay-auth-toggle" class="relay-link-btn" type="button">没有账号？免费注册</button>
+                  <a href="/portal" target="_blank" rel="noopener">订阅与密钥管理 ↗</a>
+                </div>
+              </form>
+              <div id="relay-account-hosts" class="relay-account-hosts" hidden>
+                <div class="relay-user-bar">
+                  <div class="relay-user-meta">
+                    <strong id="relay-user-email">—</strong>
+                    <span id="relay-user-sub" class="relay-user-sub"></span>
+                  </div>
+                  <div class="relay-user-actions">
+                    <button id="relay-hosts-refresh" class="relay-mini-btn" type="button">刷新</button>
+                    <a class="relay-mini-btn" href="/portal" target="_blank" rel="noopener">门户</a>
+                    <button id="relay-account-logout" class="relay-mini-btn" type="button">退出</button>
+                  </div>
+                </div>
+                <div id="relay-new-key-box" class="relay-new-key-box" hidden>
+                  <p>注册成功！请复制下方个人中继密钥并粘贴到电脑端 <strong>MORAI → 设置 → 公网安全中继</strong>：</p>
+                  <div class="relay-new-key-row">
+                    <code id="relay-new-key-val"></code>
+                    <button id="relay-new-key-copy" class="relay-mini-btn" type="button">复制</button>
+                  </div>
+                </div>
+                <div id="relay-host-list" class="relay-host-list"></div>
+                <form id="relay-host-auth-box" class="relay-host-auth-box" hidden>
+                  <p id="relay-host-auth-title" class="relay-host-auth-title"></p>
+                  <div class="pairing-code-row">
+                    <input id="relay-host-auth-code" type="password" placeholder="输入电脑端配对码完成首次授权" maxlength="48" autocomplete="off">
+                    <button id="relay-host-auth-submit" class="action-button primary" type="submit">授权</button>
+                  </div>
+                  <div class="relay-host-auth-actions">
+                    <button id="relay-host-auth-scan" class="relay-link-btn" type="button">改用扫码授权</button>
+                    <button id="relay-host-auth-cancel" class="relay-link-btn" type="button">返回列表</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+            <div id="relay-tab-scan" class="relay-tab-panel" role="tabpanel" aria-labelledby="relay-scan-tab" hidden>
+              <p class="relay-scan-hint">扫描电脑端 <strong>MORAI → 设置 → 公网安全中继</strong> 中的「公网 E2EE 配对二维码」，免输账号直接建立端到端加密连接。</p>
+              <button id="relay-scan-open" class="action-button primary pairing-scan-button" type="button" aria-haspopup="dialog"><span data-icon="scan"></span>扫描电脑端公网二维码</button>
+              <details class="relay-link-details">
+                <summary>或粘贴公网配对链接</summary>
+                <form id="relay-link-form" class="pairing-code-row">
+                  <input id="relay-link-input" type="url" placeholder="https://morai.huivos.com/#mrelay=..." spellcheck="false" autocapitalize="off" autocomplete="off">
+                  <button id="relay-link-submit" class="action-button" type="submit">连接</button>
+                </form>
+              </details>
+            </div>
+            <button id="pairing-machine-list" class="relay-link-btn" type="button" aria-haspopup="dialog">电脑列表</button>
+          </div>
+          <p id="pairing-feedback" class="pairing-feedback" role="status" hidden></p>
+        </section>
+
+        <section class="site-download-strip" aria-labelledby="site-download-title" data-landing-content data-official-only>
+          <div>
+            <h2 id="site-download-title">下载 MORAI 桌面版</h2>
+            <p>Windows 10 / 11（x64） · 安装版与便携版</p>
+          </div>
+          <a class="site-button" href="/download.html">查看下载 <span aria-hidden="true">→</span></a>
+        </section>
+
+        <section class="site-connections" aria-labelledby="site-connections-title" data-landing-content>
+          <h2 id="site-connections-title">选择连接方式</h2>
+          <div class="site-connection-options">
+            <article>
+              <h3>同一网络 · 局域网直连</h3>
+              <p>手机和电脑连着同一 Wi-Fi 时，扫描桌面端的本地配对二维码即可连接。局域网直连免费。</p>
+              <a href="/guide.html#lan">查看局域网配对 <span aria-hidden="true">→</span></a>
+            </article>
+            <article>
+              <h3>不同网络 · 公网加密配对</h3>
+              <p>在电脑端启用公网中继后，可登录同一账号或扫描公网二维码连接。会话流量端到端加密。</p>
+              <a href="/guide.html#relay">查看公网配置 <span aria-hidden="true">→</span></a>
+            </article>
+          </div>
+        </section>
+
+        <section class="site-beta" aria-labelledby="site-beta-title" data-landing-content data-official-only>
+          <div>
+            <h2 id="site-beta-title">MORAI 公测激活码</h2>
+            <p>公测限量 100 张。激活码用于开通官方公网中继。</p>
+          </div>
+          <div class="site-beta-actions">
+            <div class="site-beta-links">
+              <a class="site-button" href="https://item.taobao.com/item.htm?ft=t&amp;id=1108471856221" target="_blank" rel="noopener noreferrer">淘宝购买 <span aria-hidden="true">↗</span></a>
+              <a class="site-text-link" href="/portal#redeem-form">已有激活码，前往兑换 <span aria-hidden="true">→</span></a>
+            </div>
+            <figure class="site-beta-qr">
+              <img src="/morai-taobao-qr.png" width="164" height="164" alt="MORAI 公测激活码的淘宝商品二维码" loading="lazy" decoding="async">
+              <figcaption>用淘宝 App 扫码打开</figcaption>
+            </figure>
+          </div>
+        </section>
+
+        <footer class="site-footer" data-landing-content>
+          <span>MORAI · MIT 开源</span>
+          <nav aria-label="项目资源"><a href="/guide.html">使用文档</a><a href="/community.html">微信交流群</a><a href="https://github.com/baymax136/MORAI">GitHub ↗</a></nav>
+        </footer>
+      </div>
+      <section id="chatgpt-transcript" class="thread-column" aria-label="ChatGPT 对话" hidden>
+        <div id="chatgpt-messages"></div>
+        <div id="chatgpt-activity" class="activity" role="status" hidden>
+          <span class="activity-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span>ChatGPT 正在回复</span>
+        </div>
+        <div id="chatgpt-welcome" class="chatgpt-welcome">
+          <p id="chatgpt-notice" class="notice" role="status">正在连接 ChatGPT…</p>
+          <div class="chatgpt-actions">
+            <button id="chatgpt-phone-login" class="action-button primary" type="button" aria-haspopup="dialog" hidden>手机登录 ChatGPT</button>
+            <button id="chatgpt-connect" class="action-button" type="button" hidden>重新连接 ChatGPT</button>
+            <button id="chatgpt-retry" class="action-button" type="button" hidden>刷新连接</button>
+            <button id="chatgpt-authorize" class="action-button primary" type="button" hidden>打开配置中心</button>
+            <button id="chatgpt-new" class="action-button primary" type="button" hidden>新建对话</button>
+            <button id="chatgpt-choose" class="action-button" type="button" hidden>查看最近对话</button>
+          </div>
+        </div>
+      </section>
+      <section id="transcript" class="thread-column" aria-label="Codex 会话">
+        <details id="session-mcp-banner" class="session-mcp-banner" hidden>
+          <summary class="session-mcp-summary">
+            <span class="session-mcp-icon" data-icon="plugin"></span>
+            <span id="session-mcp-title" class="session-mcp-title">MCP 状态</span>
+            <span id="session-mcp-chips" class="session-mcp-chips"></span>
+            <span class="session-mcp-chevron" data-icon="chevron-right"></span>
+          </summary>
+          <div id="session-mcp-body" class="session-mcp-body"></div>
+        </details>
+        <button id="older-messages" class="action-button older-messages" type="button" hidden>加载更早消息</button>
+        <div id="messages"></div>
+        <div id="activity" class="activity" role="status" hidden>
+          <span class="activity-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span id="activity-label">Codex 正在运行</span>
+        </div>
+        <p id="notice" class="notice" role="status">正在检查配对链接…</p>
+        <button id="release-thread" class="action-button" type="button" hidden>释放会话连接</button>
+      </section>
+    </div>
+
+    <footer id="dock" class="dock" hidden>
+      <div class="dock-inner">
+        <button id="latest" class="icon-button latest" type="button" aria-label="回到最新消息" title="回到最新消息" data-icon="arrow-down" hidden></button>
+        <section id="questions" class="questions" aria-label="Codex 待回答问题" hidden></section>
+        <section id="approval" class="approval" aria-label="等待处理的审批" hidden></section>
+        <div id="quick-tools" class="quick-tools">
+          <span id="plan-mode-indicator" class="plan-mode-indicator" role="status" hidden><span data-icon="checklist"></span>计划模式</span>
+          <button id="mcp-trigger" class="chip mcp-chip" type="button" aria-haspopup="dialog" hidden><span data-icon="plugin"></span><span id="mcp-label">MCP</span></button>
+          <button id="files-trigger" class="chip" type="button" aria-haspopup="dialog" hidden><span data-icon="folder"></span><span>文件</span></button>
+          <button id="terminal-trigger" class="chip" type="button" aria-haspopup="dialog" hidden><span data-icon="terminal"></span><span>终端</span></button>
+          <button id="subagents-trigger" class="chip" type="button" aria-haspopup="dialog" hidden><span data-icon="sparkles"></span><span id="subagents-label">子代理</span></button>
+          <button id="overview-trigger" class="chip" type="button" aria-haspopup="dialog" hidden><span data-icon="checklist"></span><span>详情</span></button>
+          <button id="commands-trigger" class="chip" type="button" aria-haspopup="dialog" hidden><span data-icon="terminal"></span><span>后台 Bash</span></button>
+          <button id="progress-trigger" class="chip" type="button" aria-haspopup="dialog" hidden><span data-icon="checklist"></span><span id="progress-label">当前进度</span></button>
+        </div>
+        <button id="generate-follow-ups" class="chip follow-up-generate" type="button" aria-haspopup="dialog" hidden>推荐追问</button>
+        <div id="draft-suggestion" class="draft-suggestion" hidden>
+          <button id="apply-draft-suggestion" class="draft-suggestion-apply" type="button">
+            <span class="draft-suggestion-copy">
+              <span class="draft-suggestion-label">建议追问</span>
+              <span id="draft-suggestion-text" class="draft-suggestion-text"></span>
+            </span>
+            <span class="draft-suggestion-action">填入</span>
+          </button>
+          <button id="dismiss-draft-suggestion" class="icon-button" type="button" aria-label="隐藏这条建议" title="隐藏这条建议" data-icon="close"></button>
+        </div>
+        <button id="goal-indicator" class="goal-indicator" type="button" aria-haspopup="dialog" hidden>
+          <span data-icon="pin"></span>
+          <span class="goal-indicator-copy">
+            <span class="goal-indicator-heading">会话目标 <span id="goal-indicator-status"></span></span>
+            <span id="goal-indicator-objective" class="goal-indicator-objective"></span>
+          </span>
+          <span data-icon="chevron-right"></span>
+        </button>
+        <form id="composer" class="composer">
+          <div id="composer-connection" class="composer-connection" role="status" hidden>
+            <span class="composer-spinner" aria-hidden="true"></span>
+            <span id="composer-connection-text" class="composer-connection-text">正在连接桌面会话…</span>
+            <button id="composer-reconnect" class="composer-reconnect" type="button" hidden>重试</button>
+            <span class="composer-progress" aria-hidden="true"><i></i></span>
+          </div>
+          <label class="sr-only" for="input">消息输入框</label>
+          <div id="attachments" class="attachments" hidden></div>
+          <textarea id="input" rows="2" maxlength="6000" placeholder="输入消息…" aria-autocomplete="list" aria-controls="reference-options" disabled></textarea>
+          <div id="reference-popover" class="reference-popover" hidden>
+            <div class="reference-popover-heading"></div>
+            <div class="reference-popover-status" role="status" hidden></div>
+            <div id="reference-options" class="reference-popover-options" role="listbox" aria-label="引用建议"></div>
+          </div>
+          <div id="permission-popover" class="permission-popover" role="dialog" aria-label="审批与权限模式" hidden></div>
+          <div id="voice-hold-bar" class="voice-hold-bar">
+            <div id="voice-combo" class="voice-combo" data-mode="toggle"></div>
+          </div>
+          <div class="composer-tools">
+            <button id="add-trigger" class="icon-button add" type="button" aria-label="添加" title="添加" aria-haspopup="dialog" data-icon="plus" disabled></button>
+            <input id="camera-photo" type="file" accept="image/*" capture="environment" hidden>
+            <input id="photo-files" type="file" accept="image/*,.heic,.heif" multiple hidden>
+            <input id="document-files" type="file" accept=".pdf,.doc,.docx,.odt,.rtf,.pages,.txt,.md,.log,.csv,.tsv,.xls,.xlsx,.ods,.ppt,.pptx,.odp,.json,.yaml,.yml,.xml,.toml" multiple hidden>
+            <button id="session-options-trigger" class="icon-button session-options" type="button" aria-label="模型与审批权限" title="模型与审批权限" aria-haspopup="dialog" data-icon="settings" hidden></button>
+            <button id="approval-trigger" class="tool-button policy" type="button" aria-haspopup="dialog" aria-expanded="false"><span id="policy-icon" data-icon="shield"></span><span id="policy-label">审批与权限</span></button>
+            <div class="toolbar-spacer"></div>
+            <button id="model-trigger" class="tool-button model" type="button" aria-label="模型与上下文用量" aria-haspopup="dialog">
+              <span id="tokens" class="tokens" title="上下文用量" hidden></span>
+              <span id="token-summary" class="token-summary" hidden></span>
+              <span id="model-label" class="model-name">Codex</span>
+              <span id="effort" class="effort"></span>
+              <span id="speed" class="speed-mode" hidden></span>
+              <span data-icon="chevron-down"></span>
+            </button>
+            <button id="polish-draft" class="icon-button polish-draft" type="button" aria-label="整理文字" title="整理文字" hidden><span class="polish-icon" data-icon="sparkles"></span><span class="polish-label">整理文字</span></button>
+            <button id="voice" class="icon-button voice" type="button" aria-label="点击说话" title="点击说话" aria-pressed="false" disabled><span class="voice-icon" data-icon="mic"></span><span id="voice-label" class="voice-label">点击说话</span></button>
+            <button id="send" class="send" type="submit" aria-label="发送" title="发送" data-icon="arrow-up" disabled></button>
+          </div>
+        </form>
+        <p id="feedback" class="feedback" aria-live="polite" hidden></p>
+      </div>
+    </footer>
+    <footer id="chatgpt-dock" class="dock" hidden>
+      <div class="dock-inner">
+        <button id="chatgpt-latest" class="icon-button latest" type="button" aria-label="回到最新消息" title="回到最新消息" data-icon="arrow-down" hidden></button>
+        <div id="chatgpt-quick-tools" class="quick-tools">
+          <button id="chatgpt-new-chip" class="chip" type="button"><span data-icon="chat-plus"></span><span>新对话</span></button>
+          <button id="chatgpt-regen-chip" class="chip" type="button" hidden><span data-icon="refresh"></span><span>重新生成</span></button>
+          <button id="chatgpt-export-chip" class="chip" type="button" aria-haspopup="dialog" hidden><span data-icon="file"></span><span>导出 / 分享</span></button>
+        </div>
+        <form id="chatgpt-composer" class="composer">
+          <label class="sr-only" for="chatgpt-input">ChatGPT 消息输入框</label>
+          <div id="chatgpt-attachments" class="attachments" hidden></div>
+          <textarea id="chatgpt-input" rows="2" maxlength="6000" placeholder="给 ChatGPT 发消息（支持粘贴或拖拽图片/文件）…"></textarea>
+          <div class="composer-tools">
+            <button id="chatgpt-attach" class="icon-button add" type="button" aria-label="添加图片或文件" title="添加图片或文件" data-icon="plus"></button>
+            <input id="chatgpt-files" type="file" accept="image/*,.pdf,.doc,.docx,.odt,.rtf,.pages,.txt,.md,.log,.csv,.tsv,.xls,.xlsx,.ods,.ppt,.pptx,.odp,.json,.yaml,.yml,.xml,.toml" multiple hidden>
+            <button id="chatgpt-import" class="tool-button chatgpt-import" type="button" hidden><span data-icon="file"></span><span id="chatgpt-import-label">带入当前会话</span></button>
+            <div class="toolbar-spacer"></div>
+            <button id="chatgpt-model" class="tool-button model" type="button" aria-label="切换 ChatGPT 模型" aria-haspopup="dialog" hidden>
+              <span id="chatgpt-model-label" class="model-name">模型</span>
+              <span data-icon="chevron-down"></span>
+            </button>
+            <button id="chatgpt-polish" class="icon-button polish-draft" type="button" aria-label="整理文字" title="整理文字" hidden><span class="polish-icon" data-icon="sparkles"></span><span class="polish-label">整理文字</span></button>
+            <button id="chatgpt-voice" class="icon-button voice" type="button" aria-label="语音输入" title="语音输入" aria-pressed="false" hidden><span class="voice-icon" data-icon="mic"></span><span id="chatgpt-voice-label" class="voice-label">说话</span></button>
+            <button id="chatgpt-send" class="send" type="submit" aria-label="发送" title="发送" data-icon="arrow-up" disabled></button>
+          </div>
+        </form>
+        <p id="chatgpt-feedback" class="feedback" aria-live="polite" hidden></p>
+      </div>
+    </footer>
+  </main>
+
+  <main id="configuration" class="config-page" hidden>
+    <header class="config-head">
+      <div><span class="config-brand"><img src="/morai-icon.svg" width="24" height="24" alt="">MORAI</span><span class="config-divider"></span><span id="config-machine"></span></div>
+      <div class="config-head-actions">
+        <a id="config-back" href="/">返回会话 <span aria-hidden="true">↗</span></a>
+        <a href="/?view=home">退出到主页</a>
+      </div>
+    </header>
+    <div class="config-layout">
+      <aside id="config-side" class="config-side">
+        <div class="config-side-top">
+          <h1 tabindex="-1">配置中心</h1>
+          <button id="config-nav-toggle" class="config-nav-toggle" type="button" aria-expanded="false" aria-controls="config-nav" aria-label="展开配置导航菜单">
+            <span class="config-nav-toggle-icon" data-icon="checklist"></span>
+            <span id="config-nav-current" class="config-nav-current">使用偏好</span>
+            <span class="config-nav-chevron" data-icon="chevron-down"></span>
+          </button>
+        </div>
+        <nav id="config-nav" class="config-nav" aria-label="配置分区">
+          <a href="#config-preferences" aria-current="location"><span data-icon="settings"></span>使用偏好</a>
+          <a href="#config-project"><span data-icon="link"></span>项目与订阅</a>
+          <a href="#config-translation"><span data-icon="translate"></span>语言与翻译</a>
+          <a id="config-nav-login" href="#config-login"><span data-icon="shield"></span>管理解锁</a>
+          <a href="#config-accounts" data-admin hidden><span data-icon="shield"></span>多账号管理</a>
+          <a href="#config-mcp" data-admin hidden><span data-icon="plugin"></span>MCP 统一管理</a>
+          <a href="#config-notifications" data-admin hidden><span data-icon="sparkles"></span>任务提醒与推送</a>
+          <a href="#config-client-defaults" data-admin hidden><span data-icon="sparkles"></span>新会话默认</a>
+          <a href="#config-transfer" data-admin hidden><span data-icon="computer"></span>配置迁移</a>
+          <a href="#config-network" data-admin hidden><span data-icon="computer"></span>网络入口</a>
+          <a href="#config-relay" data-admin hidden><span data-icon="link"></span>公网安全中继</a>
+          <a href="#config-speech" data-admin hidden><span data-icon="mic"></span>语音转写</a>
+          <a href="#config-tts" data-admin hidden><span data-icon="volume"></span>语音输出</a>
+          <a href="#config-pairing" data-admin hidden><span data-icon="scan"></span>配对与二维码</a>
+        </nav>
+      </aside>
+      <div class="config-sections">
+        <section id="config-preferences" class="config-panel">
+          <h2>使用偏好</h2><p>以下偏好保存在当前浏览器。</p>
+          <div id="config-browser">
+            <div class="setting-row setting-scale">
+              <label for="config-page-scale">页面缩放</label><output for="config-page-scale" aria-hidden="true">100%</output>
+              <input id="config-page-scale" type="range" min="40" max="300" value="100">
+            </div>
+            <div class="setting-row setting-scale">
+              <label for="config-text-scale">文字大小</label><output for="config-text-scale" aria-hidden="true">100%</output>
+              <input id="config-text-scale" type="range" min="40" max="300" value="100">
+            </div>
+            <button id="config-reset-scale" class="action-button" type="button">恢复默认比例</button>
+            <div class="setting-toggles">
+              <label><input id="config-show-voice" type="checkbox">显示语音输入按钮</label>
+              <label><input id="config-show-quota" type="checkbox">显示剩余额度圆环</label>
+              <label><input id="config-show-context" type="checkbox">显示上下文圆环</label>
+              <label><input id="config-show-token-summary" type="checkbox">显示上下文 token 数值</label>
+            </div>
+          </div>
+          <div id="config-thread" hidden>
+            <h3>当前会话</h3><p id="config-thread-title"></p>
+            <div class="config-actions"><button id="config-model" type="button" class="action-button">模型、强度与速度</button>
+              <button id="config-policy" type="button" class="action-button">审批策略</button>
+              <button id="config-copy-thread" type="button" class="action-button">复制会话链接</button></div>
+            <p id="config-thread-status" role="status"></p>
+          </div>
+        </section>
+        <section id="config-project" class="config-panel">
+          <h2>项目与订阅</h2>
+          <div class="config-doc-links config-project-links">
+            <a class="config-doc-link" href="https://morai.huivos.com/portal#redeem-form" target="_blank" rel="noopener noreferrer"><span>续费与兑换</span><span aria-hidden="true">↗</span></a>
+            <a class="config-doc-link" href="https://morai.huivos.com/?view=home" target="_blank" rel="noopener noreferrer"><span>MORAI 官网</span><span aria-hidden="true">↗</span></a>
+            <a class="config-doc-link" href="https://github.com/baymax136/MORAI" target="_blank" rel="noopener noreferrer"><span>开源仓库</span><span aria-hidden="true">↗</span></a>
+            <a class="config-doc-link" href="https://morai.huivos.com/guide.html" target="_blank" rel="noopener noreferrer"><span>使用文档</span><span aria-hidden="true">↗</span></a>
+            <a class="config-doc-link" href="https://morai.huivos.com/community.html" target="_blank" rel="noopener noreferrer"><span>微信交流群</span><span aria-hidden="true">↗</span></a>
+          </div>
+        </section>
+        <section id="config-translation" class="config-panel">
+          <h2>全局语言与内容翻译</h2>
+          <p>切换系统界面语言（中文 / English），并配置自动翻译项目列表、对话名称、思考过程与 AI 回复。</p>
+          <div class="config-translation-client">
+            <label class="setting-row">
+              <span>界面语言</span>
+              <select id="config-ui-lang" aria-label="界面语言">
+                <option value="zh-CN">简体中文</option>
+                <option value="en">English</option>
+              </select>
+            </label>
+            <div class="setting-toggles">
+              <label><input id="config-translate-enabled" type="checkbox">启用全局内容翻译</label>
+            </div>
+            <div id="config-translate-client-fields" class="config-translation-fields">
+              <label class="setting-row">
+                <span>翻译目标语言</span>
+                <select id="config-translate-target" aria-label="翻译目标语言">
+                  <option value="auto">跟随界面语言</option>
+                  <option value="zh-CN">简体中文</option>
+                  <option value="en">英文 (English)</option>
+                </select>
+              </label>
+              <label class="setting-row">
+                <span>译文显示方式</span>
+                <select id="config-translate-display" aria-label="译文显示方式">
+                  <option value="replace">仅显示译文（可随时切回原文）</option>
+                  <option value="bilingual">双语对照（原文 + 译文）</option>
+                </select>
+              </label>
+              <div class="config-translation-scopes">
+                <h3>翻译内容范围</h3>
+                <div class="setting-toggles">
+                  <label><input id="config-translate-scope-workspaces" type="checkbox">项目列表（工作区名称）</label>
+                  <label><input id="config-translate-scope-titles" type="checkbox">对话名称（会话标题与预览）</label>
+                  <label><input id="config-translate-scope-reasoning" type="checkbox">思考过程（推理摘要）</label>
+                  <label><input id="config-translate-scope-replies" type="checkbox">AI 回复（助手消息）</label>
+                </div>
+              </div>
+            </div>
+          </div>
+          <form id="config-translation-form" class="config-form config-translation-server" data-admin hidden>
+            <h3>服务端翻译引擎</h3>
+            <p class="config-hint">无需填写任何 Key 即可使用“智能自动 / 微软免费翻译”。如需更高技术准确度，可切换 AI 大模型并填写 OpenAI 兼容接口（与语音 AI 纠错同域名时自动复用 Key）。</p>
+            <label>翻译引擎
+              <select id="config-translation-engine">
+                <option value="auto">智能自动（推荐：免配置免费引擎，配好大模型后自动优先）</option>
+                <option value="mymemory">MyMemory 免费翻译（国内直连，免 Key）</option>
+                <option value="microsoft">微软免费翻译（免 Key）</option>
+                <option value="google">Google 免费翻译（免 Key，需外网/代理）</option>
+                <option value="llm">AI 大模型翻译（OpenAI 兼容接口）</option>
+              </select>
+            </label>
+            <div id="config-translation-llm-box" hidden>
+              <div class="config-field-label">快捷预设</div>
+              <div id="config-translation-presets" class="speech-presets"></div>
+              <label>接口地址 (Base URL)
+                <input id="config-translation-url" type="url" placeholder="https://open.bigmodel.cn/api/paas/v4" spellcheck="false" autocomplete="off">
+              </label>
+              <label>API Key <small id="config-translation-key-hint"></small>
+                <input id="config-translation-key" type="password" placeholder="留空保留已保存 Key，或同域名自动复用语音纠错 Key" spellcheck="false" autocomplete="new-password">
+              </label>
+              <label>模型名称
+                <input id="config-translation-model" type="text" placeholder="glm-4-flash" spellcheck="false" autocomplete="off">
+              </label>
+              <div class="config-actions">
+                <button id="config-translation-clear-key" class="action-button" type="button" hidden>清除已保存 Key</button>
+              </div>
+            </div>
+            <div class="config-actions">
+              <button id="config-translation-save" class="action-button primary" type="submit">保存翻译配置</button>
+              <button id="config-translation-test" class="action-button" type="button">测试翻译</button>
+              <button id="config-translation-clear-cache" class="action-button" type="button">清空翻译缓存</button>
+              <span id="config-translation-cache-meta" class="config-hint"></span>
+            </div>
+            <p id="config-translation-status" role="status"></p>
+          </form>
+        </section>
+        <section id="config-login" class="config-panel">
+          <h2>管理这台电脑</h2>
+          <p>输入这台电脑的长效配对码，或直接打开 MORAI 启动窗口里的管理链接。</p>
+          <form id="config-unlock" class="config-unlock">
+            <label>长效配对码<input id="config-code" type="password" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+            <button class="action-button primary">打开管理设置</button>
+          </form>
+          <p id="config-login-status" role="status"></p>
+        </section>
+        <section id="config-accounts" class="config-panel" data-admin hidden>
+          <div class="config-title">
+            <h2>多账号管理</h2>
+            <button id="config-accounts-reload" class="action-button" type="button">刷新状态</button>
+          </div>
+          <p>为 <strong>Codex</strong>、<strong>Kimi Code</strong> 与 <strong>Antigravity</strong> 添加独立隔离的多个账号。凭证仅保存在各客户端官方隔离目录，MORAI 不保存明文密码或 Token。</p>
+          <form id="config-account-add-form" class="account-add-form">
+            <div class="config-fields">
+              <label>客户端
+                <select id="config-account-client">
+                  <option value="codex">Codex（独立 CODEX_HOME · 并发 App Server）</option>
+                  <option value="kimi">Kimi Code（独立 KIMI_CODE_HOME · 并发 ACP）</option>
+                  <option value="antigravity">Antigravity（独立桌面实例 · 隔离 CDP）</option>
+                </select>
+              </label>
+              <label>账号名称
+                <input id="config-account-label" type="text" maxlength="40" placeholder="如：工作号 / 国际版 / 小号" required>
+              </label>
+              <label>工作区模式
+                <select id="config-account-workspace-mode">
+                  <option value="shared">共用默认工作区（多账号协同同一工作区与会话）</option>
+                  <option value="isolated">独立工作区（完全隔离的工作区与历史）</option>
+                </select>
+              </label>
+              <label id="config-account-region-field" hidden>Kimi 区域
+                <select id="config-account-region">
+                  <option value="mainland-cn">国内版（kimi.com）</option>
+                  <option value="global">国际版（kimi.ai）</option>
+                </select>
+              </label>
+            </div>
+            <button class="action-button primary" type="submit">添加账号</button>
+          </form>
+          <div id="config-account-login-box" class="account-login-box" hidden>
+            <div class="account-login-head">
+              <strong id="config-account-login-title">正在进行设备码登录</strong>
+              <button id="config-account-login-cancel" class="action-button" type="button">取消</button>
+            </div>
+            <p id="config-account-login-msg" class="config-hint"></p>
+            <div id="config-account-login-url-row" class="account-login-row" hidden>
+              <span>授权链接：</span>
+              <a id="config-account-login-url" href="#" target="_blank" rel="noopener noreferrer">打开授权页面 ↗</a>
+            </div>
+            <div id="config-account-login-code-row" class="account-login-row" hidden>
+              <span>设备码：</span>
+              <code id="config-account-login-code" class="account-code-pill"></code>
+              <button id="config-account-login-copy" class="action-button" type="button">复制设备码</button>
+            </div>
+            <pre id="config-account-login-output" class="account-login-output" hidden></pre>
+          </div>
+          <p id="config-accounts-status" role="status"></p>
+          <div id="config-accounts-list" class="account-groups"></div>
+          <details class="config-guide">
+            <summary>多账号隔离说明</summary>
+            <ol>
+              <li><strong>Codex / Kimi Code</strong>：副账号各自使用独立的官方数据目录，可直接在手机端点击「设备码登录」完成授权，支持多账号同时在线、并发对话与独立额度显示。</li>
+              <li><strong>Antigravity</strong>：每个副账号使用独立的桌面用户数据目录（<code>--user-data-dir</code>）和独立 CDP 端口，点击「启动隔离桌面」会在电脑端打开独立窗口供登录对应 Google 账号，不干扰主窗口。</li>
+            </ol>
+          </details>
+        </section>
+        <section id="config-mcp" class="config-panel" data-admin hidden>
+          <div class="config-title">
+            <h2>MCP 统一管理</h2>
+            <div class="config-title-actions">
+              <button id="config-mcp-reload" class="action-button" type="button">刷新</button>
+              <button id="config-mcp-sync-accounts" class="action-button" type="button">同步到多账号</button>
+              <button id="config-mcp-add-open" class="action-button primary" type="button">新增 MCP</button>
+            </div>
+          </div>
+          <p>统一维护 <strong>Codex</strong>、<strong>Antigravity</strong> 与 <strong>Kimi Code</strong> 的 MCP 服务器配置。点击各端状态标签可一键启用、停用或跨端同步（自动保留现有密钥与 Token，并同步到 Kimi / Codex 副账号）。</p>
+          <div id="config-mcp-clients" class="mcp-client-strip"></div>
+          <form id="config-mcp-form" class="mcp-editor" hidden>
+            <div class="mcp-editor-head">
+              <strong id="config-mcp-form-title">新增 MCP 服务器</strong>
+              <button id="config-mcp-form-cancel" class="action-button" type="button">取消</button>
+            </div>
+            <input id="config-mcp-original-name" type="hidden">
+            <div class="config-fields">
+              <label>服务名称
+                <input id="config-mcp-name" type="text" maxlength="64" placeholder="例如：baota-mcp" required>
+              </label>
+              <label>传输方式
+                <select id="config-mcp-transport">
+                  <option value="stdio">本地命令（stdio）</option>
+                  <option value="http">远程 HTTP（Streamable HTTP）</option>
+                  <option value="sse">远程 SSE</option>
+                </select>
+              </label>
+            </div>
+            <div id="config-mcp-stdio-fields" class="mcp-transport-fields">
+              <label>启动命令（command）
+                <input id="config-mcp-command" type="text" spellcheck="false" placeholder="例如：npx 或 C:\path\to\tool.exe">
+              </label>
+              <label>启动参数（args，每行一个参数）
+                <textarea id="config-mcp-args" rows="3" spellcheck="false" placeholder="mcp&#10;--port&#10;3000"></textarea>
+              </label>
+              <label>环境变量（env，每行 KEY=VALUE；已有密钥留空原占位行将自动保留）
+                <textarea id="config-mcp-env" rows="3" spellcheck="false" placeholder="API_KEY=your_value"></textarea>
+              </label>
+            </div>
+            <div id="config-mcp-remote-fields" class="mcp-transport-fields" hidden>
+              <label>服务地址（URL）
+                <input id="config-mcp-url" type="url" spellcheck="false" placeholder="https://example.com/mcp">
+              </label>
+              <label>请求头（headers，每行 Header-Name: Value；已有密钥占位行将自动保留）
+                <textarea id="config-mcp-headers" rows="3" spellcheck="false" placeholder="Authorization: Bearer ..."></textarea>
+              </label>
+            </div>
+            <div class="config-fields">
+              <label>启动超时（秒，可选）
+                <input id="config-mcp-startup-timeout" type="number" min="5" max="3600" placeholder="如 120">
+              </label>
+              <label>工具超时（秒，可选）
+                <input id="config-mcp-tool-timeout" type="number" min="5" max="3600" placeholder="如 120">
+              </label>
+            </div>
+            <div class="mcp-client-checks">
+              <span>同步并启用到：</span>
+              <label><input id="config-mcp-client-codex" type="checkbox" checked>Codex</label>
+              <label><input id="config-mcp-client-antigravity" type="checkbox" checked>Antigravity</label>
+              <label><input id="config-mcp-client-kimi" type="checkbox" checked>Kimi Code</label>
+            </div>
+            <div class="config-actions">
+              <button id="config-mcp-save" class="action-button primary" type="submit">保存并同步</button>
+            </div>
+          </form>
+          <p id="config-mcp-status" role="status"></p>
+          <div id="config-mcp-list" class="mcp-manage-list"></div>
+        </section>
+        <section id="config-notifications" class="config-panel" data-admin hidden>
+          <div class="config-title">
+            <h2>任务提醒与 Webhook 推送</h2>
+          </div>
+          <p>任务完成、执行出错或等待审批时，电脑端 MORAI 可推送到<strong>飞书</strong>、<strong>企业微信</strong>、<strong>钉钉</strong>或自定义 Webhook。手机 App 退出后，只要电脑端继续运行，渠道推送仍可发送。</p>
+          <form id="config-notifications-form">
+            <label class="config-speech-toggle"><input id="config-notify-enabled" type="checkbox">启用电脑端 Webhook 推送</label>
+            <div class="config-fields">
+              <label>推送通道
+                <select id="config-notify-type">
+                  <option value="feishu">飞书机器人 Webhook</option>
+                  <option value="wecom">企业微信机器人 Webhook</option>
+                  <option value="dingtalk">钉钉机器人 Webhook</option>
+                  <option value="custom">通用 JSON Webhook</option>
+                </select>
+              </label>
+              <label>Webhook 地址
+                <input id="config-notify-url" type="url" spellcheck="false" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/...">
+              </label>
+            </div>
+            <label>签名密钥（可选，飞书 / 钉钉开启加签时填写）
+              <input id="config-notify-secret" type="password" autocomplete="off" placeholder="留空表示不修改或不使用加签">
+            </label>
+            <div class="setting-toggles">
+              <label><input id="config-notify-complete" type="checkbox" checked>任务完成时推送</label>
+              <label><input id="config-notify-approval" type="checkbox" checked>等待审批 / 问答确认时推送</label>
+              <label><input id="config-notify-error" type="checkbox" checked>任务执行出错时推送</label>
+            </div>
+            <div class="config-actions">
+              <button id="config-notify-save" class="action-button primary" type="submit">保存提醒配置</button>
+              <button id="config-notify-test" class="action-button" type="button">发送测试通知</button>
+            </div>
+          </form>
+          <p id="config-notifications-status" role="status"></p>
+        </section>
+        <section id="config-transfer" class="config-panel" data-admin hidden>
+          <h2>配置迁移</h2>
+          <p>备份可包含账号、服务密钥和配对授权。请保管好备份文件和密码。</p>
+          <fieldset class="config-subpanel">
+            <legend>备份内容</legend>
+            <div class="setting-toggles">
+              <label><input type="checkbox" name="config-backup-group" value="settings" checked>常规设置</label>
+              <label><input type="checkbox" name="config-backup-group" value="accounts" checked>客户端账号与登录凭证</label>
+              <label><input type="checkbox" name="config-backup-group" value="keys" checked>云端服务、API 密钥和 MCP</label>
+              <label><input type="checkbox" name="config-backup-group" value="pairing" checked>配对码与设备授权</label>
+            </div>
+            <label for="config-backup-password">备份密码（至少 12 个字符）</label>
+            <input id="config-backup-password" type="password" minlength="12" maxlength="128" autocomplete="new-password">
+            <div class="config-actions">
+              <button id="config-transfer-download" type="button" class="action-button primary">导出加密备份</button>
+              <button id="config-transfer-import" type="button" class="action-button">导入备份</button>
+              <input id="config-transfer-file" type="file" accept=".json,application/json" hidden>
+            </div>
+          </fieldset>
+          <fieldset id="config-restore-options" class="config-subpanel" hidden>
+            <legend>恢复加密备份</legend>
+            <label for="config-restore-password">备份密码</label>
+            <input id="config-restore-password" type="password" maxlength="128" autocomplete="off">
+            <div class="config-actions">
+              <button id="config-transfer-preview" type="button" class="action-button">解锁并预览</button>
+            </div>
+            <div id="config-restore-groups" class="setting-toggles"></div>
+            <p id="config-restore-note" class="config-hint" hidden>勾选的设置会覆盖目标电脑中对应的项目。请只恢复你信任的备份，客户端配置可以启动 MCP 命令。</p>
+          </fieldset>
+          <div class="config-actions">
+            <button id="config-transfer-apply" type="button" class="action-button primary" hidden>应用到这台电脑</button>
+          </div>
+          <label for="config-transfer-target">复制到其他电脑</label>
+          <div class="config-actions">
+            <select id="config-transfer-target"></select>
+            <button id="config-transfer-copy-backup" type="button" class="action-button primary" disabled>复制所选配置</button>
+            <button id="config-transfer-send" type="button" class="action-button" disabled>仅复制常规偏好</button>
+          </div>
+          <p id="config-transfer-status" role="status"></p>
+        </section>
+
+        <section id="config-client-defaults" class="config-panel" data-admin hidden>
+          <div class="config-title">
+            <h2>新会话默认选项</h2>
+            <button id="config-client-defaults-refresh" class="action-button" type="button">刷新各端模型列表</button>
+          </div>
+          <p>分别为 <strong>Codex</strong>、<strong>Antigravity</strong> 与 <strong>Kimi Code</strong> 配置新建会话时默认采用的<strong>审批权限模式</strong>、<strong>默认模型</strong>与<strong>推理强度</strong>（对该客户端的主副账号均生效）。</p>
+          <form id="config-client-defaults-form" class="client-defaults-form">
+            <div id="config-client-defaults-list" class="client-defaults-grid"></div>
+            <div class="config-actions">
+              <button id="config-client-defaults-save" class="action-button primary" type="submit">保存默认选项</button>
+            </div>
+          </form>
+          <p id="config-client-defaults-status" role="status"></p>
+        </section>
+        <section id="config-network" class="config-panel" data-admin hidden>
+          <div class="config-title"><h2>网络入口</h2><button id="config-reload" class="action-button" type="button">重新载入</button></div>
+          <p id="config-listeners"></p>
+          <form id="config-form">
+            <label for="config-origins">公网域名与地址</label>
+            <textarea id="config-origins" rows="3" spellcheck="false" autocapitalize="off" placeholder="https://mac.example.com"></textarea>
+            <p class="config-hint">每行一个完整地址，包含协议和非默认端口。请先将域名或反向代理指向这台电脑。</p>
+            <div class="config-fields">
+              <label>IPv6 监听方式<select id="config-ipv6"><option value="auto">自动检测</option><option value="manual">指定地址</option><option value="off">关闭附加监听</option></select></label>
+              <label id="config-ipv6-field" hidden>本机 IPv6 地址<input id="config-address" spellcheck="false" autocapitalize="off" placeholder="2001:db8::1"></label>
+            </div>
+            <p class="config-hint">保存后域名立即生效。IPv6 监听在下次启动时生效。</p>
+            <button class="action-button primary" type="submit">保存配置</button>
+          </form>
+          <details class="config-guide">
+            <summary>使用说明与公网 HTTPS 推荐工具</summary>
+            <ol>
+              <li>局域网内直接扫码即可使用；若需在外网或手机浏览器使用麦克风语音输入，请配置 <strong>HTTPS</strong> 公网入口。</li>
+              <li>可使用 Cloudflare Tunnel 或 Tailscale 将本机 MORAI 端口安全映射到 HTTPS 域名，再把完整域名填入上方。</li>
+            </ol>
+            <div class="config-doc-links">
+              <a class="config-doc-link" href="https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/" target="_blank" rel="noopener noreferrer">Cloudflare Tunnel 文档 ↗</a>
+              <a class="config-doc-link" href="https://tailscale.com/" target="_blank" rel="noopener noreferrer">Tailscale 官网 ↗</a>
+            </div>
+          </details>
+          <p id="config-save-status" role="status"></p>
+        </section>
+        <section id="config-relay" class="config-panel" data-admin hidden>
+          <div class="config-title">
+            <h2>公网安全中继（E2EE · 主备高可用）</h2>
+            <button id="config-relay-reload" class="action-button" type="button">刷新状态</button>
+          </div>
+          <p class="config-hint">无需公网 IP 与端口映射。电脑端主动出站连接主备中继，业务全程端到端加密，并自动协商 WebRTC P2P / TURN 直连。</p>
+          <p id="config-relay-fingerprint" class="config-hint"></p>
+          <form id="config-relay-form">
+            <label class="config-check"><input id="config-relay-enabled" type="checkbox"><span>启用公网安全中继</span></label>
+            <label class="config-check"><input id="config-relay-p2p" type="checkbox"><span>优先 WebRTC P2P / TURN 直连（失败自动回落 WSS 加密中继）</span></label>
+            <label for="config-relay-token">个人专属中继密钥（注册账号后自动生成，以 mrk_ 开头；留空保持原值）</label>
+            <input id="config-relay-token" type="password" autocomplete="off" placeholder="粘贴您的专属密钥 mrk_...">
+            <p class="config-hint">还没有密钥？<a class="config-doc-link" href="https://morai.huivos.com/portal" target="_blank" rel="noopener noreferrer">前往用户中心注册 / 兑换卡密 / 续费 ↗</a></p>
+            <p id="config-relay-subscription" class="config-hint"></p>
+            <div class="config-subpanel">
+              <h3>公网安全护栏</h3>
+              <label class="config-check"><input id="config-relay-allow-terminal" type="checkbox"><span>允许公网打开 Web 终端</span></label>
+              <label class="config-check"><input id="config-relay-allow-remote" type="checkbox"><span>允许公网远程画面控屏</span></label>
+              <label class="config-check"><input id="config-relay-allow-config" type="checkbox"><span>允许公网访问配置中心</span></label>
+              <label class="config-check"><input id="config-relay-allow-fullauto" type="checkbox"><span>允许公网切换「完全自动」权限</span></label>
+            </div>
+            <div class="config-actions">
+              <button id="config-relay-save" class="action-button primary" type="submit">保存公网中继设置</button>
+              <button id="config-relay-rotate" class="action-button" type="button">轮换主机身份密钥</button>
+            </div>
+          </form>
+          <p id="config-relay-status" role="status"></p>
+          <div id="config-relay-nodes" class="config-relay-list"></div>
+          <div id="config-relay-qrs" class="config-cards"></div>
+          <div class="config-subpanel">
+            <h3>已配对公网设备（单设备独立吊销）</h3>
+            <div id="config-relay-devices" class="config-relay-list"></div>
+          </div>
+        </section>
+        <section id="config-speech" class="config-panel" data-admin hidden>
+          <div class="config-title">
+            <h2>语音转写</h2>
+            <span id="config-speech-badge" class="config-badge">未启用</span>
+          </div>
+          <p>推荐使用<strong>本地开源流式语音</strong>（Sherpa-ONNX），在本机免费运行、零 API 费用、说话时毫秒级逐字实时上屏；也可切换为云端 OpenAI 兼容语音 API。</p>
+          <form id="config-speech-form">
+            <label>转写引擎模式
+              <select id="config-speech-mode">
+                <option value="local-stream">本地开源流式语音（推荐 · 免费实时逐字上屏）</option>
+                <option value="cloud">云端语音 API（OpenAI 兼容，如硅基流动 / Groq / OpenAI）</option>
+                <option value="windows-offline">本机 Windows 离线识别（兜底）</option>
+                <option value="disabled">未启用语音转写</option>
+              </select>
+            </label>
+
+            <div id="config-speech-local-box" class="config-subpanel">
+              <div class="config-title">
+                <h3>本地流式模型一键部署</h3>
+                <span id="config-speech-local-state" class="config-badge">检查中…</span>
+              </div>
+              <label>选择开源流式模型
+                <select id="config-speech-local-model"></select>
+              </label>
+              <p id="config-speech-local-desc" class="config-hint"></p>
+              <div id="config-speech-progress-box" class="config-progress-box" hidden>
+                <progress id="config-speech-progress" max="100" value="0"></progress>
+                <p id="config-speech-progress-text" class="config-hint"></p>
+              </div>
+              <div class="config-actions">
+                <button id="config-speech-local-install" type="button" class="action-button primary">一键下载并启用</button>
+                <button id="config-speech-local-cancel" type="button" class="action-button" hidden>取消下载</button>
+                <button id="config-speech-local-delete" type="button" class="action-button" hidden>删除已下载模型</button>
+              </div>
+              <div class="config-speech-enhancements">
+                <div class="config-title">
+                  <h3>自动标点与智能排版</h3>
+                  <span id="config-speech-punct-state" class="config-badge">未下载</span>
+                </div>
+                <label class="config-speech-toggle">
+                  <input id="config-speech-auto-punct" type="checkbox" checked>
+                  <span>自动打标点符号（实时补全逗号、句号、问号与感叹号）</span>
+                </label>
+                <label class="config-speech-toggle">
+                  <input id="config-speech-auto-clean" type="checkbox" checked>
+                  <span>自动去除语气词与重复内容（过滤「嗯/呃/啊/呢」口语词与口吃重复，整理成书面文档）</span>
+                </label>
+                <label class="config-speech-toggle">
+                  <input id="config-speech-auto-typos" type="checkbox" checked>
+                  <span>自动修正同音错别字与英文缩略词（如合并「A P I」→「API」、修正常见同音误识别）</span>
+                </label>
+                <label class="config-speech-toggle">
+                  <input id="config-speech-auto-format" type="checkbox" checked>
+                  <span>自动排版与分段（中英文/数字留白、全角标点规范、条理序号与长停顿自动换行）</span>
+                </label>
+                <label>自定义错词纠错表（可选，每行一条 <code>错词=正确词</code>）
+                  <textarea id="config-speech-replacements" rows="3" maxlength="4000" spellcheck="false" placeholder="例如：&#10;反重力=Antigravity&#10;白板=排版&#10;扣得克斯=Codex"></textarea>
+                </label>
+                <p id="config-speech-punct-desc" class="config-hint">下载开源 CT-Transformer 神经网络标点模型（约 72 MB）后可在说话过程中自动补全句中逗号与句末标点；未下载时默认使用轻量句末标点兜底。</p>
+                <div class="config-actions">
+                  <button id="config-speech-punct-install" type="button" class="action-button">一键下载标点模型（约 72 MB）</button>
+                  <button id="config-speech-punct-delete" type="button" class="action-button" hidden>删除标点模型</button>
+                </div>
+              </div>
+              <p class="config-hint">优先从国内镜像（hf-mirror）直连下载 int8 量化模型到本机数据目录，更新 MORAI 无需重复下载。</p>
+              <details class="config-guide">
+                <summary>本地流式语音说明与开源主页</summary>
+                <ul>
+                  <li><strong>Paraformer 中英双语</strong>（推荐）：中文识别率高、延迟极低，适合长句口述；<strong>Zipformer</strong> 体积更轻。</li>
+                  <li>点击「一键下载并启用」后会自动下载并热加载，完全离线、零 API 费用；搭配下方「标点模型」效果更佳。</li>
+                </ul>
+                <div class="config-doc-links">
+                  <a class="config-doc-link" href="https://github.com/k2-fsa/sherpa-onnx" target="_blank" rel="noopener noreferrer">Sherpa-ONNX 开源主页 ↗</a>
+                  <a class="config-doc-link" href="https://huggingface.co/csukuangfj/sherpa-onnx-streaming-paraformer-bilingual-zh-en" target="_blank" rel="noopener noreferrer">Paraformer 模型说明 ↗</a>
+                </div>
+              </details>
+            </div>
+
+            <div id="config-speech-cloud-box" class="config-subpanel" hidden>
+              <div id="config-speech-presets" class="config-presets" role="group" aria-label="快速预设"></div>
+              <label>接口地址（Base URL）
+                <input id="config-speech-url" type="url" maxlength="500" spellcheck="false" autocapitalize="off" placeholder="https://api.siliconflow.cn/v1">
+              </label>
+              <div class="config-fields">
+                <label>API Key
+                  <input id="config-speech-key" type="password" maxlength="512" autocomplete="new-password" spellcheck="false" autocapitalize="off" placeholder="sk-...">
+                </label>
+                <label>模型名称
+                  <input id="config-speech-model" type="text" maxlength="160" spellcheck="false" autocapitalize="off" placeholder="FunAudioLLM/SenseVoiceSmall">
+                </label>
+              </div>
+              <p id="config-speech-key-hint" class="config-hint"></p>
+              <div class="config-fields">
+                <label>识别语言
+                  <select id="config-speech-lang">
+                    <option value="">自动检测</option>
+                    <option value="zh">中文（zh）</option>
+                    <option value="en">英文（en）</option>
+                    <option value="ja">日文（ja）</option>
+                  </select>
+                </label>
+                <label>术语提示词（可选）
+                  <input id="config-speech-prompt" type="text" maxlength="500" placeholder="如：Codex, Antigravity, MORAI, TypeScript">
+                </label>
+              </div>
+              <p class="config-hint">API Key 仅保存在本机 <code>speech-config.json</code> 中，不在页面明文回显。</p>
+              <div class="config-actions">
+                <button id="config-speech-test" type="button" class="action-button">测试云端连通性</button>
+                <button id="config-speech-clear-key" type="button" class="action-button" hidden>清除已存 Key</button>
+              </div>
+              <details class="config-guide">
+                <summary>如何获取云端语音转写 API Key（直达官网）</summary>
+                <ol>
+                  <li>点上方快速预设自动填入接口地址与模型名，再点击下方对应官网注册并创建 API Key。</li>
+                  <li><strong>硅基流动</strong> 的 <code>SenseVoiceSmall</code> 语音转写免费可用；填入 Key 后先点「测试云端连通性」再保存。</li>
+                </ol>
+                <div class="config-doc-links">
+                  <a class="config-doc-link" href="https://cloud.siliconflow.cn/account/ak" target="_blank" rel="noopener noreferrer">硅基流动 API 密钥 ↗</a>
+                  <a class="config-doc-link" href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">Groq 控制台 ↗</a>
+                  <a class="config-doc-link" href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">OpenAI API Keys ↗</a>
+                </div>
+              </details>
+            </div>
+
+            <div id="config-speech-polish-box" class="config-subpanel">
+              <div class="config-title">
+                <h3>AI 上下文智能纠错与排版（LLM）</h3>
+                <span id="config-speech-polish-badge" class="config-badge">未启用</span>
+              </div>
+              <p class="config-hint">语音结束时自动结合上下文推理修复同音错别字（如「不点符号」→「标点符号」）、补全截断短句、修正断句与分段排版；同时在输入栏显示「✨ 一键整理」按钮。推荐使用智谱免费 GLM-4-Flash、本机 Ollama 或其他 OpenAI 兼容模型。</p>
+              <label class="config-speech-toggle">
+                <input id="config-speech-polish-enabled" type="checkbox">
+                <span>启用 AI 上下文纠错与排版（语音结束自动润色）</span>
+              </label>
+              <div id="config-speech-polish-fields">
+                <div id="config-speech-polish-presets" class="config-presets" role="group" aria-label="AI 纠错模型预设"></div>
+                <label>接口地址（Base URL）
+                  <input id="config-speech-polish-url" type="url" maxlength="500" spellcheck="false" autocapitalize="off" placeholder="https://open.bigmodel.cn/api/paas/v4">
+                </label>
+                <div class="config-fields">
+                  <label>API Key（同源可留空自动复用）
+                    <input id="config-speech-polish-key" type="password" maxlength="512" autocomplete="new-password" spellcheck="false" autocapitalize="off" placeholder="输入 API Key（同源或 Ollama 可留空）">
+                  </label>
+                  <label>模型名称
+                    <input id="config-speech-polish-model" type="text" maxlength="160" spellcheck="false" autocapitalize="off" placeholder="glm-4-flash">
+                  </label>
+                </div>
+                <p id="config-speech-polish-key-hint" class="config-hint"></p>
+                <div class="config-actions">
+                  <button id="config-speech-polish-test" type="button" class="action-button">测试 AI 纠错效果</button>
+                  <button id="config-speech-polish-clear-key" type="button" class="action-button" hidden>清除独立 Key</button>
+                </div>
+                <details class="config-guide">
+                  <summary>如何获取 AI 纠错 API Key 或本地部署（直达官网）</summary>
+                  <ol>
+                    <li><strong>推荐 0 费用云端</strong>：在智谱 BigModel 开放平台创建 API Key，模型选 <code>glm-4-flash</code>（免费）；若使用硅基流动，请确保账号有可用余额（否则会返回 HTTP 402）。</li>
+                    <li><strong>推荐离线本地</strong>：安装 Ollama 后在终端执行 <code>ollama pull qwen2.5:7b</code>，留空 API Key 即可使用。</li>
+                  </ol>
+                  <div class="config-doc-links">
+                    <a class="config-doc-link" href="https://open.bigmodel.cn/usercenter/apikeys" target="_blank" rel="noopener noreferrer">智谱 BigModel API 密钥 ↗</a>
+                    <a class="config-doc-link" href="https://cloud.siliconflow.cn/account/ak" target="_blank" rel="noopener noreferrer">硅基流动 API 密钥 ↗</a>
+                    <a class="config-doc-link" href="https://ollama.com/download" target="_blank" rel="noopener noreferrer">Ollama 官网下载 ↗</a>
+                    <a class="config-doc-link" href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener noreferrer">DeepSeek API 控制台 ↗</a>
+                    <a class="config-doc-link" href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">OpenAI API Keys ↗</a>
+                  </div>
+                </details>
+              </div>
+            </div>
+
+            <p class="config-hint">手机网页调用麦克风需通过 HTTPS 入口访问。</p>
+            <div class="config-actions">
+              <button id="config-speech-save" type="submit" class="action-button primary">保存语音配置</button>
+            </div>
+          </form>
+          <p id="config-speech-status" role="status"></p>
+        </section>
+        <section id="config-tts" class="config-panel" data-admin hidden>
+          <div class="config-title">
+            <h2>语音输出（TTS 朗读）</h2>
+            <span id="config-tts-badge" class="config-badge">系统朗读</span>
+          </div>
+          <p>所有内置与预设方案均为 <strong>Apache 2.0 / MIT 商用友好开源协议</strong> 或标准商用 API。开启后每条 AI 回复旁会出现「朗读」按钮，也可开启收到回复自动播报。</p>
+          <form id="config-tts-form">
+            <label>语音合成引擎
+              <select id="config-tts-mode">
+                <option value="azure">Azure Speech 官方 TTS（推荐 · 每月 50 万字免费 · 晓晓 / 云希 · 可商用）</option>
+                <option value="local">本地离线开源 TTS（纯 CPU 免费可商用 · Kokoro / Matcha / MeloTTS）</option>
+                <option value="cloud">云端 / 自建兼容 TTS API（硅基流动 CosyVoice / 本机 CosyVoice 3 / OpenAI）</option>
+                <option value="browser">系统浏览器内置朗读（0 MB 零下载兜底）</option>
+                <option value="off">关闭语音输出</option>
+              </select>
+            </label>
+
+            <div id="config-tts-azure-box" class="config-subpanel" hidden>
+              <div class="config-title">
+                <h3>微软 Azure Speech 官方语音</h3>
+                <span class="config-badge" data-active="true">F0 免费 50 万字/月</span>
+              </div>
+              <p class="config-hint">使用微软官方 REST API（与 Edge 大声朗读同源旗舰音色，合规可商用）。在 Azure 门户创建「语音（Speech）」资源选 <strong>F0 免费层</strong>，复制密钥与区域代码即可。</p>
+              <div id="config-tts-azure-regions" class="config-presets" role="group" aria-label="Azure 常用区域"></div>
+              <div class="config-fields">
+                <label>Azure 区域（Region）
+                  <input id="config-tts-azure-region" type="text" maxlength="40" spellcheck="false" autocapitalize="off" placeholder="eastasia">
+                </label>
+                <label>Azure Speech Key（密钥 1 或 2）
+                  <input id="config-tts-azure-key" type="password" maxlength="512" autocomplete="new-password" spellcheck="false" autocapitalize="off" placeholder="粘贴 Azure Speech Subscription Key">
+                </label>
+              </div>
+              <div class="config-fields">
+                <label>常用 Neural 音色
+                  <select id="config-tts-azure-voice-select"></select>
+                </label>
+                <label>音色名称（可自定义任意 Azure 音色）
+                  <input id="config-tts-azure-voice" type="text" maxlength="120" spellcheck="false" autocapitalize="off" placeholder="zh-CN-XiaoxiaoNeural">
+                </label>
+              </div>
+              <p id="config-tts-azure-key-hint" class="config-hint"></p>
+              <div class="config-actions">
+                <button id="config-tts-azure-clear-key" type="button" class="action-button" hidden>清除 Azure Key</button>
+              </div>
+              <details class="config-guide">
+                <summary>3 步免费领取 Azure 晓晓 / 云希语音（直达官网）</summary>
+                <ol>
+                  <li>点击下方入口登录 Azure 门户，创建「语音（Speech）」资源，区域推荐选 <code>eastasia</code>（香港）或 <code>southeastasia</code>（新加坡），定价层选 <strong>Free F0</strong>（每月免费 50 万字符）。</li>
+                  <li>创建完成后进入资源左侧「密钥和终结点（Keys and Endpoint）」，复制 <strong>密钥 1</strong> 和 <strong>位置/区域</strong>。</li>
+                  <li>粘贴到上方输入框，选择喜欢的音色后先点「试听当前音色」，确认有声音后点击「保存语音输出配置」。</li>
+                </ol>
+                <div class="config-doc-links">
+                  <a class="config-doc-link" href="https://portal.azure.com/#create/Microsoft.CognitiveServicesSpeechServices" target="_blank" rel="noopener noreferrer">创建 Azure Speech 资源 ↗</a>
+                  <a class="config-doc-link" href="https://speech.microsoft.com/portal/voicegallery" target="_blank" rel="noopener noreferrer">微软官方音色试听库 ↗</a>
+                  <a class="config-doc-link" href="https://azure.microsoft.com/zh-cn/pricing/details/cognitive-services/speech-services/" target="_blank" rel="noopener noreferrer">Azure F0 免费额度说明 ↗</a>
+                </div>
+              </details>
+            </div>
+
+            <div id="config-tts-local-box" class="config-subpanel" hidden>
+              <div class="config-title">
+                <h3>本地离线 TTS 模型一键部署</h3>
+                <span id="config-tts-local-state" class="config-badge">未下载</span>
+              </div>
+              <label>选择开源商用模型
+                <select id="config-tts-local-model"></select>
+              </label>
+              <p id="config-tts-local-desc" class="config-hint"></p>
+              <label>发音音色（Speaker）
+                <select id="config-tts-local-speaker"></select>
+              </label>
+              <div id="config-tts-progress-box" class="config-progress-box" hidden>
+                <progress id="config-tts-progress" max="100" value="0"></progress>
+                <p id="config-tts-progress-text" class="config-hint"></p>
+              </div>
+              <div class="config-actions">
+                <button id="config-tts-local-install" type="button" class="action-button primary">一键下载并启用</button>
+                <button id="config-tts-local-cancel" type="button" class="action-button" hidden>取消下载</button>
+                <button id="config-tts-local-delete" type="button" class="action-button" hidden>删除已下载模型</button>
+              </div>
+              <p class="config-hint">模型下载并自动解压到本机数据目录 <code>tts-models/</code>，更新 MORAI 无需重下。</p>
+              <details class="config-guide">
+                <summary>本地模型对比与开源项目主页</summary>
+                <ul>
+                  <li><strong>MeloTTS（MIT）</strong>：44.1 kHz 清晰饱满、中英混读稳定不吞字；<strong>Matcha-TTS</strong> 首句响应最快；<strong>Kokoro 全精度 FP32</strong> 支持多款中英文男女音色。</li>
+                  <li>全部纯 CPU 离线运行、零 API 费用且支持商用，朗读多条消息时会自动排队依次播完。</li>
+                </ul>
+                <div class="config-doc-links">
+                  <a class="config-doc-link" href="https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh" target="_blank" rel="noopener noreferrer">Kokoro v1.1 主页 ↗</a>
+                  <a class="config-doc-link" href="https://github.com/myshell-ai/MeloTTS" target="_blank" rel="noopener noreferrer">MeloTTS 主页 ↗</a>
+                  <a class="config-doc-link" href="https://github.com/k2-fsa/sherpa-onnx" target="_blank" rel="noopener noreferrer">Sherpa-ONNX 引擎 ↗</a>
+                </div>
+              </details>
+            </div>
+
+            <div id="config-tts-cloud-box" class="config-subpanel" hidden>
+              <div id="config-tts-presets" class="config-presets" role="group" aria-label="商用 TTS 快速预设"></div>
+              <label>接口地址（Base URL，OpenAI <code>/v1/audio/speech</code> 兼容）
+                <input id="config-tts-url" type="url" maxlength="500" spellcheck="false" autocapitalize="off" placeholder="https://api.siliconflow.cn/v1">
+              </label>
+              <div class="config-fields">
+                <label>API Key（同源可留空自动复用）
+                  <input id="config-tts-key" type="password" maxlength="512" autocomplete="new-password" spellcheck="false" autocapitalize="off" placeholder="sk-...（硅基流动同源或本机服务可留空）">
+                </label>
+                <label>模型名称
+                  <input id="config-tts-model" type="text" maxlength="160" spellcheck="false" autocapitalize="off" placeholder="FunAudioLLM/CosyVoice2-0.5B">
+                </label>
+              </div>
+              <label>音色名称（Voice）
+                <input id="config-tts-voice" type="text" maxlength="160" spellcheck="false" autocapitalize="off" placeholder="FunAudioLLM/CosyVoice2-0.5B:anna">
+              </label>
+              <p id="config-tts-key-hint" class="config-hint"></p>
+              <div class="config-actions">
+                <button id="config-tts-clear-key" type="button" class="action-button" hidden>清除独立 Key</button>
+              </div>
+              <details class="config-guide">
+                <summary>云端与自建 TTS 官网入口及使用说明</summary>
+                <ol>
+                  <li><strong>硅基流动 CosyVoice2</strong>：音质自然接近真人，按量计费（需账户有余额）；若已配硅基流动语音 Key 可直接留空复用。</li>
+                  <li><strong>本机自建（免费离线）</strong>：用 Docker 或 Python 运行 Kokoro-FastAPI / CosyVoice，启动后点上方预设即可免 Key 连接。</li>
+                  <li><strong>OpenAI 官方 TTS</strong>：填入 OpenAI API Key 即可调用 <code>gpt-4o-mini-tts</code> 等模型。</li>
+                </ol>
+                <div class="config-doc-links">
+                  <a class="config-doc-link" href="https://cloud.siliconflow.cn/account/ak" target="_blank" rel="noopener noreferrer">硅基流动 API 密钥 ↗</a>
+                  <a class="config-doc-link" href="https://github.com/FunAudioLLM/CosyVoice" target="_blank" rel="noopener noreferrer">CosyVoice 开源项目 ↗</a>
+                  <a class="config-doc-link" href="https://github.com/remsky/Kokoro-FastAPI" target="_blank" rel="noopener noreferrer">Kokoro-FastAPI 自建 ↗</a>
+                  <a class="config-doc-link" href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">OpenAI API Keys ↗</a>
+                </div>
+              </details>
+            </div>
+
+            <div class="config-fields">
+              <label>朗读语速（<span id="config-tts-speed-val">1.05x</span>）
+                <input id="config-tts-speed" type="range" min="0.6" max="1.8" step="0.05" value="1.05">
+              </label>
+            </div>
+            <label class="config-speech-toggle">
+              <input id="config-tts-auto-speak" type="checkbox">
+              <span>收到 AI 完整回复后自动语音播报（也可在会话右上角菜单随时开关）</span>
+            </label>
+            <div class="config-actions">
+              <button id="config-tts-save" type="submit" class="action-button primary">保存语音输出配置</button>
+              <button id="config-tts-test" type="button" class="action-button">试听当前音色</button>
+            </div>
+          </form>
+          <p id="config-tts-status" role="status"></p>
+        </section>
+        <section id="config-pairing" class="config-panel" data-admin hidden>
+          <h2>配对与二维码</h2>
+          <p>用手机扫描对应入口即可连接会话。所有二维码都包含同一个长效配对码，服务重启后保持不变。长效配对码还可以解锁本页。</p>
+          <div id="config-cards" class="config-cards"></div>
+          <div class="config-long"><div><h3>长效配对码</h3><p id="config-long-state"></p></div><div class="config-actions">
+            <button id="config-long-show" type="button" class="action-button">查看长效码</button>
+            <button id="config-long-toggle" type="button" class="action-button"></button>
+            <button id="config-regenerate" type="button" class="action-button">重新生成</button>
+          </div></div>
+          <details id="config-edit-code">
+            <summary>修改长效配对码</summary>
+            <form id="config-code-form" class="config-unlock">
+              <label>新长效配对码<input id="config-new-code" type="password" aria-describedby="config-code-format" autocomplete="new-password" maxlength="64" autocapitalize="characters" spellcheck="false" required></label>
+              <button type="submit" class="action-button primary">保存新码</button>
+            </form>
+            <p id="config-code-format" class="config-hint">输入 20 位数字或字母，可用短横线分组。数字限 2–9，字母跳过 I、L、O。换码后，用旧码连接的其他设备需要重新验证。</p>
+          </details>
+          <p id="config-pair-status" role="status"></p>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <dialog id="sheet" aria-labelledby="sheet-title">
+    <header class="sheet-header">
+      <h2 id="sheet-title"></h2>
+      <button id="sheet-close" class="icon-button" type="button" aria-label="关闭" title="关闭" data-icon="close"></button>
+    </header>
+    <div id="sheet-content" class="sheet-content"></div>
+  </dialog>
+
+  <dialog id="chatgpt-login-dialog" class="chatgpt-login-dialog" aria-labelledby="chatgpt-login-title">
+    <header class="sheet-header">
+      <h2 id="chatgpt-login-title">登录 ChatGPT</h2>
+      <button id="chatgpt-login-close" class="icon-button" type="button" aria-label="关闭登录" title="关闭登录" data-icon="close"></button>
+    </header>
+    <div class="chatgpt-login-body">
+      <div id="chatgpt-login-browser" class="chatgpt-login-browser" hidden>
+        <div class="chatgpt-login-address">
+          <button id="chatgpt-login-back" class="action-button" type="button">返回上一步</button>
+          <span id="chatgpt-login-host"></span>
+        </div>
+        <img id="chatgpt-login-image" alt="电脑上的登录页面。可以点击或上下滑动。" draggable="false" hidden>
+      </div>
+      <p id="chatgpt-login-status" class="notice" role="status"></p>
+      <button id="chatgpt-login-retry" class="action-button" type="button" hidden>重新打开</button>
+    </div>
+    <form id="chatgpt-login-fill" class="chatgpt-login-fill" autocomplete="off" novalidate hidden>
+      <label class="sr-only" for="chatgpt-login-text">在手机输入</label>
+      <input id="chatgpt-login-text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="2048">
+      <button id="chatgpt-login-apply" class="action-button primary" type="submit">填入</button>
+    </form>
+  </dialog>
+
+  <dialog id="pair-scan" aria-labelledby="pair-scan-title">
+    <header class="sheet-header">
+      <h2 id="pair-scan-title">扫码配对</h2>
+      <button id="pair-scan-close" class="icon-button" type="button" aria-label="关闭扫码" title="关闭" data-icon="close"></button>
+    </header>
+    <div class="sheet-content">
+      <video id="pair-scan-video" class="pair-scan-video" autoplay muted playsinline hidden></video>
+      <p id="pair-scan-feedback" class="scan-status" role="status">将摄像头对准电脑管理页中对应地址的二维码。</p>
+      <div class="pair-scan-actions">
+        <button id="pair-scan-camera" class="action-button" type="button" hidden>打开摄像头</button>
+        <button id="pair-scan-photo-button" class="action-button" type="button">拍照扫码</button>
+        <button id="pair-scan-image-button" class="action-button" type="button">选择二维码图片</button>
+      </div>
+      <input id="pair-scan-photo" type="file" accept="image/*" capture="environment" hidden>
+      <input id="pair-scan-image" type="file" accept="image/*" hidden>
+    </div>
+  </dialog>
+</body>
+</html>

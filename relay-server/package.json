@@ -1,0 +1,17 @@
+{
+  "name": "morai-relay-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "build:static": "node build-static.mjs"
+  },
+  "dependencies": {
+    "mysql2": "^3.11.5",
+    "ws": "^8.23.0"
+  }
+}

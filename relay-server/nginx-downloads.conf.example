@@ -1,0 +1,12 @@
+# 将本片段放进站点的 Nginx server 块，或放入被该 server 块加载的扩展配置。
+# 下载文件放在独立目录，避免中继把大文件加载进内存。
+location ^~ /downloads/ {
+    alias /www/wwwroot/morai-relay/downloads/;
+    autoindex off;
+    types {
+        application/octet-stream exe dmg zip;
+        text/plain txt;
+    }
+    default_type application/octet-stream;
+    expires 1d;
+}

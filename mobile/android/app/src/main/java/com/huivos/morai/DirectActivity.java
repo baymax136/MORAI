@@ -1,0 +1,192 @@
+package com.huivos.morai;
+
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.net.Uri;
+import android.os.Bundle;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import androidx.activity.OnBackPressedCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+
+public class DirectActivity extends AppCompatActivity {
+    private WebView page;
+    private String origin;
+    private WorkspaceFileSaver fileSaver;
+    private PetOverlaySource petSource;
+    private NativeSpeechBridge speech;
+    private ValueCallback<Uri[]> fileCallback;
+    private final ActivityResultLauncher<Intent> picker = registerForActivityResult(
+        new ActivityResultContracts.StartActivityForResult(), result -> {
+            if (fileCallback == null) return;
+            fileCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result.getResultCode(), result.getData()));
+            fileCallback = null;
+        });
+
+    @Override
+    public void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        Uri target = MoraiAndroid.directUri(getIntent().getDataString() == null ? "" : getIntent().getDataString());
+        if (target == null) { finish(); return; }
+        origin = MoraiAndroid.origin(target);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        ViewCompat.setOnApplyWindowInsetsListener(root, (view, insets) -> {
+            int bars = WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout();
+            var system = insets.getInsets(bars);
+            view.setPadding(system.left, system.top, system.right, system.bottom);
+            return new WindowInsetsCompat.Builder(insets).setInsets(bars, Insets.NONE).build();
+        });
+        LinearLayout bar = new LinearLayout(this);
+        Button back = new Button(this);
+        back.setText("返回电脑列表");
+        back.setOnClickListener(view -> finish());
+        Button pet = new Button(this);
+        pet.setText("桌宠悬浮");
+        pet.setOnClickListener(view -> petSource.openSettings());
+        bar.addView(back, new LinearLayout.LayoutParams(0, -2, 1));
+        bar.addView(pet, new LinearLayout.LayoutParams(0, -2, 1));
+        root.addView(bar);
+        page = new WebView(this);
+        petSource = new PetOverlaySource(this, page, origin);
+        page.getSettings().setJavaScriptEnabled(true);
+        page.getSettings().setDomStorageEnabled(true);
+        page.getSettings().setAllowFileAccess(false);
+        page.getSettings().setMediaPlaybackRequiresUserGesture(false);
+        fileSaver = new WorkspaceFileSaver(this);
+        fileSaver.attach(page, origin);
+        speech = new NativeSpeechBridge(this);
+        speech.attach(page, origin);
+        new TaskNotificationBridge(this).attach(page, origin, false);
+        page.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageStarted(WebView view, String url, Bitmap favicon) { speech.stop(); }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri url = request.getUrl();
+                if (sameOrigin(url)) return false;
+                if (request.isForMainFrame() && request.hasGesture() && "https".equals(url.getScheme())) {
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, url)); } catch (ActivityNotFoundException ignored) { }
+                }
+                return true;
+            }
+
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                Uri url = request.getUrl();
+                if ("http".equals(url.getScheme()) && !sameOrigin(url)) {
+                    return new WebResourceResponse("text/plain", "UTF-8", new ByteArrayInputStream(new byte[0]));
+                }
+                if (!request.isForMainFrame() && "GET".equals(request.getMethod()) && sameOrigin(url)) {
+                    return localAppAsset(url.getPath());
+                }
+                return null;
+            }
+
+            @Override
+            public void onPageCommitVisible(WebView view, String url) {
+                petSource.syncVisibility();
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                Uri loaded = Uri.parse(url);
+                String path = loaded.getPath();
+                if (sameOrigin(loaded) && ("/".equals(path) || "/index.html".equals(path) || "/settings".equals(path))) {
+                    view.evaluateJavascript("void import('/android-direct-download.js')", null);
+                }
+            }
+        });
+        page.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams parameters) {
+                if (fileCallback != null) fileCallback.onReceiveValue(null);
+                fileCallback = callback;
+                try { picker.launch(parameters.createIntent()); }
+                catch (ActivityNotFoundException error) { fileCallback.onReceiveValue(null); fileCallback = null; }
+                return true;
+            }
+        });
+        root.addView(page, new LinearLayout.LayoutParams(-1, 0, 1));
+        setContentView(root);
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (page.canGoBack()) page.goBack();
+                else finish();
+            }
+        });
+        ConfigurationBack.install(this, page);
+        if (saved == null || page.restoreState(saved) == null) page.loadUrl(target.toString());
+    }
+
+    private boolean sameOrigin(Uri url) {
+        return MoraiAndroid.directUri(url.toString()) != null && origin.equals(MoraiAndroid.origin(url));
+    }
+
+    private WebResourceResponse localAppAsset(String path) {
+        if (path == null) return null;
+        String type = switch (path) {
+            case "/message.js", "/workspace-link.js", "/workspace-files.js", "/android-direct-download.js",
+                "/android-tts.js", "/tts-player.js", "/pet.js" -> "text/javascript";
+            case "/android-pet-visibility.css" -> "text/css";
+            default -> null;
+        };
+        if (type == null) return null;
+        try {
+            return new WebResourceResponse(type, "UTF-8", getAssets().open("public" + path));
+        } catch (IOException ignored) {
+            return null;
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (speech != null) speech.resume();
+        if (petSource != null) petSource.resume();
+    }
+
+    @Override
+    protected void onPause() {
+        if (speech != null) speech.pause();
+        if (petSource != null) petSource.pause();
+        super.onPause();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        Uri target = intent.getData();
+        if (target == null || origin == null) return;
+        if (sameOrigin(target)) PetOverlaySource.returnToConversation(page, target);
+        else startActivity(new Intent(this, DirectActivity.class).setData(target));
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) { super.onSaveInstanceState(state); if (page != null) page.saveState(state); }
+
+    @Override
+    protected void onDestroy() {
+        if (speech != null) speech.pause();
+        if (fileSaver != null) fileSaver.close();
+        if (fileCallback != null) fileCallback.onReceiveValue(null);
+        if (page != null) page.destroy();
+        super.onDestroy();
+    }
+}

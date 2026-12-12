@@ -1,0 +1,6 @@
+#pairing-screen > [data-landing-content] { display: none; }
+.config-head-actions:has(button) { flex-wrap: wrap; min-width: 0; }
+.config-head-actions > button { min-height: 44px; white-space: nowrap; }
+@media (max-width: 460px) {
+  .config-head:has(.config-head-actions button) { flex-wrap: wrap; }
+}

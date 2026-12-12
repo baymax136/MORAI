@@ -1,0 +1,342 @@
+{
+  "project": "MORAI",
+  "generated_at": "2026-11-18T22:13:21+08:00",
+  "entrypoint": "MAC_CODEX_PROMPT.txt",
+  "handoff": "MAC_HANDOFF.md",
+  "validation": {
+    "windows_node_tests_passed": 26,
+    "two_bridge_browser_pairing_passed": true,
+    "mac_hardware_verified": true,
+    "mac_node_tests_passed": 35,
+    "mac_desktop_version": "26.1111.71025",
+    "mac_desktop_build": "28661",
+    "mac_browser_pairing_verified": true,
+    "mac_desktop_snapshot_verified": true,
+    "physical_phone_verification": "mac_pairing_and_thread_list_user_confirmed",
+    "paired_windows_mac_round_trip": "pending",
+    "readonly_acceptance_checksum_verified": true,
+    "mac_acceptance_status": "partial",
+    "physical_phone_approval": "command_accept_once_verified",
+    "mac_browser_readonly_command_accept_once_verified": true,
+    "mac_browser_native_questions_verified": true,
+    "mac_browser_async_questions_verified": true,
+    "windows_questions_verification": "pending",
+    "mac_configuration_public_https_verified": true,
+    "mac_configuration_qr_and_ipv6_verified": true,
+    "windows_configuration_verification": "pending",
+    "mac_startup_management_link_verified": true,
+    "mac_long_code_edit_and_revocation_verified": true
+  },
+  "files": [
+    {
+      "path": ".gitignore",
+      "bytes": 14,
+      "sha256": "4d56952b0fb13bf8f9b6c13a6d4c34a075bac3af447636a1df4335d7576e2f97"
+    },
+    {
+      "path": "AGENTS.md",
+      "bytes": 205,
+      "sha256": "7bcf868d8915b39e753a6a3626b79c90ab739d7a9d93ca05c2c6d4b74442d08f"
+    },
+    {
+      "path": "LICENSE-CODEX-LAN-COMPANION",
+      "bytes": 1089,
+      "sha256": "3c24c4b398f1b49038acf9f7940d720e53393fc19d12172acab758d6efbd43ef"
+    },
+    {
+      "path": "MAC_CODEX_PROMPT.txt",
+      "bytes": 2050,
+      "sha256": "c9b1ccbf688a739df5935ad51ef8f05051d023b09f798a5e01b9158d8131d5e1"
+    },
+    {
+      "path": "MAC_HANDOFF.md",
+      "bytes": 13004,
+      "sha256": "6ce54c7fa6587f9ebd52606e1aa220916e07d9cae45f58bd8e5e9ac4d37257fb"
+    },
+    {
+      "path": "README.md",
+      "bytes": 9895,
+      "sha256": "e51384b792e4e0b76662dff4f7eab5f5837ecb79525c32341e139d09cdcdb6fa"
+    },
+    {
+      "path": "lib/attachments.mjs",
+      "bytes": 5054,
+      "sha256": "7e99bc0158747b8a899d7af4cf2787b7aa4dd5454d0277b7b911ce7411619138"
+    },
+    {
+      "path": "lib/bridge-config.mjs",
+      "bytes": 2531,
+      "sha256": "cf1c876722b717f173777fc315a5d89ab7833d395e068091c3f5c901ab63384b"
+    },
+    {
+      "path": "lib/command-title.mjs",
+      "bytes": 6437,
+      "sha256": "f0b28fff9a52a2176dc0573ddacbe7375f95142c0b1769bd443282b4127bb7ba"
+    },
+    {
+      "path": "lib/create-native.mjs",
+      "bytes": 3300,
+      "sha256": "f5d827a2f23e26ba5b697c781cf5b0eb6c9894a8d85c0d4f141f4985eb120f5d"
+    },
+    {
+      "path": "lib/desktop.mjs",
+      "bytes": 9357,
+      "sha256": "7bcae6b82143fc3396b506362ac0ac23eb625eb0a83c23db0389a13c49ba4c1d"
+    },
+    {
+      "path": "lib/listen-addresses.mjs",
+      "bytes": 1575,
+      "sha256": "85d6270d5673ae4a55d0842c90da1c865f67c1b84b276c76880093a8608d2ec6"
+    },
+    {
+      "path": "lib/long-pairing.mjs",
+      "bytes": 2916,
+      "sha256": "0083409be2f82fba3bf1215911d6ea7ca12579356ebf91bf3d66d8e149cf4df9"
+    },
+    {
+      "path": "lib/machine.mjs",
+      "bytes": 1300,
+      "sha256": "e0517847256c247d3448a86d82aa79b580332df8a5fff590d95ffdd90eb4fc12"
+    },
+    {
+      "path": "lib/manage-pairing.mjs",
+      "bytes": 417,
+      "sha256": "23892a664d4572e759d978f4f6198e03de604da098375b4ecf725605c4a58c64"
+    },
+    {
+      "path": "lib/platform.mjs",
+      "bytes": 3503,
+      "sha256": "3a38dd9ba4136fbcaa864e1aaf3587e487e12ff2eddf367a6ad30f6a5529c412"
+    },
+    {
+      "path": "lib/questions.mjs",
+      "bytes": 4360,
+      "sha256": "3a34f6ae8e01c54d0f9d6c9efc966bba5b9c3a66f47e3606b25e029f8f7e23eb"
+    },
+    {
+      "path": "lib/reference-icons.mjs",
+      "bytes": 3541,
+      "sha256": "55312704b7e84ee2151cbb26014aae8c4e8accdb4d30262df3534af8f2c81735"
+    },
+    {
+      "path": "lib/references.mjs",
+      "bytes": 4829,
+      "sha256": "e769c36a399462b6b49edf9ab8ad90b3de7468d03b337767250cd0749779d49b"
+    },
+    {
+      "path": "lib/reply-content.mjs",
+      "bytes": 4398,
+      "sha256": "d5204bc596e022d0638e18abe9eb1ae58e0d7e856cbc0cbec96ef986b29a6c96"
+    },
+    {
+      "path": "lib/settings-catalog.mjs",
+      "bytes": 6318,
+      "sha256": "b6c2ce87d103a4033313825a163b7a1c153e02012e95098def46af910c729d49"
+    },
+    {
+      "path": "lib/speech.mjs",
+      "bytes": 2800,
+      "sha256": "e38775576110f441cfa337deb2595691ba97f3032e9a9ad198cadf3c7fa10d1c"
+    },
+    {
+      "path": "lib/speech.ps1",
+      "bytes": 1157,
+      "sha256": "52251d1f548c06e8b6c7ec4be8018ed57e5fb5a6299fbb3b663be9c5fb5a6271"
+    },
+    {
+      "path": "lib/thread-activity.mjs",
+      "bytes": 1950,
+      "sha256": "a980ade03891696036f99428533e83c667ff40562011f5ad6942b1d3a71750b8"
+    },
+    {
+      "path": "lib/thread-index.mjs",
+      "bytes": 5832,
+      "sha256": "f975348ab4f0985151197e45a837ed1c127f36f20641d8c6d0a7161935e14593"
+    },
+    {
+      "path": "lib/transcript.mjs",
+      "bytes": 10986,
+      "sha256": "eb7c14b1fbb5246a11d64bd6dfd9b5096c0696e5d4564ae6bef64b67338b6be9"
+    },
+    {
+      "path": "lib/web-access.mjs",
+      "bytes": 3648,
+      "sha256": "59a61b3226c7d97402f3d573f25d18a1db3b75c0acac04826096a6427b34cbfb"
+    },
+    {
+      "path": "package-lock.json",
+      "bytes": 14485,
+      "sha256": "163dc60eed7dd3b5fa956cb96d3afad5a6b8697f7832b6a540827458bb3f6adb"
+    },
+    {
+      "path": "package.json",
+      "bytes": 499,
+      "sha256": "323a639170467d73da6346cb31bdcf01500162874317c0544d40ba0e50bc57e4"
+    },
+    {
+      "path": "public/app.css",
+      "bytes": 44950,
+      "sha256": "224d922e3ff7e49e307bb4040248d055d26d4eac99014b946f2d1f59418075ad"
+    },
+    {
+      "path": "public/app.js",
+      "bytes": 62788,
+      "sha256": "f0fecbed9ccc4d0d5abd6f1004eb30cd2aea0792260d79eb0ffff764ec27e296"
+    },
+    {
+      "path": "public/attachment-types.js",
+      "bytes": 825,
+      "sha256": "1b3f26b2695049bdd7634a019874544a798397e2587c188709a5b85c053d5f71"
+    },
+    {
+      "path": "public/configuration.css",
+      "bytes": 4200,
+      "sha256": "49f6175aca722bde7326474536f1bc3b0387138fd88eab9a6e923fe1270e5318"
+    },
+    {
+      "path": "public/configuration.js",
+      "bytes": 8235,
+      "sha256": "d878d538e2f50ce5da0f5d7dc729216a630522a6e4dc89a1c39a5e0009d66d7d"
+    },
+    {
+      "path": "public/icons.js",
+      "bytes": 4400,
+      "sha256": "930d4c0736cfbb5b89999a552f5a53ff769241a88c778259b664ead4c14edf5f"
+    },
+    {
+      "path": "public/index.html",
+      "bytes": 14052,
+      "sha256": "8eaea3576df93d82de9f44fee65f27fe3f41eaad529605a9eac0e34994625378"
+    },
+    {
+      "path": "public/machine-directory.js",
+      "bytes": 1821,
+      "sha256": "94744182b6b47387a562eed801704b03605997eb7fe2ed9cbcfd16620dbb43d9"
+    },
+    {
+      "path": "public/machines.js",
+      "bytes": 5477,
+      "sha256": "bb7fa61188e0d910e5d11d42d9fafec579e8fd02aa1265716349856286ede9f1"
+    },
+    {
+      "path": "public/markdown-math.js",
+      "bytes": 2078,
+      "sha256": "b7b2a44d14c35b6c028e733c42a3a8c750dff883376d58d06a482bcd60e6c733"
+    },
+    {
+      "path": "public/message.js",
+      "bytes": 9981,
+      "sha256": "5b6feed57a7e5d5ef866e44425ccf48693e286a599890e1b0a4ed16093595f78"
+    },
+    {
+      "path": "public/pairing.js",
+      "bytes": 8467,
+      "sha256": "efdf20bd8b2c241eba59c7e869c7b59e189536dd2c23a6c76ade7e2ee1f134c9"
+    },
+    {
+      "path": "public/questions.js",
+      "bytes": 3308,
+      "sha256": "21ceeb11694f9a07674460213fe4ef682e35913ed87c1ab39d9ad788da37c5fc"
+    },
+    {
+      "path": "public/reference-suggestions.js",
+      "bytes": 6786,
+      "sha256": "5bf50f7c905276e13f699f6a4acc8884ce82f54eee78e623e8818d0b82993230"
+    },
+    {
+      "path": "public/task-panels.js",
+      "bytes": 6727,
+      "sha256": "15a1d63bdec5d02ff7bbea5516bb3e834e91607756d7f187aab39fa3c8821d75"
+    },
+    {
+      "path": "public/turns.js",
+      "bytes": 14855,
+      "sha256": "c4b06447120aa56a211be2f972ce2a7421a52d4eebea1e95a570212f660daec7"
+    },
+    {
+      "path": "public/voice.js",
+      "bytes": 4691,
+      "sha256": "0e105adf599aaf852cf7f0d9b92f1de4c4262d82d2f6687fa5c8da99ae12297a"
+    },
+    {
+      "path": "scripts/doctor.mjs",
+      "bytes": 1944,
+      "sha256": "a9cb577df471893b4057b47d7298c334c46798a01b661fcee6f30174221f1df8"
+    },
+    {
+      "path": "scripts/start-local.mjs",
+      "bytes": 2014,
+      "sha256": "c018b02e7f73b1e2cf5b1733497dfb99bec5fc713cb09842b83b18ee126a0a1e"
+    },
+    {
+      "path": "server.mjs",
+      "bytes": 39926,
+      "sha256": "fefebfe9aee08ed6a2ba24d92d58c06e3b3fd6afc8dbb146b3cb0190fef7fa33"
+    },
+    {
+      "path": "test/bridge-config.test.mjs",
+      "bytes": 5586,
+      "sha256": "950723fdbb787b7ee73feba6c930e0fd9a9403f6db557a6805f9bab39f8aeba0"
+    },
+    {
+      "path": "test/multi-machine.test.mjs",
+      "bytes": 4030,
+      "sha256": "a0011653163c133ed910a17bbc9b5cd4955beabc98408f6b7aa36700fc251658"
+    },
+    {
+      "path": "test/questions.test.mjs",
+      "bytes": 4165,
+      "sha256": "ee5f1e9bd07da57f24413423bc9faa14b6c1dcf10ba2e9ab399c621bd4714743"
+    },
+    {
+      "path": "test/references.test.mjs",
+      "bytes": 4721,
+      "sha256": "37bc4d7a89b8fe38178604070c56e2a669290dbb789f73d113d3b1b439331b33"
+    },
+    {
+      "path": "test/session-controls.test.mjs",
+      "bytes": 5691,
+      "sha256": "1f70a72665575fcb8b8e76fbd1e865962c75114b9b29ed7c9048644e587115b5"
+    },
+    {
+      "path": "test/transcript.test.mjs",
+      "bytes": 8532,
+      "sha256": "3a8cc6f5e659d980c17aeb34695e94b66fe944357987cb4d271246e68c0b4c1f"
+    },
+    {
+      "path": "test/web-access.test.mjs",
+      "bytes": 6040,
+      "sha256": "32929403e00113ff0d85f75c4ba6d5318b16077742450949292926e90d4a3285"
+    },
+    {
+      "path": "切换长效配对码.cmd",
+      "bytes": 180,
+      "sha256": "72d552c4dde5e1ab5d246c9ba48767e785d6bc33d0283302343e2212d6da7acb"
+    },
+    {
+      "path": "切换长效配对码.command",
+      "bytes": 180,
+      "sha256": "2beb3fb3eb7197a330ee9fc5d3c1efcb41d94701c20940372f274816490aa637"
+    },
+    {
+      "path": "启动 MORAI.cmd",
+      "bytes": 1260,
+      "sha256": "0d0d9a698a33c93b299fa063df14a72b589e29f9ca19706ce9304d665bebc2ef"
+    },
+    {
+      "path": "启动 MORAI.command",
+      "bytes": 742,
+      "sha256": "74aec387360ad37fc08972a10fb130dd0c0abdd508aa8ffc8c2f32cae44e0fbd"
+    },
+    {
+      "path": "重新生成长效配对码.cmd",
+      "bytes": 183,
+      "sha256": "797599f5a20e782175dee125c98a183573b3930580b0a4f7090367bfae6d901f"
+    },
+    {
+      "path": "重新生成长效配对码.command",
+      "bytes": 184,
+      "sha256": "7d0746f3dc8f2f75947e03ad749aa46c483c82f0826fd53bb3334608cb5c9e1d"
+    }
+  ]
+}

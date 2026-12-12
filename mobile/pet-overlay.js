@@ -1,0 +1,236 @@
+import { BUILTIN_PETS, getLive2dMotionChoices, installFloatingPet } from './pet.js';
+import { createTaskAlertMonitor } from './notifications.js';
+import { connectPetRelay } from './relay-transport.js';
+
+const builtins = new Set(BUILTIN_PETS.map(pet => pet.id));
+const status = document.getElementById('overlay-status');
+const monitor = createTaskAlertMonitor();
+const connectionFetch = window.fetch.bind(window);
+const BrowserEventSource = window.EventSource;
+let options = {};
+let pets = [];
+let renderer;
+let renderedSkin;
+let renderedAnimations;
+let usingTaskAnimation = false;
+let pendingReminder = false;
+let connection;
+let stream;
+let streamPath = '';
+let lastState;
+let currentHost = '';
+let update = 0;
+let alertTimer;
+let streamRetry;
+let settingsRetry;
+
+const notices = { approval: '待审批', complete: '已完成', error: '执行失败' };
+const emitReminder = event => window.moraiOverlayEvents?.postMessage(event);
+
+function notice(event, message) {
+  clearTimeout(alertTimer);
+  if (Object.hasOwn(notices, status.dataset.event) && !Object.hasOwn(notices, event)) {
+    pendingReminder = false;
+    emitReminder('clear');
+  }
+  status.dataset.event = event;
+  status.textContent = message;
+  status.hidden = !message;
+  if (event === 'complete' || event === 'error') {
+    alertTimer = setTimeout(() => notice('', ''), 10_000);
+  }
+}
+
+function selectedMotion(slot) {
+  const selected = options.motions?.[slot];
+  if (!selected) return '';
+  const pet = pets.find(item => item.id === options.skin);
+  return getLive2dMotionChoices(pet, renderer?.getLive2dRuntimeCatalog()).some(choice => choice.value === selected) ? selected : '';
+}
+
+function playPendingReminder() {
+  if (!pendingReminder || !renderer || renderedSkin !== options.skin) return;
+  const motion = selectedMotion('reminder');
+  if (!motion) return;
+  const action = motion.startsWith('exp:') ? { type: 'exp', id: motion.slice(4) } : { type: 'motion', file: motion };
+  if (renderer.triggerLive2dAction(action)) pendingReminder = false;
+}
+
+function showReminder(event) {
+  notice(event, notices[event]);
+  emitReminder(event);
+  pendingReminder = Boolean(options.motions?.reminder);
+  playPendingReminder();
+}
+
+function animateState(state) {
+  const taskAnimation = options.animation !== 'idle' || Boolean(state.active && selectedMotion('working'));
+  if (taskAnimation) renderer?.updateFromState(state);
+  else if (usingTaskAnimation) renderer?.resetMood();
+  usingTaskAnimation = taskAnimation;
+}
+
+function fitPet() {
+  const live = pets.some(pet => pet.id === options.skin && pet.kind === 'live2d');
+  const width = live ? 136 : 78;
+  const height = live ? 168 : 78;
+  const size = Number(options.size) || 1;
+  return Math.max(0.3, Math.min(size, (innerWidth - 4) / width, (innerHeight - 8) / height));
+}
+
+function overlayBehavior() {
+  const behavior = { ...options.behavior, roamMode: 'off' };
+  if (selectedMotion('working')) behavior.workingAction = 'auto';
+  else if (options.animation === 'random') behavior.workingAction = 'random_action';
+  return behavior;
+}
+
+function renderPet() {
+  if (!builtins.has(options.skin) && !pets.some(pet => pet.id === options.skin)) {
+    renderer?.syncVisibility();
+    notice('resources', '等待桌宠资源');
+    return;
+  }
+  if (!renderer) {
+    renderer = installFloatingPet({
+      getEnabled: () => builtins.has(options.skin) || pets.some(pet => pet.id === options.skin),
+      getSkin: () => options.skin,
+      getSize: fitPet,
+      getOpacity: () => options.opacity,
+      getCustomPets: () => pets,
+      getBehavior: overlayBehavior,
+      getLive2dMotion: mood => mood === 'working' ? selectedMotion('working')
+        : ['idle', 'sleeping'].includes(mood) ? selectedMotion('idle') : '',
+      onLive2dReady: () => {
+        renderer.setBehavior(overlayBehavior());
+        if (lastState?.active && selectedMotion('working')) {
+          renderer.resetMood();
+          animateState(lastState);
+        }
+        playPendingReminder();
+      }
+    });
+    renderedSkin = options.skin;
+  } else if (renderedSkin !== options.skin) {
+    renderer.setCustomPets(pets);
+    renderer.setSkin(options.skin);
+    renderedSkin = options.skin;
+  }
+  renderer.setOpacity(options.opacity);
+  renderer.setSize(fitPet());
+  renderer.setBehavior(overlayBehavior());
+  renderer.syncVisibility();
+  const animations = JSON.stringify([options.skin, options.animation, options.motions]);
+  if (renderedAnimations !== animations) {
+    renderedAnimations = animations;
+    usingTaskAnimation = false;
+    renderer.resetMood();
+    if (lastState) animateState(lastState);
+  }
+  if (status.dataset.event === 'resources') notice('', '');
+}
+
+function stopStream(reset = true) {
+  clearTimeout(streamRetry);
+  stream?.close();
+  stream = null;
+  if (reset) {
+    streamPath = '';
+    lastState = undefined;
+    monitor.reset();
+  }
+}
+
+function followSession() {
+  const { thread, agent, mode } = options;
+  if (!thread || mode === 'chatgpt') { stopStream(); return; }
+  const prefix = agent === 'codex' ? '/api' : `/api/agents/${encodeURIComponent(agent)}`;
+  const path = `${prefix}/threads/${encodeURIComponent(thread)}/stream`;
+  if (streamPath !== path) {
+    if (streamPath) notice('', '');
+    stopStream();
+    streamPath = path;
+  } else if (stream || streamRetry) return;
+  const source = new EventSource(path);
+  stream = source;
+  source.addEventListener('state', event => {
+    if (source !== stream) return;
+    try {
+      const state = JSON.parse(event.data);
+      if (state.reconnecting || state.writerReconnect || state.activation === 'opening' || !['live', 'history'].includes(state.connection)) return;
+      lastState = state;
+      animateState(state);
+      const alert = monitor.observe(state, { threadId: thread, agentLabel: agent });
+      if (alert) showReminder(alert.event);
+      else if (state.approvals?.length || state.questions?.length || state.otherRequests > 0) {
+        if (status.dataset.event !== 'approval') showReminder('approval');
+      } else if (status.dataset.event === 'approval' || status.dataset.event === 'offline') notice('', '');
+    } catch { /* Wait for the next complete snapshot. */ }
+  });
+  source.onerror = () => {
+    if (source !== stream) return;
+    if (status.hidden) notice('offline', '连接中…');
+    if (source.readyState === EventSource.CLOSED) {
+      stopStream(false);
+      streamRetry = setTimeout(() => { streamRetry = null; followSession(); }, 3000);
+    }
+  };
+}
+
+async function applyOverlaySettings(next) {
+  const sequence = ++update;
+  clearTimeout(settingsRetry);
+  const skin = !next.skin || ['aria', 'mika', 'saki'].includes(next.skin) ? 'slime' : next.skin;
+  const host = next.profile?.hostId || next.directOrigin || '';
+  const hostChanged = currentHost !== host;
+  const skinChanged = options.skin !== skin;
+  options = { ...next, skin };
+  if (hostChanged) {
+    notice('', '');
+    stopStream();
+    connection?.close();
+    connection = null;
+    window.fetch = connectionFetch;
+    window.EventSource = BrowserEventSource;
+    currentHost = '';
+    pets = [];
+    if (next.profile) {
+      try {
+        const linked = await connectPetRelay(next.profile, next.identity);
+        if (sequence !== update) { linked.close(); return; }
+        connection = linked;
+      } catch {
+        if (sequence === update) notice('offline', '等待电脑连接');
+        return;
+      }
+    }
+    currentHost = host;
+  }
+
+  if (!builtins.has(options.skin) && (hostChanged || skinChanged || !pets.some(pet => pet.id === options.skin))) {
+    if (!pets.some(pet => pet.id === options.skin)) {
+      renderer?.syncVisibility();
+      notice('resources', '正在加载桌宠…');
+    }
+    try {
+      const reply = await fetch('/api/pets', { cache: 'no-store' });
+      if (!reply.ok) throw new Error('桌宠资源不可用');
+      const data = await reply.json();
+      if (sequence !== update) return;
+      pets = Array.isArray(data.pets) ? data.pets : [];
+      renderer?.setCustomPets(pets);
+    } catch {
+      if (sequence !== update) return;
+      notice('resources', '等待桌宠资源');
+      settingsRetry = setTimeout(() => void applyOverlaySettings(options), 5000);
+    }
+  }
+  renderPet();
+  if (host) followSession();
+}
+
+window.moraiSetOverlaySettings = value => {
+  void applyOverlaySettings(value);
+};
+window.addEventListener('resize', () => renderer?.setSize(fitPet()));
+window.addEventListener('pagehide', () => { clearTimeout(settingsRetry); stopStream(); connection?.close(); });

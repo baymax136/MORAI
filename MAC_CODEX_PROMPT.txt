@@ -1,0 +1,15 @@
+请先阅读 MAC_HANDOFF.md 和 AGENTS.md，然后在这台 Mac 上继续开发和实测 MORAI。
+
+用户希望手机网页可以配对多台 Windows / Mac 电脑，并分别连接各台电脑已有的 Codex 桌面会话。
+
+这个包包含当前 Windows 版本的完整源码、已实现的多机器列表与切换、macOS 平台适配基础、Mac 启动脚本，以及测试。Windows 分支已经有手机会话输出、追问、审批、自动激活旧会话、工作区与会话切换、文件和拍照上传、原生插件与技能引用、@/$ 联想、图标、平板双栏和可调整宽度侧栏。
+
+请直接开展这些工作
+1. 运行 npm ci、npm test、npm run doctor，记录这台 Mac 的 Codex 桌面版本与协议版本。
+2. 核实 Codex.app 安装包和内置 codex 程序路径、Unix IPC socket 地址、握手和快照协议。在 lib/platform.mjs 的现有入口修复实际差异。MAC_HANDOFF.md 中的 socket 候选是待核实的线索。
+3. 启动 npm run start:local，完成实体手机到这台 Mac 的配对、旧会话自动激活、实时输出、追问和审批全链路测试，验证相同任务的桌面和手机输出一致。
+4. 实测 Mac 上的工作区创建、图片/多图/拍照/PDF、插件与技能引用及 @/$ 联想、图标、竖横屏布局。Mac 语音转写仍待实现，功能状态通过 /api/machine 和 /api/threads 的 machine.capabilities 暴露。
+5. 手机配对 Windows 后，再添加这台 Mac，往返切换并刷新，确认配对凭据、会话列表、工作区和本地浏览状态归属正确。各机器使用各自地址，不要把 Windows 的公网域名直接改指到 Mac。
+6. 完成后更新 MAC_HANDOFF.md 的实测状态，交付可双击启动的 Mac 版本。
+
+直接复用当前源码继续实现。源码包没有携带原电脑的 Codex 登录、配对码、会话数据库或上传文件，在 Mac 上首次运行会创建这台 Mac 自己的机器标识和长效配对码。所有公开描述都应区分已经通过的 Windows 验证和这次 Mac 实测。

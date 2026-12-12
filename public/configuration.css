@@ -1,0 +1,396 @@
+.config-page {
+  --config-safe-top: calc(max(var(--safe-area-inset-top, 0px), env(safe-area-inset-top, 0px)) / var(--page-scale, 1));
+  min-height: var(--ui-height); background: var(--surface); font-size: 14px; padding-bottom: max(30px, env(safe-area-inset-bottom)); container: morai-config / inline-size;
+}
+.config-page::before { content: ''; position: fixed; inset: 0 0 auto; z-index: 26; height: var(--config-safe-top); background: var(--page); pointer-events: none; }
+.config-head {
+  --config-head-padding: 15px;
+  padding-block: calc(var(--config-head-padding) + var(--config-safe-top)) var(--config-head-padding);
+  padding-inline: max(20px, calc((100% - 1050px)/2));
+  display: flex; gap: 12px; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--line); background: var(--page);
+}
+.config-head > div, .config-brand, .config-side nav a { display: flex; align-items: center; gap: 9px; }
+.config-head > div { min-width: 0; }
+.config-brand { font-size: 15px; font-weight: 700; letter-spacing: .04em; }
+.config-divider { height: 16px; border-left: 1px solid var(--line); }
+#config-machine { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.config-head-actions { flex: none; }
+.config-head-actions a {
+  display: inline-flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 8px;
+  border-radius: 7px; color: var(--ink); text-decoration: none; white-space: nowrap;
+}
+.config-layout { max-width: 1090px; margin: auto; padding: 38px 20px; display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 28px; align-items: start; }
+.config-side { position: sticky; top: calc(28px + var(--config-safe-top)); }
+.config-side-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.config-side h1 { margin: 0 0 22px; font-size: 28px; letter-spacing: -.04em; }
+.config-nav-toggle { display: none; }
+.config-side nav { display: grid; gap: 4px; }
+.config-side nav a { text-decoration: none; color: var(--muted); font-size: 14px; padding: 9px 10px; border-radius: 7px; }
+.config-side nav a[hidden] { display: none; }
+.config-side nav a:hover, .config-side nav a[aria-current="location"], .config-head-actions a:hover { color: var(--blue-text); background: var(--blue-soft); }
+.config-side nav a[aria-current="location"] { font-weight: 600; }
+.config-sections { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
+.config-panel { min-width: 0; max-width: 100%; overflow-x: hidden; scroll-margin: 16px; padding: 24px; border: 1px solid var(--line); border-radius: 16px; background: var(--page); }
+.config-panel h2, .config-panel h3 { margin: 0; line-height: 1.4; }
+.config-panel h2 { font-size: 19px; }
+.config-panel h3 { font-size: 15px; }
+.config-panel p { margin: 6px 0 14px; color: var(--muted); line-height: 1.6; overflow-wrap: anywhere; }
+.config-panel [role=status] { color: var(--blue-text); margin: 8px 0 0; }
+.config-panel [role=status]:empty { display: none; }
+.config-title, .config-long, .config-actions, .config-fields, .config-unlock { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.config-title, .config-long { justify-content: space-between; }
+.config-panel form label { display: block; font-weight: 600; margin-bottom: 6px; }
+.config-panel input:not([type=checkbox]), .config-panel textarea, .config-panel select { display: block; width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.config-panel label > :is(input:not([type=checkbox]),select) { margin-top: 6px; }
+.config-panel textarea { resize: vertical; min-height: 68px; }
+#config-origins, #config-address, #config-code, #config-speech-url, #config-speech-key, #config-speech-model, .config-qr code { font-family: var(--mono); }
+.config-badge { font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; background: var(--subtle); color: var(--muted); }
+.config-badge[data-active=true] { background: var(--blue-soft); color: var(--blue-text); }
+.config-panel form label.config-speech-toggle { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 12px; cursor: pointer; }
+.config-speech-toggle input { width: 16px; height: 16px; margin: 0; accent-color: var(--blue); }
+.config-presets { display: flex; flex-wrap: wrap; gap: 7px; margin: 0 0 12px; }
+.config-presets button[aria-pressed=true] { border-color: var(--blue); background: var(--blue-soft); color: var(--blue-text); font-weight: 600; }
+.config-subpanel { border: 1px solid var(--thin-line); border-radius: 12px; padding: 14px; margin: 12px 0; background: color-mix(in srgb, var(--surface) 60%, var(--page)); }
+.config-subpanel h3 { font-size: 14px; }
+.config-speech-enhancements { border-top: 1px solid var(--thin-line); margin-top: 14px; padding-top: 12px; display: grid; gap: 6px; }
+.config-speech-enhancements .config-speech-toggle { margin-bottom: 2px; font-weight: 500; }
+.config-speech-enhancements .config-hint { margin: 2px 0 6px; }
+.config-progress-box { margin: 10px 0; }
+.config-progress-box progress { width: 100%; height: 10px; accent-color: var(--blue); }
+.config-progress-box p { margin: 4px 0 0; font-family: var(--mono); font-size: 12px; }
+.config-panel .config-hint { font-size: 13px; }
+.config-guide { margin: 10px 0 0; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 10px; background: color-mix(in srgb, var(--page) 75%, var(--surface)); font-size: 13px; color: var(--muted); }
+.config-guide summary { cursor: pointer; font-weight: 600; color: var(--blue-text); user-select: none; }
+.config-guide[open] summary { margin-bottom: 8px; }
+.config-guide ol, .config-guide ul { margin: 4px 0 8px; padding-left: 18px; line-height: 1.65; }
+.config-guide li + li { margin-top: 3px; }
+.config-doc-links { display: flex; flex-wrap: wrap; gap: 7px; margin: 8px 0 4px; }
+.config-doc-link { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--page); color: var(--blue-text); font-size: 12px; font-weight: 600; text-decoration: none; }
+.config-doc-link:hover { border-color: var(--blue); background: var(--blue-soft); }
+.config-project-links .config-doc-link { min-height: 44px; padding-inline: 14px; font-size: 14px; }
+.config-unlock { align-items: end; }
+.config-unlock label, .config-fields label { flex: 1 1 160px; min-width: 0; }
+.config-panel .config-unlock label { margin: 0; }
+.config-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr)); gap: 10px; }
+.config-qr { min-width: 0; text-align: center; border: 1px solid var(--line); border-radius: 10px; padding: 15px 10px; }
+.config-qr img { display: block; margin: 8px auto; width: min(100%, 166px); aspect-ratio: 1; image-rendering: pixelated; }
+.config-qr p { font: 12px/1.55 var(--mono); margin: 3px 0; }
+.config-long, #config-thread { border-top: 1px solid var(--thin-line); padding-top: 16px; margin-top: 18px; }
+.config-long p { margin: 3px 0 0; }
+#config-edit-code { margin-top: 12px; }
+#config-edit-code summary { cursor: pointer; color: var(--blue-text); }
+#config-code-form { margin-top: 10px; }
+#config-browser select { width: auto; min-width: 0; max-width: 65%; margin: 0; }
+.setting-scale { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; }
+.setting-scale output { color: var(--muted); font-variant-numeric: tabular-nums; }
+.config-panel .setting-scale input[type=range] {
+  grid-column: 1 / -1; min-width: 0; height: 26px; margin: 0; padding: 0; border: 0;
+  background: transparent; accent-color: var(--blue); cursor: pointer;
+}
+#config-reset-scale { margin: 0 9px 6px; }
+.setting-toggles { display: grid; gap: 9px; margin: 12px 2px 2px; }
+.setting-toggles label { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.setting-toggles input { margin: 0; accent-color: var(--blue); }
+.setting-switch {
+  appearance: none; flex: none; width: 38px; height: 22px; margin: 0; border-radius: 999px; cursor: pointer;
+  background: radial-gradient(circle at 11px center, #fff 7px, transparent 7.5px) var(--muted);
+}
+.setting-switch:checked {
+  background: radial-gradient(circle at 27px center, #fff 7px, transparent 7.5px) var(--blue);
+}
+@media (forced-colors: active) { .setting-switch { appearance: auto; } }
+@container morai-config (max-width: 700px) {
+  .config-layout { display: block; padding: 0 12px 19px; }
+  .config-side {
+    position: sticky;
+    top: var(--config-safe-top);
+    z-index: 25;
+    margin: 0 -12px 14px;
+    padding: 10px 12px;
+    background: color-mix(in srgb, var(--page) 94%, transparent);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--line);
+    box-shadow: 0 4px 14px -10px rgba(0, 0, 0, 0.22);
+  }
+  .config-side h1 { margin: 0; font-size: 17px; letter-spacing: -.02em; }
+  .config-nav-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 65%;
+    min-height: 34px;
+    padding: 5px 10px 5px 11px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--ink);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color .15s ease, background .15s ease, color .15s ease;
+  }
+  .config-nav-toggle:hover,
+  .config-side.is-open .config-nav-toggle {
+    border-color: var(--blue);
+    background: var(--blue-soft);
+    color: var(--blue-text);
+  }
+  .config-nav-toggle-icon,
+  .config-nav-chevron { display: inline-flex; align-items: center; flex: none; }
+  .config-nav-toggle svg { width: 15px; height: 15px; }
+  .config-nav-current { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .config-nav-chevron { transition: transform .18s ease; }
+  .config-side.is-open .config-nav-chevron { transform: rotate(180deg); }
+  .config-side nav {
+    display: none;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--thin-line);
+    max-height: 62dvh;
+    overflow: auto;
+  }
+  .config-side.is-open nav { display: grid; }
+  .config-side nav a {
+    min-width: 0;
+    padding: 9px 10px;
+    border: 1px solid var(--thin-line);
+    border-radius: 10px;
+    background: var(--surface);
+    font-size: 13px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .config-side nav a[aria-current="location"] {
+    border-color: var(--blue);
+    background: var(--blue-soft);
+  }
+  .config-panel { padding: 17px; scroll-margin-top: calc(66px + var(--config-safe-top)); }
+  .config-panel input:not([type=checkbox]), .config-panel textarea, .config-panel select { font-size: 16px; }
+  .config-head { --config-head-padding: 12px; padding-inline: 16px; }
+}
+@container morai-config (max-width: 245px) {
+  .config-head { --config-head-padding: 8px; flex-wrap: wrap; padding-inline: 8px; }
+  .config-layout { padding-inline: 6px; }
+  .config-panel { padding: 8px; }
+  #config-browser > .setting-row { padding-inline: 2px; }
+  #config-reset-scale { margin-inline: 2px; }
+}
+
+.client-defaults-grid {
+  display: grid;
+  gap: 16px;
+  margin-top: 14px;
+}
+
+.client-default-card {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 72%, var(--subtle));
+}
+
+.client-default-head h3 {
+  margin: 0 0 3px;
+  font-size: 15px;
+}
+
+.client-default-head .config-hint {
+  margin: 0;
+}
+
+.client-default-block {
+  display: grid;
+  gap: 8px;
+}
+
+.client-default-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.client-default-card .config-fields input[type="text"] {
+  margin-top: 6px;
+}
+
+.config-title-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.mcp-client-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: 8px;
+  margin: 10px 0 12px;
+  min-width: 0;
+}
+.mcp-client-pill {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 9px 11px;
+  border: 1px solid var(--thin-line);
+  border-radius: 10px;
+  background: var(--subtle);
+}
+.mcp-client-pill strong { font-size: 13px; color: var(--ink); overflow-wrap: anywhere; }
+.mcp-client-pill small { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+.mcp-editor {
+  margin: 10px 0 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--subtle);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  max-width: 100%;
+  gap: 10px;
+}
+.mcp-editor-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.mcp-transport-fields { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 8px; }
+.mcp-client-checks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+}
+.mcp-client-checks label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+}
+.mcp-manage-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 10px;
+  margin-top: 10px;
+}
+.mcp-card {
+  padding: 12px 13px;
+  border: 1px solid var(--thin-line);
+  border-radius: 12px;
+  background: var(--page);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  gap: 9px;
+}
+.mcp-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.mcp-card-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 200px;
+}
+.mcp-card-title strong { font-size: 14px; color: var(--ink); overflow-wrap: anywhere; }
+.mcp-transport-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--subtle);
+  color: var(--muted);
+  border: 1px solid var(--thin-line);
+  flex: none;
+}
+.mcp-endpoint {
+  display: block;
+  flex: 1 0 100%;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mcp-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: none;
+}
+.mcp-card-actions .action-button.danger { color: var(--danger); }
+.mcp-client-matrix {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  min-width: 0;
+}
+.mcp-toggle-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--thin-line);
+  background: var(--subtle);
+  color: var(--ink);
+  font-size: 12px;
+  cursor: pointer;
+}
+.mcp-toggle-chip small { font-size: 11px; color: var(--muted); }
+.mcp-toggle-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--soft);
+  flex: none;
+}
+.mcp-toggle-chip[data-state=enabled] {
+  border-color: color-mix(in srgb, var(--good) 40%, var(--thin-line));
+  background: color-mix(in srgb, var(--good) 10%, var(--page));
+}
+.mcp-toggle-chip[data-state=enabled] .mcp-toggle-dot { background: var(--good); }
+.mcp-toggle-chip[data-state=enabled] small { color: var(--good); }
+.mcp-toggle-chip[data-state=disabled] { opacity: 0.78; }
+.mcp-toggle-chip[data-state=missing] {
+  border-style: dashed;
+  color: var(--muted);
+}
+.mcp-card-meta {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.config-panel form label.config-check { display: flex; align-items: center; gap: 9px; font-weight: 500; margin: 8px 0; cursor: pointer; }
+.config-panel form label.config-check input[type="checkbox"] { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--blue); cursor: pointer; }
+.config-relay-list { display: grid; gap: 10px; margin: 12px 0; }
+.config-relay-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border, rgba(128, 128, 128, 0.25)); }
+.config-relay-row > div { min-width: 0; }
+.config-relay-row strong { display: block; font-size: 14px; overflow-wrap: anywhere; }
+.config-relay-row p { margin: 4px 0 0; }

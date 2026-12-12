@@ -1,0 +1,33 @@
+export const maxAttachments = 10;
+export const maxImageBytes = 12 * 1024 * 1024;
+export const maxDocumentBytes = 20 * 1024 * 1024;
+export const maxAttachmentBytes = 40 * 1024 * 1024;
+
+const images = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif' };
+const documents = 'pdf doc docx odt rtf pages txt md log csv tsv xls xlsx ods ppt pptx odp json yaml yml xml toml'.split(' ');
+const imageSignatures = [
+  ['png', [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]],
+  ['jpg', [0xff, 0xd8, 0xff]],
+  ['gif', [0x47, 0x49, 0x46, 0x38, 0x37, 0x61]],
+  ['gif', [0x47, 0x49, 0x46, 0x38, 0x39, 0x61]]
+];
+
+export function imageFormat(bytes) {
+  const startsAt = (signature, offset = 0) => signature.every((byte, index) => bytes[offset + index] === byte);
+  const extension = imageSignatures.find(([, signature]) => startsAt(signature))?.[0] ??
+    (startsAt([0x52, 0x49, 0x46, 0x46]) && startsAt([0x57, 0x45, 0x42, 0x50], 8) ? 'webp' : undefined);
+  if (extension) return { extension, mime: images[extension] };
+}
+
+export function imageFilename(name, { extension, mime }) {
+  if (attachmentType(name)?.mime === mime) return name;
+  return (name.replace(/\.[^./\\]+$/, '') || '图片') + '.' + extension;
+}
+
+export function attachmentType(name) {
+  const extension = name.split('.').at(-1)?.toLowerCase();
+  if (!name.includes('.')) return null;
+  if (Object.hasOwn(images, extension)) return { kind: 'image', mime: images[extension], maxBytes: maxImageBytes };
+  if (documents.includes(extension)) return { kind: 'document', mime: 'application/octet-stream', maxBytes: maxDocumentBytes };
+  return null;
+}

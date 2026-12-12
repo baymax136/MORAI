@@ -1,0 +1,13 @@
+{
+  "appId": "com.huivos.morai",
+  "appName": "MORAI",
+  "webDir": "www",
+  "server": {
+    "hostname": "morai.localhost",
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "resolveServiceWorkerRequests": false
+  }
+}

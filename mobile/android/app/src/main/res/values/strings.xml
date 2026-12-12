@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">MORAI</string>
+    <string name="title_activity_main">MORAI</string>
+    <string name="package_name">com.huivos.morai</string>
+    <string name="custom_url_scheme">com.huivos.morai</string>
+</resources>

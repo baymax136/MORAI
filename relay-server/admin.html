@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" type="image/svg+xml" href="/morai-icon.svg">
+  <title>MORAI 公网中继 · 管理后台</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #050b16;
+      --panel: rgba(12, 26, 48, 0.94);
+      --line: rgba(80, 156, 226, 0.24);
+      --blue: #3b9cff;
+      --cyan: #46dcff;
+      --green: #3ee6b3;
+      --red: #ff7b7b;
+      --text: #e5f0ff;
+      --muted: #8ca7c7;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 24px 16px 48px; min-height: 100vh; font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; color: var(--text); background: var(--bg); }
+    main { max-width: 1080px; margin: 0 auto; }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 20px; flex-wrap: wrap; }
+    h1 { margin: 0; font-size: 22px; }
+    h2 { margin: 0 0 12px; font-size: 16px; color: #dceeff; }
+    .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; margin-bottom: 16px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+    .stat { padding: 12px; border-radius: 10px; border: 1px solid #28476488; background: #08182b; }
+    .stat small { display: block; color: var(--muted); font-size: 12px; }
+    .stat strong { display: block; margin-top: 4px; font-size: 20px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
+    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 5px; }
+    input, select, textarea {
+      padding: 9px 10px; border-radius: 8px; border: 1px solid #315577;
+      background: #07182a; color: var(--text); font: inherit;
+    }
+    textarea { width: 100%; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+    .btn {
+      padding: 8px 13px; border-radius: 8px; border: 1px solid #365775;
+      background: #10243a; color: #d5e8ff; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    .btn.primary { background: linear-gradient(135deg, #1976d2, #1252a4); border-color: #52baff66; color: #fff; }
+    .btn.danger { border-color: rgba(255, 123, 123, 0.45); color: #ffb3b3; }
+    .btn.sm { padding: 5px 9px; font-size: 12px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 9px 8px; border-bottom: 1px solid rgba(80, 156, 226, 0.16); text-align: left; vertical-align: middle; }
+    th { color: var(--muted); font-weight: 600; font-size: 12px; }
+    .table-wrap { overflow-x: auto; }
+    .msg { font-size: 13px; min-height: 18px; color: var(--cyan); margin: 8px 0 0; }
+    .msg.err { color: var(--red); }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>MORAI 公网中继 · 订阅管理后台</h1>
+      <div class="row">
+        <button id="refresh-btn" class="btn" type="button" hidden>刷新数据</button>
+        <button id="logout-btn" class="btn" type="button" hidden>退出后台</button>
+      </div>
+    </header>
+
+    <section id="login-card" class="card" style="max-width:440px;">
+      <h2>管理员验证</h2>
+      <form id="admin-login-form">
+        <label for="admin-token">管理员密钥（RELAY_ADMIN_TOKEN）</label>
+        <input id="admin-token" type="password" style="width:100%;margin-bottom:12px;" required>
+        <button class="btn primary" type="submit">进入管理后台</button>
+      </form>
+      <p id="login-msg" class="msg"></p>
+    </section>
+
+    <section id="admin-main" hidden>
+      <div class="card">
+        <div class="grid">
+          <div class="stat"><small>当前节点 / 数据库</small><strong id="s-node">—</strong></div>
+          <div class="stat"><small>注册用户</small><strong id="s-users">0</strong></div>
+          <div class="stat"><small>在线电脑主机</small><strong id="s-hosts">0</strong></div>
+          <div class="stat"><small>活跃加密隧道</small><strong id="s-tunnels">0</strong></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>批量生成订阅卡密（兑换码）</h2>
+        <form id="gen-form" class="row">
+          <div>
+            <label for="gen-plan">套餐</label>
+            <select id="gen-plan">
+              <option value="basic">标准版（2 台电脑）</option>
+              <option value="pro" selected>专业版（5 台电脑）</option>
+              <option value="team">团队版（15 台电脑）</option>
+            </select>
+          </div>
+          <div>
+            <label for="gen-days">有效天数</label>
+            <input id="gen-days" type="number" min="1" max="3650" value="30" style="width:100px;">
+          </div>
+          <div>
+            <label for="gen-count">生成数量</label>
+            <input id="gen-count" type="number" min="1" max="100" value="5" style="width:90px;">
+          </div>
+          <div style="flex:1;min-width:160px;">
+            <label for="gen-note">批次备注</label>
+            <input id="gen-note" type="text" placeholder="例如：12月月卡批次" style="width:100%;">
+          </div>
+          <button class="btn primary" type="submit">生成卡密</button>
+        </form>
+        <div id="gen-output-wrap" style="margin-top:12px;" hidden>
+          <textarea id="gen-output" rows="4" readonly></textarea>
+          <button id="copy-codes" class="btn sm" type="button" style="margin-top:6px;">一键复制新生成卡密</button>
+        </div>
+        <p id="gen-msg" class="msg"></p>
+      </div>
+
+      <div class="card">
+        <h2>公测批次</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>批次</th><th>已兑换 / 总量</th><th>状态</th><th>操作</th></tr></thead>
+            <tbody id="beta-body"></tbody>
+          </table>
+        </div>
+        <p id="beta-msg" class="msg"></p>
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+          <h2 style="margin:0;">用户订阅管理</h2>
+          <form id="search-form" class="row">
+            <input id="user-search" type="search" placeholder="搜索邮箱 / 昵称 / KeyID">
+            <button class="btn sm" type="submit">搜索</button>
+          </form>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>用户</th><th>套餐</th><th>状态 / 到期</th><th>主机配额</th><th>快捷操作</th></tr>
+            </thead>
+            <tbody id="users-body"></tbody>
+          </table>
+        </div>
+        <p id="users-msg" class="msg"></p>
+      </div>
+
+      <div class="card">
+        <h2>最近卡密记录</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>卡密</th><th>套餐 / 天数</th><th>状态</th><th>备注</th><th>创建时间</th></tr>
+            </thead>
+            <tbody id="codes-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    const setMsg = (id, text, isErr = false) => {
+      const el = $(id);
+      el.textContent = text || '';
+      el.className = isErr ? 'msg err' : 'msg';
+    };
+
+    async function api(path, body) {
+      const res = await fetch(path, body === undefined ? { cache: 'no-store' } : {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || '请求失败');
+      return data;
+    }
+
+    async function loadOverview() {
+      const q = $('user-search').value.trim();
+      try {
+        const data = await api('/api/admin/overview' + (q ? '?' + new URLSearchParams({ search: q }) : ''));
+        $('login-card').hidden = true;
+        $('admin-main').hidden = false;
+        $('refresh-btn').hidden = false;
+        $('logout-btn').hidden = false;
+
+        $('s-node').textContent = `${data.nodeId} / ${data.dbBackend}`;
+        $('s-users').textContent = String(data.stats.totalUsers);
+        $('s-hosts').textContent = String(data.stats.onlineHosts);
+        $('s-tunnels').textContent = String(data.stats.activeTunnels);
+
+        const tbody = $('users-body');
+        tbody.replaceChildren(...data.users.map(u => {
+          const tr = document.createElement('tr');
+          const c1 = document.createElement('td');
+          c1.innerHTML = `<strong></strong><br><small style="color:#8ca7c7"></small>`;
+          c1.querySelector('strong').textContent = `${u.displayName || '—'} (${u.email})`;
+          c1.querySelector('small').textContent = u.keyPreview;
+
+          const c2 = document.createElement('td');
+          c2.textContent = u.planLabel || u.plan;
+
+          const c3 = document.createElement('td');
+          const expText = u.expiresAt ? new Date(u.expiresAt).toLocaleString('zh-CN') : '未激活';
+          c3.textContent = u.betaActive ? '公测期间有效' : `${u.subscriptionActive ? `有效 (${u.remainingDays}天)` : u.status === 'suspended' ? '已封禁' : '已到期'} · ${expText}`;
+
+          const c4 = document.createElement('td');
+          c4.textContent = `${u.onlineHosts || 0} / ${u.betaActive ? '不限' : u.maxHosts} 台`;
+
+          const c5 = document.createElement('td');
+          const ops = [
+            ['+30天(Pro)', { userId: u.id, plan: 'pro', addDays: 30 }],
+            ['+365天(Pro)', { userId: u.id, plan: 'pro', addDays: 365 }],
+            [u.status === 'suspended' ? '恢复' : '封禁', { userId: u.id, status: u.status === 'suspended' ? 'active' : 'suspended' }, u.status !== 'suspended']
+          ];
+          for (const [label, patch, isDanger] of ops) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'btn sm' + (isDanger ? ' danger' : '');
+            b.style.marginRight = '6px';
+            b.textContent = label;
+            b.addEventListener('click', async () => {
+              try {
+                await api('/api/admin/users/update', patch);
+                setMsg('users-msg', `已更新用户 ${u.email}。`);
+                await loadOverview();
+              } catch (err) {
+                setMsg('users-msg', err.message, true);
+              }
+            });
+            c5.append(b);
+          }
+          tr.append(c1, c2, c3, c4, c5);
+          return tr;
+        }));
+
+        $('beta-body').replaceChildren(...data.betaBatches.map(batch => {
+          const tr = document.createElement('tr');
+          const state = batch.closedAt ? `已结束 · ${new Date(batch.closedAt).toLocaleString('zh-CN')}` : '进行中';
+          for (const value of [batch.batchId, `${batch.used} / ${batch.count}`, state]) {
+            tr.insertCell().textContent = value;
+          }
+          const action = tr.insertCell();
+          if (!batch.closedAt) {
+            const button = document.createElement('button');
+            button.className = 'btn sm';
+            button.textContent = '结束公测';
+            button.addEventListener('click', async () => {
+              if (!confirm(`结束批次 ${batch.batchId}？未兑换的公测码将失效，已开通的公测权益将收回。`)) return;
+              button.disabled = true;
+              try {
+                await api('/api/admin/beta-codes/close', { batchId: batch.batchId });
+                setMsg('beta-msg', '公测批次已结束。');
+                await loadOverview();
+              } catch (err) {
+                setMsg('beta-msg', err.message, true);
+                button.disabled = false;
+              }
+            });
+            action.append(button);
+          }
+          return tr;
+        }));
+
+        const cbody = $('codes-body');
+        cbody.replaceChildren(...data.redeemCodes.map(c => {
+          const tr = document.createElement('tr');
+          const cells = [
+            c.code,
+            `${c.planLabel} · ${c.durationDays}天`,
+            c.status === 'unused' ? '未使用' : c.status === 'used' ? '已使用' : c.status,
+            c.batchNote || '—',
+            new Date(c.createdAt).toLocaleString('zh-CN')
+          ];
+          for (const text of cells) {
+            const td = document.createElement('td');
+            td.textContent = text;
+            tr.append(td);
+          }
+          return tr;
+        }));
+      } catch {
+        $('login-card').hidden = false;
+        $('admin-main').hidden = true;
+        $('refresh-btn').hidden = true;
+        $('logout-btn').hidden = true;
+      }
+    }
+
+    $('admin-login-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      setMsg('login-msg', '正在验证…');
+      try {
+        await api('/api/admin/login', { token: $('admin-token').value });
+        $('admin-token').value = '';
+        setMsg('login-msg', '');
+        await loadOverview();
+      } catch (err) {
+        setMsg('login-msg', err.message, true);
+      }
+    });
+
+    $('logout-btn').addEventListener('click', async () => {
+      await api('/api/admin/logout', {}).catch(() => {});
+      await loadOverview();
+    });
+    $('refresh-btn').addEventListener('click', () => void loadOverview());
+    $('search-form').addEventListener('submit', e => { e.preventDefault(); void loadOverview(); });
+
+    $('gen-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      setMsg('gen-msg', '正在生成…');
+      try {
+        const res = await api('/api/admin/codes/generate', {
+          plan: $('gen-plan').value,
+          durationDays: Number($('gen-days').value),
+          count: Number($('gen-count').value),
+          batchNote: $('gen-note').value
+        });
+        $('gen-output').value = res.codes.map(c => c.code).join('\n');
+        $('gen-output-wrap').hidden = false;
+        setMsg('gen-msg', `成功生成 ${res.codes.length} 张卡密。`);
+        await loadOverview();
+      } catch (err) {
+        setMsg('gen-msg', err.message, true);
+      }
+    });
+
+    $('copy-codes').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText($('gen-output').value);
+        setMsg('gen-msg', '已复制全部新生成卡密。');
+      } catch {
+        setMsg('gen-msg', '请手动复制文本框内容。');
+      }
+    });
+
+    void loadOverview();
+  </script>
+</body>
+</html>

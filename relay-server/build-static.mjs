@@ -1,0 +1,62 @@
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadL2dVendorAssets } from '../lib/pet-store.mjs';
+
+const HERE = resolve(fileURLToPath(new URL('.', import.meta.url)));
+const REPO_ROOT = resolve(HERE, '..');
+const android = process.argv.includes('--android');
+const OUT_DIR = android ? join(REPO_ROOT, 'mobile', 'www') : join(HERE, 'static');
+
+rmSync(OUT_DIR, { recursive: true, force: true });
+mkdirSync(join(OUT_DIR, 'vendor', 'katex', 'fonts'), { recursive: true });
+
+// 1. Copy public/ static frontend files
+cpSync(join(REPO_ROOT, 'public'), OUT_DIR, { recursive: true });
+
+// 2. Copy isomorphic shared modules used by browser
+cpSync(join(REPO_ROOT, 'lib', 'chatgpt-page.mjs'), join(OUT_DIR, 'chatgpt-page.js'));
+cpSync(join(REPO_ROOT, 'lib', 'tunnel-crypto.mjs'), join(OUT_DIR, 'tunnel-crypto.mjs'));
+cpSync(join(REPO_ROOT, 'lib', 'tunnel-mux.mjs'), join(OUT_DIR, 'tunnel-mux.mjs'));
+cpSync(join(REPO_ROOT, 'lib', 'relay-origins.mjs'), join(OUT_DIR, 'relay-origins.mjs'));
+cpSync(join(REPO_ROOT, 'lib', 'relay-client.mjs'), join(OUT_DIR, 'relay-client.mjs'));
+
+// 3. Copy browser vendor dependencies
+const vendorFiles = [
+  [join(REPO_ROOT, 'node_modules', 'marked', 'lib', 'marked.esm.js'), join(OUT_DIR, 'vendor', 'marked.js')],
+  [join(REPO_ROOT, 'node_modules', 'dompurify', 'dist', 'purify.es.mjs'), join(OUT_DIR, 'vendor', 'dompurify.js')],
+  [join(REPO_ROOT, 'node_modules', 'html2canvas-pro', 'dist', 'html2canvas-pro.esm.js'), join(OUT_DIR, 'vendor', 'html2canvas-pro.js')],
+  [join(REPO_ROOT, 'node_modules', 'jsqr', 'dist', 'jsQR.js'), join(OUT_DIR, 'vendor', 'jsqr.js')],
+  [join(REPO_ROOT, 'node_modules', '@highlightjs', 'cdn-assets', 'es', 'highlight.min.js'), join(OUT_DIR, 'vendor', 'highlight.js')],
+  [join(REPO_ROOT, 'node_modules', '@highlightjs', 'cdn-assets', 'es', 'languages', 'powershell.min.js'), join(OUT_DIR, 'vendor', 'highlight-powershell.js')],
+  [join(REPO_ROOT, 'node_modules', 'katex', 'dist', 'katex.mjs'), join(OUT_DIR, 'vendor', 'katex', 'katex.mjs')],
+  [join(REPO_ROOT, 'node_modules', 'katex', 'dist', 'katex.min.css'), join(OUT_DIR, 'vendor', 'katex', 'katex.css')]
+];
+
+for (const [src, dst] of vendorFiles) {
+  if (existsSync(src)) cpSync(src, dst);
+}
+
+const katexFontsDir = join(REPO_ROOT, 'node_modules', 'katex', 'dist', 'fonts');
+if (existsSync(katexFontsDir)) {
+  for (const name of readdirSync(katexFontsDir)) {
+    if (name.endsWith('.woff2')) {
+      cpSync(join(katexFontsDir, name), join(OUT_DIR, 'vendor', 'katex', 'fonts', name));
+    }
+  }
+}
+
+const l2dEntry = new URL('../node_modules/l2d/dist/index.js', import.meta.url);
+if (existsSync(fileURLToPath(l2dEntry))) {
+  const l2dAssets = loadL2dVendorAssets(l2dEntry);
+  writeFileSync(join(OUT_DIR, 'vendor', 'l2d.js'), l2dAssets.moduleBytes);
+  writeFileSync(join(OUT_DIR, 'vendor', 'l2d-cubism2.js'), l2dAssets.cubism2Bytes);
+}
+
+// 4. Copy tunnel-crypto.mjs into relay-server/lib for standalone Docker image builds
+if (!android) {
+  mkdirSync(join(HERE, 'lib'), { recursive: true });
+  cpSync(join(REPO_ROOT, 'lib', 'tunnel-crypto.mjs'), join(HERE, 'lib', 'tunnel-crypto.mjs'));
+}
+
+console.log(`已构建${android ? '安卓版' : '公网中继'}静态资源：${OUT_DIR}`);

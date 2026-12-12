@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MORAI</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="renderer.js" type="module"></script>
+</head>
+<body>
+  <div class="window-frame">
+    <div class="app-shell">
+      <header id="titlebar" class="titlebar">
+        <div class="titlebar-brand">
+          <img class="brand-icon" src="../build/icon.png" alt="MORAI">
+          <span class="brand-name">MORAI</span>
+          <span class="brand-sep" aria-hidden="true"></span>
+          <span id="platform" class="brand-platform"></span>
+        </div>
+        <div class="titlebar-right">
+          <span id="server-status" class="status" data-state="stopped">未启动</span>
+          <button id="settings-open" class="icon-pill-btn" type="button" title="打开设置">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M6.7 1.7a1.4 1.4 0 0 1 2.6 0l.25.67c.16.43.62.66 1.06.54l.69-.19a1.4 1.4 0 0 1 1.7 1.7l-.19.69c-.12.44.11.9.54 1.06l.67.25a1.4 1.4 0 0 1 0 2.6l-.67.25a.88.88 0 0 0-.54 1.06l.19.69a1.4 1.4 0 0 1-1.7 1.7l-.69-.19a.88.88 0 0 0-1.06.54l-.25.67a1.4 1.4 0 0 1-2.6 0l-.25-.67a.88.88 0 0 0-1.06-.54l-.69.19a1.4 1.4 0 0 1-1.7-1.7l.19-.69a.88.88 0 0 0-.54-1.06l-.67-.25a1.4 1.4 0 0 1 0-2.6l.67-.25a.88.88 0 0 0 .54-1.06l-.19-.69a1.4 1.4 0 0 1 1.7-1.7l.69.19c.44.12.9-.11 1.06-.54l.25-.67Z" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/>
+              <circle cx="8" cy="8" r="2.1" fill="none" stroke="currentColor" stroke-width="1.35"/>
+            </svg>
+            <span>设置</span>
+          </button>
+          <span class="titlebar-divider" aria-hidden="true"></span>
+          <div class="window-controls">
+            <button id="win-minimize" class="win-btn" type="button" aria-label="最小化" title="最小化">
+              <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.2 6h7.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+            </button>
+            <button id="win-maximize" class="win-btn" type="button" aria-label="最大化" title="最大化">
+              <svg class="icon-max" viewBox="0 0 12 12" aria-hidden="true"><rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+              <svg class="icon-restore" viewBox="0 0 12 12" aria-hidden="true">
+                <rect x="2" y="3.8" width="6.2" height="6.2" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.25"/>
+                <path d="M4.1 3.8V3.2A1.4 1.4 0 0 1 5.5 1.8h3.3a1.4 1.4 0 0 1 1.4 1.4v3.3a1.4 1.4 0 0 1-1.4 1.4h-.6" fill="none" stroke="currentColor" stroke-width="1.25"/>
+              </svg>
+            </button>
+            <button id="win-close" class="win-btn win-btn-close" type="button" aria-label="关闭" title="关闭">
+              <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.6 2.6l6.8 6.8M9.4 2.6l-6.8 6.8" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main class="app-content">
+        <div class="dashboard">
+          <section class="card control-card">
+            <div class="control-top">
+              <div class="control-title">
+                <div class="card-kicker">SERVICE ENGINE</div>
+                <h2>运行模式</h2>
+                <p id="mode-description" class="muted"></p>
+              </div>
+              <div class="control-actions">
+                <select id="mode" aria-label="运行模式"></select>
+                <button id="start" class="primary" type="button">启动服务</button>
+                <button id="stop" class="secondary" type="button">停止</button>
+                <button id="manage" class="secondary" type="button" disabled>网络与配对设置</button>
+              </div>
+            </div>
+            <details class="mode-guide">
+              <summary>各模式有什么区别？</summary>
+              <div id="mode-guide-content" class="mode-guide-content"></div>
+            </details>
+            <p id="error" class="error" hidden></p>
+          </section>
+
+          <div class="bento-grid">
+            <section class="card clients-card">
+              <div class="card-header">
+                <div>
+                  <h2>桌面端接入</h2>
+                  <p class="muted">本地 AI 客户端桥接与实时协议状态</p>
+                </div>
+                <span class="subtle-tag">3 个引擎</span>
+              </div>
+
+              <div class="client-list">
+                <article class="client-row">
+                  <div class="client-main">
+                    <div class="client-icon client-icon-codex" aria-hidden="true">
+                      <svg viewBox="0 0 18 18"><path d="M5.5 6.2 2.8 9l2.7 2.8M12.5 6.2 15.2 9l-2.7 2.8M10.2 4.4 7.8 13.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    </div>
+                    <div class="client-copy">
+                      <div class="client-head">
+                        <h3>Codex 桌面连接</h3>
+                        <span id="cdp-badge" class="badge">检测中</span>
+                      </div>
+                      <p id="cdp-status" class="client-status">正在检测…</p>
+                      <p class="client-hint">若桌面未开启 CDP，将在确认没有运行任务后重启 Codex，再启动 MORAI 的 CDP 模式。</p>
+                    </div>
+                  </div>
+                  <div class="client-actions">
+                    <button id="restart-cdp" class="secondary btn-sm" type="button">重启到 CDP 代理模式</button>
+                  </div>
+                </article>
+
+                <article class="client-row" id="antigravity-panel">
+                  <div class="client-main">
+                    <div class="client-icon client-icon-agy" aria-hidden="true">
+                      <svg viewBox="0 0 18 18"><path d="M9 2.6 14.4 14.6h-2.5l-1.1-2.6H7.2l-1.1 2.6H3.6L9 2.6Zm0 3.9-1.1 3.3h2.2L9 6.5Z" fill="currentColor"/></svg>
+                    </div>
+                    <div class="client-copy">
+                      <div class="client-head">
+                        <h3>Antigravity 桌面连接</h3>
+                        <span id="agy-cdp-badge" class="badge">检测中</span>
+                      </div>
+                      <p id="agy-cdp-status" class="client-status">正在检测…</p>
+                      <p class="client-hint">未开启 CDP 时仍可在手机查看本地历史与进度；开启 CDP 后支持实时发送、审批与远程画面。</p>
+                    </div>
+                  </div>
+                  <div class="client-actions">
+                    <button id="restart-agy-cdp" class="secondary btn-sm" type="button">重启 Antigravity 到 CDP 模式</button>
+                  </div>
+                </article>
+
+                <article class="client-row" id="kimi-panel">
+                  <div class="client-main">
+                    <div class="client-icon client-icon-kimi" aria-hidden="true">
+                      <svg viewBox="0 0 18 18"><path d="M5 3.6v10.8M5 9.2l5.6-5.6M8.1 6.7l4.9 7.7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    </div>
+                    <div class="client-copy">
+                      <div class="client-head">
+                        <h3>Kimi Code（Desktop / CLI）</h3>
+                        <span id="kimi-badge" class="badge">检测中</span>
+                      </div>
+                      <p id="kimi-status" class="client-status">正在检测…</p>
+                      <p class="client-hint">与 CLI 共用本地会话数据，通过官方 ACP 协议实现手机实时对话、审批与模型切换，无需重启桌面。</p>
+                    </div>
+                  </div>
+                </article>
+              </div>
+            </section>
+
+            <section class="card pairing-card">
+              <div class="card-header pairing-header">
+                <div>
+                  <h2>手机配对</h2>
+                  <p class="muted">使用手机相机或 MORAI 扫码接入</p>
+                </div>
+              </div>
+
+              <div class="pairing-recommendation">
+                <div class="pairing-recommendation-header">
+                  <h3>公网端到端配对</h3>
+                  <span>跨网络推荐</span>
+                </div>
+                <p>手机和电脑不在同一网络时，注册获取中继密钥，启用公网中继后扫码。连接全程端到端加密。</p>
+                <div class="pairing-recommendation-actions">
+                  <button id="pairing-relay-settings" class="primary btn-sm" type="button" disabled>配置公网配对</button>
+                  <a href="https://morai.huivos.com/" target="_blank" rel="noopener noreferrer">打开线上站 ↗</a>
+                  <a href="https://morai.huivos.com/portal" target="_blank" rel="noopener noreferrer">注册账号 ↗</a>
+                  <a href="https://morai.huivos.com/community.html" target="_blank" rel="noopener noreferrer">交流与反馈 ↗</a>
+                </div>
+              </div>
+
+              <div class="qr-stage">
+                <div class="qr-wrap">
+                  <img id="qr" alt="手机配对二维码" hidden>
+                  <div id="qr-placeholder" class="qr-placeholder">启动服务后显示配对二维码</div>
+                </div>
+              </div>
+
+              <div class="pairing-meta">
+                <select id="main-qr-origin" class="select-full" aria-label="二维码入口" hidden></select>
+                <p id="pairing-mode-note" class="pairing-note" hidden>公网模式：手机登录同一中继账号即可免配对码直连，或直接扫码接入。</p>
+                <label id="pairing-code-label" class="field-caption" for="pairing-code">长效配对码</label>
+                <div id="pairing-code-box" class="pairing-code-box">
+                  <code id="pairing-code">—</code>
+                  <button id="copy-pairing-code" class="secondary copy-code-btn" type="button" disabled>复制</button>
+                </div>
+                <button id="open-pairing" class="secondary pairing-open-btn" type="button" disabled>打开配对链接 ↗</button>
+              </div>
+            </section>
+          </div>
+
+          <section class="card logs-card">
+            <div class="logs-header">
+              <div class="logs-title-group">
+                <span class="terminal-dot" aria-hidden="true"></span>
+                <h2>运行日志</h2>
+              </div>
+              <div class="logs-meta">
+                <button id="copy-logs" class="ghost-btn" type="button">复制日志</button>
+                <span id="version" class="version-pill"></span>
+              </div>
+            </div>
+            <pre id="logs"></pre>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <dialog id="settings-dialog" class="settings-dialog">
+    <div class="settings-shell">
+      <div class="settings-header">
+        <div class="settings-title-group">
+          <h2>设置</h2>
+          <div class="settings-tabs" role="tablist" aria-label="设置分类">
+            <button class="settings-tab is-active" type="button" role="tab" aria-selected="true" data-settings-tab="general">常规</button>
+            <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="relay">公网中继</button>
+            <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="network">网络入口</button>
+            <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="pairing">配对与二维码</button>
+          </div>
+        </div>
+        <button id="settings-close" class="win-btn" type="button" aria-label="关闭设置" title="关闭设置">
+          <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.6 2.6l6.8 6.8M9.4 2.6l-6.8 6.8" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+
+      <div class="settings-body">
+        <section class="settings-pane is-active" data-settings-pane="general">
+          <h3>关闭窗口行为</h3>
+          <p class="muted pane-intro">自定义点击右上角关闭按钮时的默认操作。</p>
+          <div class="close-options">
+            <label><input type="radio" name="close-action" value="ask"><span><strong>每次询问</strong><small>关闭时选择最小化到托盘或退出，可临时决定是否记住。</small></span></label>
+            <label><input type="radio" name="close-action" value="tray"><span><strong>最小化到托盘</strong><small>窗口隐藏到系统托盘，MORAI 服务继续在后台运行。</small></span></label>
+            <label><input type="radio" name="close-action" value="quit"><span><strong>直接退出</strong><small>关闭窗口并停止 MORAI 服务，下次需要重新启动。</small></span></label>
+          </div>
+          <p id="settings-status" class="settings-status"></p>
+        </section>
+
+        <section class="settings-pane" data-settings-pane="relay" hidden>
+          <div class="section-heading">
+            <div>
+              <h3>公网安全中继（E2EE · 主备高可用）</h3>
+              <p class="muted">无需公网 IP 与端口映射。主机主动出站连接主备中继，业务流量全程端到端加密，并自动协商 WebRTC P2P 直连。</p>
+            </div>
+            <button id="relay-reload" class="secondary btn-sm" type="button">刷新状态</button>
+          </div>
+          <div class="relay-toggles">
+            <label><input id="relay-enabled" type="checkbox"><span>启用公网安全中继</span></label>
+            <label><input id="relay-p2p" type="checkbox"><span>优先 WebRTC P2P / TURN 直连（失败自动回落 WSS 加密中继）</span></label>
+          </div>
+          <div class="form-field">
+            <label for="relay-token">个人专属中继密钥（注册账号后自动生成，以 mrk_ 开头；留空保持原值）</label>
+            <input id="relay-token" type="password" placeholder="粘贴您的专属密钥 mrk_...">
+          </div>
+          <div class="actions actions-compact">
+            <button id="relay-open-portal" class="secondary" type="button">前往用户中心注册 / 获取密钥 / 续费 ↗</button>
+          </div>
+          <p id="relay-subscription" class="muted sub-note"></p>
+          <div class="relay-policy">
+            <p class="muted">公网安全护栏（远程设备通过公网接入时的权限边界）：</p>
+            <div class="relay-toggles">
+              <label><input id="relay-allow-terminal" type="checkbox"><span>允许公网打开 Web 终端</span></label>
+              <label><input id="relay-allow-remote" type="checkbox"><span>允许公网远程画面控屏</span></label>
+              <label><input id="relay-allow-config" type="checkbox"><span>允许公网访问配置中心</span></label>
+              <label><input id="relay-allow-fullauto" type="checkbox"><span>允许公网切换「完全自动」权限</span></label>
+            </div>
+          </div>
+          <div class="actions">
+            <button id="relay-save" class="primary" type="button">保存公网中继设置</button>
+            <button id="relay-rotate-key" class="secondary" type="button">轮换主机身份密钥</button>
+          </div>
+          <p id="relay-status" class="settings-status"></p>
+          <p id="relay-fingerprint" class="muted"></p>
+          <div id="relay-nodes" class="relay-list"></div>
+          <div id="relay-qr-cards" class="qr-grid"></div>
+          <div class="relay-devices-block">
+            <h4>已配对公网设备（支持单设备独立吊销）</h4>
+            <div id="relay-devices" class="relay-list"></div>
+          </div>
+        </section>
+
+        <section class="settings-pane" data-settings-pane="network" hidden>
+          <div class="section-heading">
+            <div>
+              <h3>网络入口与监听</h3>
+              <p class="muted">配置自建反向代理公网域名或本机 IPv6 监听策略。</p>
+            </div>
+            <button id="network-reload" class="secondary btn-sm" type="button">重新载入</button>
+          </div>
+          <div class="form-field">
+            <label for="network-origins">公网地址，每行一个</label>
+            <textarea id="network-origins" rows="4" placeholder="https://example.com"></textarea>
+          </div>
+          <div class="form-row">
+            <div class="form-field">
+              <label for="network-ipv6">IPv6 监听</label>
+              <select id="network-ipv6"><option value="auto">自动检测</option><option value="manual">指定地址</option><option value="off">关闭附加监听</option></select>
+            </div>
+            <div id="network-address-field" class="form-field">
+              <label for="network-address">本机 IPv6 地址</label>
+              <input id="network-address" placeholder="2001:db8::1">
+            </div>
+          </div>
+          <p id="network-listeners" class="muted sub-note"></p>
+          <div class="actions"><button id="network-save" class="primary" type="button">保存网络设置</button></div>
+          <p id="network-status" class="settings-status"></p>
+        </section>
+
+        <section class="settings-pane" data-settings-pane="pairing" hidden>
+          <h3>配对与二维码</h3>
+          <p class="muted pane-intro">管理长效配对码，并查看所有可用接入入口的二维码。</p>
+          <div class="pairing-long-row">
+            <p id="pairing-long-state" class="muted">正在读取…</p>
+            <button id="pairing-long-copy" class="secondary copy-code-btn" type="button" hidden>复制</button>
+          </div>
+          <div class="actions">
+            <button id="pairing-long-show" class="secondary" type="button">查看长效码</button>
+            <button id="pairing-long-toggle" class="secondary" type="button">关闭长效码</button>
+            <button id="pairing-regenerate" class="secondary" type="button">重新生成</button>
+          </div>
+          <details id="pairing-code-editor">
+            <summary>自定义长效配对码</summary>
+            <form id="pairing-code-form" class="actions">
+              <input id="pairing-new-code" placeholder="20 位配对码" maxlength="64">
+              <button class="secondary" type="submit">保存配对码</button>
+            </form>
+          </details>
+          <p id="pairing-status" class="settings-status"></p>
+          <div id="qr-cards" class="qr-grid"></div>
+        </section>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>

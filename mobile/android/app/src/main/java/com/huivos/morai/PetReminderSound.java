@@ -1,0 +1,109 @@
+package com.huivos.morai;
+
+import android.content.Context;
+import android.media.AudioAttributes;
+import android.media.MediaPlayer;
+import android.media.SoundPool;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.util.HashSet;
+import java.util.Set;
+
+final class PetReminderSound {
+    static final String[] LABELS = {"静音", "清脆铃声", "柔和双音", "短促提示", "木琴三音", "玻璃风铃",
+        "轻敲木块", "电子跃音", "游戏金币", "上扬和弦", "水滴双响", "晨间铃音"};
+    static final int DEFAULT = 1;
+    static final int CUSTOM = LABELS.length;
+    private static final AudioAttributes ATTRIBUTES = new AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build();
+
+    private final Context context;
+    private final SoundPool pool;
+    private final int[] samples;
+    private final Set<Integer> ready = new HashSet<>();
+    private int pending;
+    private int stream;
+    private MediaPlayer customPlayer;
+
+    PetReminderSound(Context context) {
+        this.context = context.getApplicationContext();
+        pool = new SoundPool.Builder().setMaxStreams(1).setAudioAttributes(ATTRIBUTES).build();
+        pool.setOnLoadCompleteListener((soundPool, sample, status) -> {
+            if (status == 0) ready.add(sample);
+            if (pending == sample) {
+                pending = 0;
+                if (status == 0) playSample(sample);
+            }
+        });
+        samples = new int[]{0, pool.load(context, R.raw.pet_reminder_bell, 1),
+            pool.load(context, R.raw.pet_reminder_soft, 1), pool.load(context, R.raw.pet_reminder_short, 1),
+            pool.load(context, R.raw.pet_reminder_marimba, 1), pool.load(context, R.raw.pet_reminder_glass, 1),
+            pool.load(context, R.raw.pet_reminder_wood, 1), pool.load(context, R.raw.pet_reminder_synth, 1),
+            pool.load(context, R.raw.pet_reminder_coin, 1), pool.load(context, R.raw.pet_reminder_chord, 1),
+            pool.load(context, R.raw.pet_reminder_drop, 1), pool.load(context, R.raw.pet_reminder_morning, 1)};
+    }
+
+    void play(int choice) {
+        play(choice, PetCustomAudio.savedFile(context), () -> play(DEFAULT));
+    }
+
+    void play(int choice, File file, Runnable onError) {
+        stop();
+        if (choice == CUSTOM) {
+            playCustom(file, onError);
+        } else if (choice > 0 && choice < samples.length) {
+            int sample = samples[choice];
+            if (ready.contains(sample)) playSample(sample);
+            else pending = sample;
+        }
+    }
+
+    private void playCustom(File file, Runnable onError) {
+        MediaPlayer player = new MediaPlayer();
+        customPlayer = player;
+        try (FileInputStream input = new FileInputStream(file)) {
+            player.setAudioAttributes(ATTRIBUTES);
+            player.setDataSource(input.getFD());
+            player.setVolume(0.85f, 0.85f);
+            player.setOnPreparedListener(prepared -> {
+                if (customPlayer == prepared) prepared.start();
+            });
+            player.setOnCompletionListener(completed -> {
+                if (customPlayer == completed) stop();
+            });
+            player.setOnErrorListener((failed, what, extra) -> {
+                if (customPlayer == failed) {
+                    stop();
+                    onError.run();
+                }
+                return true;
+            });
+            player.prepareAsync();
+        } catch (IOException | RuntimeException error) {
+            stop();
+            onError.run();
+        }
+    }
+
+    void stop() {
+        pending = 0;
+        if (stream != 0) {
+            pool.stop(stream);
+            stream = 0;
+        }
+        if (customPlayer != null) {
+            customPlayer.release();
+            customPlayer = null;
+        }
+    }
+
+    private void playSample(int sample) { stream = pool.play(sample, 0.85f, 0.85f, 1, 0, 1f); }
+
+    void release() {
+        stop();
+        pool.setOnLoadCompleteListener(null);
+        pool.release();
+    }
+}

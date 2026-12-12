@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import test from 'node:test';
+import { createNotificationDispatcher, sendWebhookNotification } from '../lib/notifications.mjs';
+import { createDesktopTaskNotifications } from '../lib/task-notifications.mjs';
+import { createTaskAlertMonitor, requestTaskNotificationPermission } from '../public/notifications.js';
+
+const old = { id: 'old', status: 'completed', saved: true };
+const running = { id: 'current', desktopTurnId: 'native-current', status: 'inProgress' };
+const started = { threadId: 'thread-a', connection: 'live', cdp: true, active: true, turns: [old, running] };
+const context = { threadId: 'thread-a', agentLabel: 'Codex' };
+
+test('Feishu delivery uses the bot result code when HTTP succeeds', async () => {
+  const config = { webhookType: 'feishu', webhookUrl: 'https://example.test/hook' };
+  const botResponse = body => ({ fetchImpl: async () => Response.json(body) });
+  assert.deepEqual(await sendWebhookNotification(config, {}, botResponse({ code: 0 })), { ok: true, status: 200 });
+  await assert.rejects(sendWebhookNotification(config, {}, botResponse({ code: 19024 })), /错误码 19024/);
+  await assert.rejects(sendWebhookNotification(config, {}, botResponse({})), /飞书机器人未确认送达/);
+});
+
+test('switching views and reconnecting do not complete a running task', () => {
+  const events = [];
+  const alerts = createTaskAlertMonitor({ onAlert: event => events.push(event) });
+  alerts.observe(started, context);
+  alerts.observe({ ...started, connection: 'history', reconnecting: true, active: false }, context);
+  alerts.observe({ ...started, connection: 'history', active: false, turns: [old] }, context);
+  alerts.observe({ ...started, threadId: 'thread-b', active: false, turns: [old] }, context);
+  alerts.observe({ ...started, active: false, turns: [old, { ...running, status: 'completed' }] }, context);
+  assert.equal(events.length, 0);
+
+  const finished = { ...started, active: false, turns: [old, { ...running, status: 'completed' }],
+    items: [{ turnId: running.id, kind: 'agentMessage', phase: 'final_answer', text: '真实结果' }] };
+  assert.equal(alerts.observe(finished, context)?.event, 'complete');
+  assert.equal(alerts.observe(finished, context), null);
+  assert.deepEqual(events.map(event => event.detail), ['真实结果']);
+
+  alerts.reset();
+  assert.equal(alerts.observe(finished, context), null);
+  assert.equal(events.length, 1);
+});
+
+test('a saved failure is reported after a turn and a stop is not counted as completion', () => {
+  const alerts = createTaskAlertMonitor();
+  alerts.observe(started, context);
+  assert.equal(alerts.observe({ ...started, active: false, turns: [old, { id: 'saved', status: 'failed', saved: true }] }, context)?.event, 'error');
+  alerts.reset();
+  alerts.observe(started, context);
+  assert.equal(alerts.observe({ ...started, active: false, turns: [old, { ...running, status: 'interrupted', saved: true }] }, context), null);
+});
+
+test('Android requests system permission and handles live task notifications through the native bridge', async t => {
+  const messages = [];
+  const bridge = {
+    postMessage(text) {
+      const message = JSON.parse(text);
+      messages.push(message);
+      if (message.action === 'permission') this.onmessage({ data: 'granted' });
+    }
+  };
+  globalThis.moraiTaskNotifications = bridge;
+  t.after(() => { delete globalThis.moraiTaskNotifications; });
+  assert.equal(await requestTaskNotificationPermission(), 'granted');
+  const alerts = createTaskAlertMonitor({ systemEnabled: () => true });
+  const route = { ...context, agent: 'codex', relayHost: 'relay-host-a' };
+  alerts.observe(started, route);
+  alerts.observe({ ...started, approvals: [{ id: 'approval-a' }] }, route);
+  assert.deepEqual(messages, [
+    { action: 'permission' },
+    { action: 'show', event: 'approval', agent: 'codex', thread: 'thread-a', relayHost: 'relay-host-a' }
+  ]);
+});
+
+test('the desktop discovers a busy conversation and sends Webhooks with no connected phone', async t => {
+  const messages = [];
+  const hook = createServer(async (request, response) => {
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    messages.push(JSON.parse(body));
+    response.end(JSON.stringify({ code: 0, msg: 'success' }));
+  });
+  await new Promise(resolve => hook.listen(0, '127.0.0.1', resolve));
+  t.after(() => hook.close());
+  let config = {
+    enabled: true,
+    webhookUrl: `http://127.0.0.1:${hook.address().port}`,
+    webhookType: 'feishu',
+    onApproval: true,
+    onComplete: true,
+    onError: true
+  };
+  const dispatch = createNotificationDispatcher(() => config);
+  const deliveries = [];
+  let listener;
+  let subscriptions = 0;
+  const emit = state => listener.write(`event: state\ndata: ${JSON.stringify(state)}\n\n`);
+  const source = {
+    id: 'codex',
+    label: 'Codex',
+    listThreads: async () => ({ threads: [{ id: 'thread-a', running: true }, { id: 'idle', running: false }] }),
+    stream(threadId, sink) {
+      assert.equal(threadId, 'thread-a');
+      subscriptions++;
+      listener = sink;
+      sink.once('close', () => { listener = undefined; });
+      emit({ ...started, title: '电脑任务', approvals: [{ id: 'a1', reason: '请确认第一项' }] });
+    }
+  };
+  const desktop = createDesktopTaskNotifications({
+    enabled: () => config.enabled,
+    sources: () => [source],
+    notify: event => deliveries.push(dispatch(event))
+  });
+  t.after(() => desktop.close());
+  desktop.sync();
+  await new Promise(resolve => setImmediate(resolve));
+  desktop.watch(source, 'thread-a');
+  assert.equal(subscriptions, 1);
+  emit({ ...started, title: '电脑任务', approvals: [{ id: 'a2', reason: '请确认第二项' }] });
+  const finished = {
+    ...started, title: '电脑任务', active: false,
+    turns: [{ ...running, status: 'completed', saved: true }]
+  };
+  emit(finished);
+  emit(finished);
+  assert.deepEqual(await Promise.all(deliveries), Array(3).fill({ sent: true }));
+  const texts = messages.map(message => message.content.text);
+  assert.ok(texts.some(text => text.includes('请确认第一项')));
+  assert.ok(texts.some(text => text.includes('请确认第二项')));
+  assert.ok(texts.some(text => text.includes('任务已完成')));
+  config = { ...config, enabled: false };
+  desktop.sync();
+  assert.equal(listener, undefined);
+});

@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b1024">
+  <meta name="description" content="MORAI 快速开始、局域网扫码、公网中继配置、激活码兑换和连接排查。">
+  <link rel="icon" type="image/svg+xml" href="/morai-icon.svg">
+  <link rel="stylesheet" href="/landing.css">
+  <title>MORAI 使用文档</title>
+</head>
+<body class="site-guide">
+  <header class="site-header">
+    <a class="site-brand" href="/?view=home" aria-label="MORAI 首页"><img src="/morai-icon.svg" width="36" height="36" alt=""><span>MORAI</span></a>
+    <nav class="site-nav" aria-label="网站导航">
+      <a href="/?view=home#pairing">连接电脑</a>
+      <a href="/community.html">交流与反馈</a>
+      <a href="https://github.com/baymax136/MORAI">GitHub ↗</a>
+    </nav>
+  </header>
+  <main>
+    <h1>MORAI 使用文档</h1>
+    <p class="site-lead">在电脑上启动 MORAI，然后用手机接入正在运行的 AI 会话。根据手机和电脑所在的网络选择配对方式。</p>
+    <nav class="guide-contents" aria-label="文档目录">
+      <ol>
+        <li><a href="#quick-start">快速开始</a></li>
+        <li><a href="#lan">局域网配对</a></li>
+        <li><a href="#relay">公网配对</a></li>
+        <li><a href="#redeem">激活码兑换</a></li>
+        <li><a href="#troubleshooting">连接排查</a></li>
+      </ol>
+    </nav>
+    <section id="quick-start" aria-labelledby="quick-start-title">
+      <h2 id="quick-start-title">快速开始</h2>
+      <ol>
+        <li>在 Windows 或 macOS 电脑上启动 MORAI，再打开并登录要连接的 Codex、Antigravity 或 Kimi。</li>
+        <li>在 MORAI 的「运行模式」启动服务，查看首页「手机配对」里的二维码。</li>
+        <li>用手机完成配对后选择电脑和会话，即可跟进任务、处理审批或发送追问。</li>
+      </ol>
+      <p>项目主页与发布信息见 <a href="https://github.com/baymax136/MORAI">MORAI GitHub 仓库</a>。</p>
+    </section>
+    <section id="lan" aria-labelledby="lan-title">
+      <h2 id="lan-title">局域网配对</h2>
+      <ol>
+        <li>让手机和电脑连到同一个 Wi-Fi 或局域网。</li>
+        <li>在桌面 MORAI 的「手机配对」选择本地入口，用手机相机扫描二维码。</li>
+        <li>需要手动连接时，在手机浏览器打开电脑显示的本地地址，再输入长效配对码。</li>
+      </ol>
+      <p>局域网直连免费。浏览器使用摄像头扫码需要安全上下文，打开本地 HTTP 页面时可以改用手机相机或选取二维码图片。</p>
+    </section>
+    <section id="relay" aria-labelledby="relay-title">
+      <h2 id="relay-title">公网端到端配对</h2>
+      <ol>
+        <li>在<a href="/portal">用户中心</a>注册或登录，获取个人中继密钥。</li>
+        <li>在桌面 MORAI 打开「设置 → 公网中继」，启用中继，填入密钥并保存。确认至少一个节点已连接。</li>
+        <li>在手机上打开 <a href="/?view=home#pairing">MORAI 连接页</a>，登录同一账号并选择在线电脑，或切换到「扫码配对」扫描电脑的公网二维码。</li>
+        <li>账号登录后若提示首次授权，输入桌面端配对码或按页面提示扫码。</li>
+      </ol>
+      <p>使用官方公网中继需要有效订阅或试用。会话流量端到端加密，连接会优先协商直连。也可以自行部署中继。</p>
+    </section>
+    <section id="redeem" aria-labelledby="redeem-title">
+      <h2 id="redeem-title">激活码兑换</h2>
+      <ol>
+        <li>打开<a href="/portal#redeem-form">用户中心的兑换入口</a>，注册或登录要激活的账号。</li>
+        <li>在「卡密兑换 / 续费订阅」输入激活码，提交后在用户中心查看生效的订阅权益。</li>
+        <li>复制个人中继密钥到桌面 MORAI，按上述步骤启用公网中继。</li>
+      </ol>
+    </section>
+    <section id="troubleshooting" aria-labelledby="troubleshooting-title">
+      <h2 id="troubleshooting-title">连接排查</h2>
+      <ul>
+        <li><strong>看不到电脑：</strong>确认桌面 MORAI 正在运行、公网节点已连接，并且手机登录了对应账号。</li>
+        <li><strong>二维码无法识别：</strong>确认选择了正确的本地或公网入口；可以用相机、拍照、选图，或粘贴完整的公网配对链接。</li>
+        <li><strong>局域网打不开：</strong>确认设备在同一网络，检查电脑防火墙及路由器的访客网络隔离设置。</li>
+      </ul>
+      <p>遇到疑问、想提建议或参与项目，欢迎<a href="/community.html">加入 MORAI 微信交流群</a>。</p>
+    </section>
+  </main>
+  <footer class="site-footer">
+    <span>MORAI · MIT 开源</span>
+    <nav aria-label="项目资源"><a href="/?view=home">返回首页</a><a href="https://github.com/baymax136/MORAI">GitHub ↗</a></nav>
+  </footer>
+</body>
+</html>

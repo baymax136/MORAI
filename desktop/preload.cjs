@@ -1,0 +1,36 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('morai', {
+  getState: () => ipcRenderer.invoke('state:get'),
+  setMode: mode => ipcRenderer.invoke('mode:set', mode),
+  start: mode => ipcRenderer.invoke('server:start', mode),
+  stop: () => ipcRenderer.invoke('server:stop'),
+  restartCdp: () => ipcRenderer.invoke('desktop:restart-cdp'),
+  restartAntigravityCdp: () => ipcRenderer.invoke('desktop:restart-antigravity-cdp'),
+  setCloseAction: action => ipcRenderer.invoke('settings:close-action', action),
+  configurationGet: () => ipcRenderer.invoke('configuration:get'),
+  configurationSave: (revision, config) => ipcRenderer.invoke('configuration:save', revision, config),
+  configurationPair: (action, revision, code) => ipcRenderer.invoke('configuration:pair', action, revision, code),
+  configurationLongCode: () => ipcRenderer.invoke('configuration:long-code'),
+  relayGet: () => ipcRenderer.invoke('relay:get'),
+  relaySave: payload => ipcRenderer.invoke('relay:save', payload),
+  relayRevokeDevice: id => ipcRenderer.invoke('relay:revoke-device', id),
+  relayDeleteDevice: id => ipcRenderer.invoke('relay:delete-device', id),
+  relayRotateIdentity: () => ipcRenderer.invoke('relay:rotate-identity'),
+  selectQrOrigin: origin => ipcRenderer.invoke('pairing:origin', origin),
+  openLink: kind => ipcRenderer.invoke('link:open', kind),
+  minimizeWindow: () => ipcRenderer.invoke('window:minimize'),
+  toggleMaximizeWindow: () => ipcRenderer.invoke('window:toggle-maximize'),
+  closeWindow: () => ipcRenderer.invoke('window:close'),
+  isMaximized: () => ipcRenderer.invoke('window:is-maximized'),
+  onMaximizedChange: callback => {
+    const listener = (_event, maximized) => callback(Boolean(maximized));
+    ipcRenderer.on('window:maximized', listener);
+    return () => ipcRenderer.removeListener('window:maximized', listener);
+  },
+  onState: callback => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on('state:changed', listener);
+    return () => ipcRenderer.removeListener('state:changed', listener);
+  }
+});
