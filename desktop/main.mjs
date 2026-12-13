@@ -1,7 +1,8 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
 import QRCode from 'qrcode';
 import { execFile, spawn } from 'node:child_process';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rmdir, writeFile } from 'node:fs/promises';
+import { checkRelease, downloadRelease, newer, targetFor } from './updates.mjs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -42,6 +43,64 @@ let publishTimer;
 let lastCdpProbeAt = 0;
 let probing = false;
 let quitting = false;
+
+async function checkUpdates(manual = false) {
+  if (quitting || state.updating) return;
+  const status = label => {
+    state.updateLabel = label;
+    publish();
+  };
+  state.updating = true;
+  status('正在检查…');
+  let label = '检查更新';
+  let directory;
+  try {
+    const target = targetFor(process.platform, process.arch, process.env.PORTABLE_EXECUTABLE_FILE);
+    const release = await checkRelease(target);
+    if (quitting) return;
+    if (!newer(release.version, state.version)) {
+      if (manual) await dialog.showMessageBox(mainWindow, { message: `当前已是最新版本（${state.version}）` });
+      return;
+    }
+    label = `更新至 ${release.version}`;
+    if (!manual) return;
+    const detail = {
+      Setup: '下载并校验后将打开 Windows 安装程序。请按提示完成升级。',
+      Portable: '下载并校验后将打开文件所在目录。退出 MORAI 后，用新版替换原便携文件。',
+      mac: '下载并校验后将打开磁盘映像。退出 MORAI 后，将新版拖入“应用程序”并确认替换。'
+    }[target.kind];
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      message: `发现新版本 MORAI ${release.version}`, detail,
+      buttons: ['下载更新', '稍后'], cancelId: 1
+    });
+    if (response !== 0 || quitting) return;
+    status('正在下载…');
+    directory = await mkdtemp(join(app.getPath('downloads'), `MORAI-${release.version}-`));
+    const file = join(directory, target.file);
+    await downloadRelease(release, file, percent => status(percent ? `下载中 ${percent}%` : '正在下载…'));
+    if (quitting) return;
+    const action = target.kind === 'Portable' ? '退出并显示文件' : '退出并安装';
+    const result = await dialog.showMessageBox(mainWindow, {
+      message: '更新包校验通过', detail: `退出 MORAI 会暂时中断手机连接。\n${detail}\n${file}`,
+      buttons: [action, '稍后安装'], cancelId: 1
+    });
+    if (quitting) return;
+    if (result.response !== 0 || target.kind === 'Portable') shell.showItemInFolder(file);
+    else {
+      const error = await shell.openPath(file);
+      if (error) throw new Error(error);
+    }
+    if (result.response === 0) app.quit();
+  } catch (error) {
+    if (directory) await rmdir(directory).catch(() => {});
+    if (manual && !quitting) await dialog.showMessageBox(mainWindow, {
+      type: 'warning', message: '更新未完成，请稍后重试', detail: error.message
+    });
+  } finally {
+    state.updating = false;
+    status(label);
+  }
+}
 
 app.setName('MORAI');
 
@@ -444,6 +503,7 @@ function createTray() {
   tray.setToolTip('MORAI - 后台运行');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '显示 MORAI', click: () => createWindow() },
+    { label: '检查更新', click: () => { createWindow(); void checkUpdates(true); } },
     { type: 'separator' },
     { label: '退出 MORAI', click: () => app.quit() }
   ]));
@@ -488,6 +548,7 @@ else {
     });
     ipcMain.handle('window:is-maximized', () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isMaximized()));
     ipcMain.handle('state:get', () => ({ ...state, closeAction }));
+    ipcMain.handle('updates:check', () => checkUpdates(true));
     ipcMain.handle('mode:set', (_event, mode) => enqueue(() => startServer(mode)));
     ipcMain.handle('server:start', (_event, mode) => enqueue(() => startServer(mode)));
     ipcMain.handle('server:stop', () => enqueue(() => stopServer()));
@@ -532,5 +593,9 @@ else {
     void refreshCdp(true);
     startCdpPolling();
     void enqueue(() => startServer(state.mode));
+    if (app.isPackaged) {
+      setTimeout(() => void checkUpdates(), 5000).unref();
+      setInterval(() => void checkUpdates(), 6 * 3600000).unref();
+    }
   });
 }

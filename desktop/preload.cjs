@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('morai', {
   getState: () => ipcRenderer.invoke('state:get'),
+  checkUpdates: () => ipcRenderer.invoke('updates:check'),
   setMode: mode => ipcRenderer.invoke('mode:set', mode),
   start: mode => ipcRenderer.invoke('server:start', mode),
   stop: () => ipcRenderer.invoke('server:stop'),

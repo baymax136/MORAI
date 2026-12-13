@@ -45,6 +45,8 @@ function render(next) {
   if (selectedMode === undefined || next.mode !== previousMode) selectedMode = next.mode;
   setText(elements.platform, next.platformLabel);
   setText(elements.version, `版本 ${next.version}`);
+  setText($('check-updates'), next.updateLabel || '检查更新');
+  $('check-updates').disabled = Boolean(next.updating);
   setText(elements['server-status'], labels[next.server] || next.server);
   if (elements['server-status'].dataset.state !== next.server) elements['server-status'].dataset.state = next.server;
   if (elements.mode.options.length !== next.modes.length) {
@@ -576,4 +578,5 @@ window.morai.isMaximized?.().then(applyMaximizedState);
 window.morai.onMaximizedChange?.(applyMaximizedState);
 
 window.morai.getState().then(render);
+$('check-updates').addEventListener('click', () => window.morai.checkUpdates());
 window.morai.onState(render);

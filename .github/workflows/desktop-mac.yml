@@ -1,0 +1,48 @@
+name: 构建 macOS 桌面版
+on:
+  workflow_dispatch:
+  push:
+    branches: ['codex/github-0.1.14']
+permissions:
+  contents: read
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --replace-registry-host=always --registry=https://registry.npmjs.org --no-audit --no-fund
+      - run: node --test test/desktop-updates.test.mjs test/desktop-launcher.test.mjs
+      - run: npx --no-install electron-builder --mac --${{ matrix.arch }} --publish never
+      - name: 检查应用与镜像
+        run: |
+          app=$(find release -name MORAI.app -maxdepth 2 -print -quit)
+          test -f "$app/Contents/Resources/app/desktop/updates.mjs"
+          test "$(defaults read "$PWD/$app/Contents/Info.plist" CFBundleShortVersionString)" = "$(node -p "require('./package.json').version")"
+          file "$app/Contents/MacOS/MORAI"
+          cd release
+          hdiutil verify MORAI-Mac-*.dmg
+          unzip -tq MORAI-Mac-*.zip
+          shasum -a 256 MORAI-Mac-*.*mg MORAI-Mac-*.zip > SHA256SUMS-${{ matrix.arch }}.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-${{ matrix.arch }}
+          compression-level: 0
+          retention-days: 3
+          path: |
+            release/MORAI-Mac-*.dmg
+            release/MORAI-Mac-*.zip
+            release/SHA256SUMS-*.txt
