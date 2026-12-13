@@ -2,7 +2,7 @@ name: 构建 macOS 桌面版
 on:
   workflow_dispatch:
   push:
-    branches: ['codex/github-0.1.14']
+    branches: ['codex/github-*']
 permissions:
   contents: read
 jobs:

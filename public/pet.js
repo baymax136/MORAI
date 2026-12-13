@@ -602,6 +602,11 @@ export function composeLive2dForcedParams({
   return forced;
 }
 
+export const PET_OVERLAY_COMMANDS = [
+  'playLive2dExpression', 'playLive2dMotion', 'triggerLive2dAction', 'resetLive2dAction',
+  'toggleLive2dItem', 'clearLive2dCategory', 'triggerLive2dPreview', 'notifyTyping', 'notifyUserSend'
+];
+
 export function installFloatingPet({
   anchorEl,
   getComposerEl,
@@ -2513,7 +2518,7 @@ export function installFloatingPet({
   }
   syncVisibility();
 
-  return {
+  const controls = {
     syncVisibility,
     reposition() {
       scheduleLayoutSync({ settle: false });
@@ -2542,6 +2547,13 @@ export function installFloatingPet({
     },
     playLive2dExpression(id, opts) {
       return Boolean(live2dController?.setExpression?.(id, opts));
+    },
+    syncLive2dToggles(saved) {
+      live2dController?.syncSavedToggles?.(saved);
+    },
+    interact() {
+      const action = currentBehavior.clickAction;
+      runInteractionAction(action === 'menu_and_expr' ? 'random_expr' : action, currentBehavior.clickTarget, 'click');
     },
     playLive2dMotion(file, group) {
       return Boolean(live2dController?.playMotion?.(file, group));
@@ -2676,4 +2688,43 @@ export function installFloatingPet({
       prevActive = active;
     }
   };
+  // The Android overlay runs in a second WebView. Keep local return values for
+  // the control sheet, and mirror transient events separately from saved state.
+  const bridge = window.moraiPetControl;
+  if (bridge) {
+    let lastTyping = 0;
+    let frame;
+    window.moraiPetSettings = () => {
+      const pet = findCustomPet(currentSkin);
+      return {
+        skin: currentSkin, size: currentSize, opacity: currentOpacity, behavior: currentBehavior,
+        liveSettings: pet?.kind === 'live2d'
+          ? { id: pet.id, moodBindings: pet.moodBindings, savedToggles: pet.savedToggles } : null
+      };
+    };
+    for (const key of ['setCustomPets', 'setSkin', 'setBehavior', 'setSize', 'setOpacity']) {
+      const apply = controls[key];
+      controls[key] = (...args) => {
+        const result = apply(...args);
+        frame ||= requestAnimationFrame(() => {
+          frame = 0;
+          bridge.postMessage('sync');
+        });
+        return result;
+      };
+    }
+    for (const type of PET_OVERLAY_COMMANDS) {
+      const apply = controls[type];
+      controls[type] = (...args) => {
+        const typing = type === 'notifyTyping' && args[0]?.active;
+        const now = Date.now();
+        if (!typing || now - lastTyping >= 800) {
+          if (type === 'notifyTyping') lastTyping = typing ? now : 0;
+          bridge.postMessage(JSON.stringify({ skin: currentSkin, type, args }));
+        }
+        return apply(...args);
+      };
+    }
+  }
+  return controls;
 }

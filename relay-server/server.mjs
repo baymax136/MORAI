@@ -190,6 +190,7 @@ function loadStaticAssets(staticDir) {
     addEntry('/relay-client.mjs', join(REPO_ROOT, 'lib', 'relay-client.mjs'), 'text/javascript; charset=utf-8');
 
     const vendorMap = [
+      ['/vendor/xlsx.js', join(REPO_ROOT, 'node_modules', '@e965', 'xlsx', 'dist', 'xlsx.full.min.js')],
       ['/vendor/marked.js', join(REPO_ROOT, 'node_modules', 'marked', 'lib', 'marked.esm.js')],
       ['/vendor/dompurify.js', join(REPO_ROOT, 'node_modules', 'dompurify', 'dist', 'purify.es.mjs')],
       ['/vendor/jsqr.js', join(REPO_ROOT, 'node_modules', 'jsqr', 'dist', 'jsQR.js')],

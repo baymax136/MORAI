@@ -138,6 +138,14 @@ public class PetOverlayService extends Service {
         });
     }
 
+    static void sendControl(JSONObject command) {
+        PetOverlayService pet = visible;
+        if (pet != null) pet.main.post(() -> {
+            if (visible == pet && pet.session.optString("skin").equals(command.optString("skin")))
+                pet.viewer.sendControl(command);
+        });
+    }
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && STOP.equals(intent.getAction())) {
@@ -196,8 +204,16 @@ public class PetOverlayService extends Service {
         viewer = new PetOverlayWebView(context, this::handleReminder);
         viewer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         character.addView(viewer, new FrameLayout.LayoutParams(-1, -1));
-        character.setContentDescription("MORAI 桌宠，点按返回会话，拖动可移动，长按打开菜单");
-        character.setOnClickListener(view -> openMorai());
+        character.setContentDescription("MORAI 桌宠，点按互动，拖动可移动，长按打开菜单");
+        character.setOnClickListener(view -> {
+            JSONObject behavior = session.optJSONObject("behavior");
+            String action = behavior == null ? "menu" : behavior.optString("clickAction", "menu");
+            if (reminderVisible || action.equals("menu") || action.equals("panel")) openMorai();
+            else {
+                if (action.equals("menu_and_expr")) setMenuVisible(true);
+                viewer.tapPet();
+            }
+        });
         character.setOnLongClickListener(view -> {
             setMenuVisible(menu.getVisibility() != View.VISIBLE);
             return true;

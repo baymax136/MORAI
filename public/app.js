@@ -1802,7 +1802,7 @@ function openOverviewSheet() {
 
 filesTrigger?.addEventListener('click', () => {
   if (!selected) return;
-  openWorkspaceFilesSheet({ showSheet, api, agentBase, threadId: selected, defaultTab: 'artifacts' });
+  openWorkspaceFilesSheet({ showSheet, api, agentBase, threadId: selected, defaultTab: 'browse' });
 });
 terminalTrigger?.addEventListener('click', () => {
   if (!selected) return;
@@ -1847,6 +1847,12 @@ function rememberLocalPet(skin) {
   if (!window.__moraiAndroid) return;
   const pet = customPets.find(item => item.id === skin && item.kind === 'live2d');
   if (pet) savePreference('android-live2d', JSON.stringify(pet));
+}
+
+function updateStudioPets(list) {
+  customPets = Array.isArray(list) ? list : [];
+  floatingPet.setCustomPets(customPets);
+  rememberLocalPet(floatingPet.getSkin());
 }
 
 let loadedPetHost;
@@ -1914,10 +1920,7 @@ function openLive2dPanel(pet, initialTab = 'expr') {
     currentBehavior: floatingPet.getBehavior(),
     runtimeCatalog: floatingPet.getSkin() === latest.id ? floatingPet.getLive2dRuntimeCatalog() : null,
     liveState: floatingPet.getSkin() === latest.id ? floatingPet.getLive2dLiveState() : null,
-    onPetsUpdated: list => {
-      customPets = Array.isArray(list) ? list : [];
-      floatingPet.setCustomPets(customPets);
-    },
+    onPetsUpdated: updateStudioPets,
     onSelectSkin: skin => {
       if (floatingPet.getSkin() !== skin) {
         savePreference('pet-skin', skin);
@@ -1960,10 +1963,7 @@ async function openPetStudio() {
     currentSkin: floatingPet.getSkin(),
     currentSize: floatingPet.getSize(),
     customPets,
-    onPetsUpdated: list => {
-      customPets = Array.isArray(list) ? list : [];
-      floatingPet.setCustomPets(customPets);
-    },
+    onPetsUpdated: updateStudioPets,
     onSelectSkin: skin => {
       savePreference('pet-skin', skin);
       floatingPet.setSkin(skin);

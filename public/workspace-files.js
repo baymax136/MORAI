@@ -1,3 +1,4 @@
+import { canPreview, previewScope, renderPreview } from './workspace-preview.js';
 import { copyText, element, renderMarkdown } from './message.js';
 import { icon } from './icons.js';
 import { localizeError } from './error-text.js';
@@ -154,8 +155,15 @@ function clickDownload(url, name) {
   link.remove();
 }
 
-export async function downloadWorkspaceFile(url, name, report = () => {}) {
+export async function downloadWorkspaceFile(url, name, report = () => {}, cached) {
   const saver = window.moraiFileSaver;
+  if (cached && !saver) {
+    const objectUrl = URL.createObjectURL(cached);
+    clickDownload(objectUrl, name);
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
+    report('已交给浏览器保存 ' + name);
+    return;
+  }
   if (!window.__moraiRelay?.active && !saver) {
     clickDownload(url, name);
     report(`已交给浏览器下载 ${name}`);
@@ -169,7 +177,7 @@ export async function downloadWorkspaceFile(url, name, report = () => {}) {
   if (saver) {
     const saved = await saveAndroidFile(saver, name, async () => {
       report(`正在保存 ${name}…`);
-      return fetchFile();
+      return cached ? new Response(cached, { headers: { 'Content-Length': String(cached.size) } }) : fetchFile();
     });
     report(saved ? `已保存 ${name}` : '');
     return;
@@ -187,14 +195,75 @@ export async function downloadWorkspaceFile(url, name, report = () => {}) {
   report(`已交给浏览器保存 ${name}`);
 }
 
+function openFilePreview({ base, path, api, current, panel, back }) {
+  const name = path.split('/').at(-1);
+  const url = base + '/file?' + new URLSearchParams({ path });
+  const dialog = panel ? null : element('dialog', '', 'workspace-preview-dialog');
+  const root = panel || dialog;
+  const bar = element('div', '', 'workspace-preview-bar');
+  const close = element('button', panel ? '← 返回列表' : '关闭', 'action-button');
+  const copy = element('button', '复制路径', 'action-button');
+  const download = element('button', '下载文件', 'action-button primary');
+  for (const button of [close, copy, download]) button.type = 'button';
+  const meta = element('p', path, 'subtext workspace-preview-path');
+  const status = element('p', '', 'subtext');
+  status.setAttribute('role', 'status');
+  status.hidden = true;
+  const box = element('div', '正在读取文件…', 'workspace-preview-content');
+  bar.append(close, copy, download);
+  root.replaceChildren(bar, meta, status, box);
+  if (dialog) {
+    dialog.setAttribute('aria-label', '文件预览 ' + name);
+    dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
+    dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+  const scope = previewScope(root);
+  const signal = scope.signal;
+  let cached;
+  signal.addEventListener('abort', () => { cached = undefined; }, { once: true });
+  close.onclick = () => {
+    scope.abort();
+    if (dialog) dialog.close();
+    else back();
+  };
+  copy.onclick = async () => {
+    try { await copyText(path); copy.textContent = '已复制'; } catch { copy.textContent = '复制失败'; }
+  };
+  const report = message => { status.textContent = message; status.hidden = !message; };
+  download.onclick = async () => {
+    if (current && !current()) return report('会话已切换，请重新打开文件。');
+    download.disabled = true;
+    try { await downloadWorkspaceFile(url + '&download=1', name, report, cached); }
+    catch (error) { report(localizeError(error, '下载文件失败。')); }
+    finally { download.disabled = false; }
+  };
+  void (async () => {
+    try {
+      const data = await api(url + '&preview=1');
+      if (signal.aborted) return;
+      if (current && !current()) { dialog?.close(); return; }
+      meta.textContent = path + ' · ' + formatBytes(data.size) + (data.truncated ? '（仅预览前 256 KB）' : '');
+      box.replaceChildren();
+      await renderPreview(box, { ...data, name }, url, signal, value => { cached = value; });
+    } catch (err) {
+      if (!signal.aborted) box.textContent = localizeError(err, '预览失败，请下载后查看。');
+    }
+  })();
+  return scope;
+}
+
 export async function downloadWorkspaceLink(event, { base, cwd, api, current, report }) {
   if (event.defaultPrevented || event.button !== 0) return;
   const anchor = event.target.closest?.('a[href]');
   if (!anchor) return;
   const reference = anchor.dataset.moraiWorkspaceLink;
-  const link = parseWorkspaceLink(reference || anchor.getAttribute('href'), { fileReference: Boolean(reference) });
+  const href = reference || anchor.getAttribute('href');
+  const relativeFile = /^(?![a-z][a-z\d+.-]*:|\/|#|\?)/i.test(href) && canPreview(href.split(/[?#]/)[0].split('/').at(-1));
+  const link = parseWorkspaceLink(href, { fileReference: Boolean(reference || relativeFile) });
   if (!link) return;
-  let relative = workspaceLinkRelative(link, cwd);
+  let relative = link.relative ? link.path : workspaceLinkRelative(link, cwd);
   if (!relative && !link.explicit) return;
 
   event.preventDefault();
@@ -211,6 +280,10 @@ export async function downloadWorkspaceLink(event, { base, cwd, api, current, re
     if (!current()) return;
     if (!relative) throw new Error('此文件不在当前会话的工作区内。');
     const name = relative.split('/').at(-1);
+    if (canPreview(name)) {
+      openFilePreview({ base, path: relative, api, current });
+      return;
+    }
     const query = new URLSearchParams({ path: relative, download: '1' });
     await downloadWorkspaceFile(`${base}/file?${query}`, name, reportIfCurrent);
   } catch (error) {
@@ -257,6 +330,7 @@ export function openWorkspaceFilesSheet({ showSheet, api, agentBase, threadId, d
   let mode = defaultTab;
   let currentRel = '';
   let searchTimer;
+  let listing = 0;
 
   function syncTabs() {
     tabArtifacts.classList.toggle('primary', mode === 'artifacts');
@@ -326,69 +400,30 @@ export function openWorkspaceFilesSheet({ showSheet, api, agentBase, threadId, d
     }
   }
 
-  async function openPreview(relPath) {
+  let activePreview;
+  function openPreview(relPath) {
+    activePreview?.abort();
     previewWrap.hidden = false;
-    listWrap.hidden = true;
-    crumbs.hidden = true;
-    controls.hidden = true;
-    status.textContent = '正在读取文件…';
-    previewWrap.replaceChildren();
-    try {
-      const data = await api(`${agentBase()}/threads/${threadId}/file?` + new URLSearchParams({ path: relPath, preview: '1' }));
-      status.textContent = '';
-      const bar = element('div', '', 'workspace-preview-bar');
-      const backBtn = element('button', '← 返回列表', 'action-button');
-      backBtn.type = 'button';
-      backBtn.addEventListener('click', () => {
+    listWrap.hidden = crumbs.hidden = controls.hidden = true;
+    downloadStatus.hidden = true;
+    const previous = status.textContent;
+    status.textContent = '';
+    activePreview = openFilePreview({
+      base: agentBase() + '/threads/' + threadId,
+      path: relPath, api, panel: previewWrap,
+      back() {
         previewWrap.hidden = true;
+        previewWrap.replaceChildren();
         listWrap.hidden = false;
+        status.textContent = previous;
         syncTabs();
-      });
-      const copyPathBtn = element('button', '复制路径', 'action-button');
-      copyPathBtn.type = 'button';
-      copyPathBtn.addEventListener('click', async () => {
-        try { await copyText(data.relPath); copyPathBtn.textContent = '已复制'; setTimeout(() => { copyPathBtn.textContent = '复制路径'; }, 1200); } catch {}
-      });
-      bar.append(backBtn, copyPathBtn, downloadAction(data, '下载文件', 'action-button primary'));
-
-      const meta = element('p', `${data.relPath} · ${formatBytes(data.size)}${data.truncated ? '（仅预览前 256 KB）' : ''}`, 'subtext');
-      previewWrap.append(bar, meta);
-
-      if (data.kind === 'image') {
-        const img = element('img', '', 'workspace-preview-image');
-        img.src = fileDownloadUrl(data.relPath, false);
-        img.alt = data.name;
-        previewWrap.append(img);
-      } else if (data.kind === 'pdf') {
-        const openPdf = element('a', '在新标签页打开 PDF', 'action-button');
-        openPdf.href = fileDownloadUrl(data.relPath, false);
-        openPdf.target = '_blank';
-        openPdf.rel = 'noopener';
-        previewWrap.append(openPdf);
-      } else if (data.kind === 'markdown') {
-        const box = element('div', '', 'workspace-preview-md markdown');
-        renderMarkdown(box, data.text || '');
-        previewWrap.append(box);
-      } else if (data.kind === 'text') {
-        const pre = element('pre', data.text || '', 'workspace-preview-code');
-        previewWrap.append(pre);
-      } else {
-        previewWrap.append(element('p', '该文件为二进制格式，请点击上方「下载文件」查看。', 'subtext'));
       }
-    } catch (err) {
-      status.textContent = localizeError(err, '读取文件失败。');
-      const backBtn = element('button', '← 返回列表', 'action-button');
-      backBtn.type = 'button';
-      backBtn.addEventListener('click', () => {
-        previewWrap.hidden = true;
-        listWrap.hidden = false;
-        syncTabs();
-      });
-      previewWrap.append(backBtn);
-    }
+    });
   }
 
   async function loadArtifacts() {
+    const sequence = ++listing;
+    clearTimeout(searchTimer);
     previewWrap.hidden = true;
     listWrap.hidden = false;
     syncTabs();
@@ -396,6 +431,7 @@ export function openWorkspaceFilesSheet({ showSheet, api, agentBase, threadId, d
     listWrap.replaceChildren();
     try {
       const data = await api(`${agentBase()}/threads/${threadId}/artifacts`);
+      if (sequence !== listing) return;
       const files = data.files || [];
       if (!files.length) {
         status.textContent = '本会话还没有检测到新建或修改的文件，可切换到「项目目录」直接浏览工作区。';
@@ -421,11 +457,12 @@ export function openWorkspaceFilesSheet({ showSheet, api, agentBase, threadId, d
         listWrap.append(row);
       }
     } catch (err) {
-      status.textContent = localizeError(err, '读取产出文件失败。');
+      if (sequence === listing) status.textContent = localizeError(err, '读取产出文件失败。');
     }
   }
 
   async function loadDirectory() {
+    const sequence = ++listing;
     previewWrap.hidden = true;
     listWrap.hidden = false;
     syncTabs();
@@ -438,6 +475,7 @@ export function openWorkspaceFilesSheet({ showSheet, api, agentBase, threadId, d
       if (q) params.set('q', q);
       if (hiddenBox.checked) params.set('hidden', '1');
       const data = await api(`${agentBase()}/threads/${threadId}/files?` + params);
+      if (sequence !== listing) return;
       renderBreadcrumbs(data.relPath);
       const entries = data.entries || [];
       if (!entries.length) {
@@ -470,7 +508,7 @@ export function openWorkspaceFilesSheet({ showSheet, api, agentBase, threadId, d
         listWrap.append(row);
       }
     } catch (err) {
-      status.textContent = localizeError(err, '读取工作区目录失败。');
+      if (sequence === listing) status.textContent = localizeError(err, '读取工作区目录失败。');
     }
   }
 

@@ -23,6 +23,7 @@ cpSync(join(REPO_ROOT, 'lib', 'relay-client.mjs'), join(OUT_DIR, 'relay-client.m
 
 // 3. Copy browser vendor dependencies
 const vendorFiles = [
+  [join(REPO_ROOT, 'node_modules', '@e965', 'xlsx', 'dist', 'xlsx.full.min.js'), join(OUT_DIR, 'vendor', 'xlsx.js')],
   [join(REPO_ROOT, 'node_modules', 'marked', 'lib', 'marked.esm.js'), join(OUT_DIR, 'vendor', 'marked.js')],
   [join(REPO_ROOT, 'node_modules', 'dompurify', 'dist', 'purify.es.mjs'), join(OUT_DIR, 'vendor', 'dompurify.js')],
   [join(REPO_ROOT, 'node_modules', 'html2canvas-pro', 'dist', 'html2canvas-pro.esm.js'), join(OUT_DIR, 'vendor', 'html2canvas-pro.js')],

@@ -23,7 +23,6 @@ public class MainActivity extends BridgeActivity {
         if (getBridge() != null) {
             updates = new AppUpdates(this);
             ConfigurationBack.install(this, getBridge().getWebView());
-            petSource = new PetOverlaySource(this, getBridge().getWebView(), null);
             getBridge().addWebViewListener(new WebViewListener() {
                 @Override
                 public void onPageStarted(WebView view) { speech.stop(); }
@@ -41,6 +40,7 @@ public class MainActivity extends BridgeActivity {
         var webView = (android.webkit.WebView) findViewById(com.getcapacitor.android.R.id.webview);
         webView.setBackgroundColor(0xff090f20);
         fileSaver.attach(webView, TaskNotificationBridge.APP_ORIGIN);
+        petSource = new PetOverlaySource(this, webView, null);
         speech = new NativeSpeechBridge(this);
         speech.attach(webView, TaskNotificationBridge.APP_ORIGIN);
         new TaskNotificationBridge(this).attach(webView, TaskNotificationBridge.APP_ORIGIN, true);

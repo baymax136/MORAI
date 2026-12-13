@@ -1,5 +1,7 @@
 node_modules/
 release/
+!tools/release/
+__pycache__/
 relay-server/node_modules/
 relay-server/static/
 relay-server/lib/

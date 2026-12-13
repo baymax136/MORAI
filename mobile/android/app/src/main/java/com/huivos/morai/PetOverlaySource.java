@@ -5,6 +5,9 @@ import android.content.Intent;
 import android.net.Uri;
 import android.provider.Settings;
 import android.webkit.WebView;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
+import java.util.Collections;
 import java.util.function.Consumer;
 import org.json.JSONObject;
 
@@ -36,11 +39,15 @@ final class PetOverlaySource {
             const preference = name => localStorage.getItem('morai:' + name);
             const agent = url.searchParams.get('agent') || 'codex';
             const pet = document.querySelector('.morai-pet');
+            const state = window.moraiPetSettings?.();
             let behavior;
             try { behavior = JSON.parse(preference('pet-behavior')); } catch { behavior = null; }
             return {
-                skin: preference('pet-skin') || 'slime',
-                size: Number(preference('pet-size') || 1), opacity: Number(preference('pet-opacity') || 1), behavior,
+                skin: state?.skin || preference('pet-skin') || 'slime',
+                liveSettings: state?.liveSettings || null,
+                size: state?.size ?? Number(preference('pet-size') || 1),
+                opacity: state?.opacity ?? Number(preference('pet-opacity') || 1),
+                behavior: state?.behavior ?? behavior,
                 width: Number.parseFloat(pet?.style.width), height: Number.parseFloat(pet?.style.height),
                 thread: url.searchParams.get('thread') || '', agent, mode: url.searchParams.get('mode') || '',
                 chat: url.searchParams.get('chat') || '',
@@ -83,6 +90,25 @@ final class PetOverlaySource {
         this.activity = activity;
         this.web = web;
         this.directOrigin = directOrigin;
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            String origin = directOrigin == null ? TaskNotificationBridge.APP_ORIGIN : directOrigin;
+            WebViewCompat.addWebMessageListener(web, "moraiPetControl", Collections.singleton(origin),
+                (view, message, source, mainFrame, reply) -> {
+                    if (!mainFrame || !active || !PetOverlayService.isShowing() || !isTrustedOrigin()) return;
+                    String raw = message.getData();
+                    if (raw == null || raw.length() > 8192) return;
+                    if ("sync".equals(raw)) capture(this::syncSession, false);
+                    else try {
+                        JSONObject command = new JSONObject(raw);
+                        capture(session -> {
+                            if (session.optString("skin").equals(command.optString("skin"))) {
+                                syncSession(session);
+                                PetOverlayService.sendControl(command);
+                            }
+                        }, false);
+                    } catch (org.json.JSONException ignored) { }
+                });
+        }
     }
 
     void resume() {

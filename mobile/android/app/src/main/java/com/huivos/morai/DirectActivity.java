@@ -219,6 +219,7 @@ public class DirectActivity extends AppCompatActivity {
         if (path == null) return null;
         String type = switch (path) {
             case "/message.js", "/workspace-link.js", "/workspace-files.js", "/workspace-download.js", "/android-direct-download.js",
+                "/workspace-preview.js", "/sheet-worker.js", "/vendor/xlsx.js",
                 "/android-tts.js", "/tts-player.js", "/pet.js", "/voice.js", "/error-text.js" -> "text/javascript";
             case "/android-pet-visibility.css" -> "text/css";
             default -> null;

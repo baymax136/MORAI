@@ -35,6 +35,7 @@ final class PetOverlayWebView extends WebView {
     private volatile String directOrigin = "";
     private String sourceKey;
     private JSONObject settings;
+    private final java.util.ArrayDeque<JSONObject> pendingControls = new java.util.ArrayDeque<>();
     private boolean ready;
     private volatile boolean destroyed;
 
@@ -83,6 +84,7 @@ final class PetOverlayWebView extends WebView {
                 if (!VIEWER.equals(url)) return;
                 ready = true;
                 applySettings();
+                while (!pendingControls.isEmpty()) sendControl(pendingControls.removeFirst());
             }
         });
     }
@@ -116,6 +118,20 @@ final class PetOverlayWebView extends WebView {
 
     private void applySettings() {
         if (ready && settings != null) evaluateJavascript("window.moraiSetOverlaySettings?.(JSON.parse(" + JSONObject.quote(settings.toString()) + "))", null);
+    }
+
+    void tapPet() {
+        if (ready && !destroyed) evaluateJavascript("window.moraiTapPet?.()", null);
+    }
+
+    void sendControl(JSONObject command) {
+        if (destroyed || settings == null || !settings.optString("skin").equals(command.optString("skin"))) return;
+        if (!ready) {
+            if (pendingControls.size() == 16) pendingControls.removeFirst();
+            pendingControls.addLast(command);
+            return;
+        }
+        evaluateJavascript("window.moraiPetCommand?.(JSON.parse(" + JSONObject.quote(command.toString()) + "))", null);
     }
 
     private WebResourceResponse readFromDesktop(Uri url, String path) {

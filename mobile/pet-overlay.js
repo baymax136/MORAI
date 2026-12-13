@@ -1,4 +1,4 @@
-import { BUILTIN_PETS, getLive2dMotionChoices, installFloatingPet } from './pet.js';
+import { BUILTIN_PETS, getLive2dMotionChoices, installFloatingPet, PET_OVERLAY_COMMANDS } from './pet.js';
 import { createTaskAlertMonitor } from './notifications.js';
 import { connectPetRelay, installOverlayAssets } from './relay-transport.js';
 
@@ -13,6 +13,20 @@ let pets = [];
 let renderer;
 let renderedSkin;
 let renderedAnimations;
+let readySkin;
+const pendingControls = [];
+const controls = new Set([...PET_OVERLAY_COMMANDS, 'interact']);
+
+window.moraiPetCommand = command => {
+  if (!controls.has(command?.type) || !Array.isArray(command.args) || command.skin !== options.skin) return;
+  if (!renderer || renderedSkin !== options.skin || (options.skin.startsWith('l2d-') && readySkin !== options.skin)) {
+    if (pendingControls.length === 16) pendingControls.shift();
+    pendingControls.push(command);
+    return;
+  }
+  renderer[command.type](...command.args);
+};
+window.moraiTapPet = () => window.moraiPetCommand({ skin: options.skin, type: 'interact', args: [] });
 let usingTaskAnimation = false;
 let pendingReminder = false;
 let connection;
@@ -92,6 +106,15 @@ function renderPet() {
     notice('resources', '等待桌宠资源');
     return;
   }
+  const live = options.liveSettings;
+  const pet = pets.find(item => item.id === options.skin && item.kind === 'live2d');
+  const settingsChanged = pet && live?.id === pet.id && ['moodBindings','savedToggles'].some(key =>
+    live[key] && JSON.stringify(live[key]) !== JSON.stringify(pet[key]));
+  if (settingsChanged) {
+    if (live.moodBindings) pet.moodBindings = live.moodBindings;
+    if (live.savedToggles) pet.savedToggles = live.savedToggles;
+    try { localStorage.setItem('morai:overlay-live2d', JSON.stringify(pet)); } catch {}
+  }
   if (!renderer) {
     renderer = installFloatingPet({
       getEnabled: () => builtins.has(options.skin) || pets.some(pet => pet.id === options.skin),
@@ -102,17 +125,21 @@ function renderPet() {
       getBehavior: overlayBehavior,
       getLive2dMotion: mood => mood === 'working' ? selectedMotion('working')
         : ['idle', 'sleeping'].includes(mood) ? selectedMotion('idle') : '',
-      onLive2dReady: () => {
+      onLive2dReady: id => {
+        if (id !== options.skin) return;
+        readySkin = id;
         renderer.setBehavior(overlayBehavior());
         if (lastState?.active && selectedMotion('working')) {
           renderer.resetMood();
           animateState(lastState);
         }
         playPendingReminder();
+        pendingControls.splice(0).forEach(window.moraiPetCommand);
       }
     });
     renderedSkin = options.skin;
   } else if (renderedSkin !== options.skin) {
+    readySkin = undefined;
     renderer.setCustomPets(pets);
     renderer.setSkin(options.skin);
     renderedSkin = options.skin;
@@ -121,7 +148,9 @@ function renderPet() {
   renderer.setSize(fitPet());
   renderer.setBehavior(overlayBehavior());
   renderer.syncVisibility();
-  const animations = JSON.stringify([options.skin, options.animation, options.motions]);
+  if (settingsChanged && live.savedToggles) renderer.syncLive2dToggles(live.savedToggles);
+  const animations = JSON.stringify([options.skin, options.animation, options.motions, pet?.moodBindings,
+    options.behavior?.workingAction, options.behavior?.workingTarget]);
   if (renderedAnimations !== animations) {
     renderedAnimations = animations;
     usingTaskAnimation = false;
@@ -184,6 +213,8 @@ async function applyOverlaySettings(next) {
   const skin = !next.skin || ['aria', 'mika', 'saki'].includes(next.skin) ? 'slime' : next.skin;
   const host = next.profile ? JSON.stringify(next.profile) : next.directOrigin || '';
   const hostChanged = currentHost !== host;
+  if (skin !== options.skin || next.profile?.hostId !== options.profile?.hostId ||
+      next.directOrigin !== options.directOrigin) pendingControls.length = 0;
   options = { ...next, skin };
   if (hostChanged) {
     notice('', '');
@@ -195,6 +226,8 @@ async function applyOverlaySettings(next) {
     currentHost = '';
     pets = pets.filter(pet => pet.id === skin && pet.kind === 'live2d');
     if (next.profile) {
+      // An existing model can keep responding while a different computer connects.
+      if (renderedSkin === skin && renderer) renderPet();
       try {
         const linked = await connectPetRelay(next.profile, next.identity);
         if (sequence !== update) { linked.close(); return; }
@@ -202,7 +235,10 @@ async function applyOverlaySettings(next) {
         window.fetch = linked.fetch;
         window.EventSource = linked.EventSource;
       } catch {
-        if (sequence === update) notice('offline', '等待电脑连接');
+        if (sequence === update) {
+          notice('offline', '等待电脑连接');
+          settingsRetry = setTimeout(() => void applyOverlaySettings(options), 5000);
+        }
         return;
       }
     }

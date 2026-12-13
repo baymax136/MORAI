@@ -270,7 +270,7 @@ async function workspaceImageUrl(link, workspace) {
   return path ? workspace.base + '/file?' + new URLSearchParams({ path }) : '';
 }
 
-function previewImage(image) {
+function previewImage(image, name) {
   if (!image.naturalWidth) return;
   const dialog = element('dialog', '', 'reply-image-preview');
   const close = iconButton('close', t('关闭'));
@@ -278,7 +278,23 @@ function previewImage(image) {
   full.alt = image.alt;
   full.src = image.currentSrc || image.src;
   dialog.setAttribute('aria-label', image.alt || t('查看原图'));
-  dialog.append(close, full);
+  const save = element('a', '下载图片', 'reply-image-save');
+  save.download = name || '图片.png';
+  save.href = full.src;
+  save.addEventListener('click', async event => {
+    event.stopPropagation();
+    if (!window.moraiFileSaver) return;
+    event.preventDefault();
+    try {
+      const { downloadWorkspaceFile } = await import('./workspace-files.js');
+      const response = await fetch(full.src);
+      if (!response.ok) throw Error();
+      await downloadWorkspaceFile(full.src, save.download, message => {
+        save.textContent = message || '下载图片';
+      }, await response.blob());
+    } catch { save.textContent = '保存失败，点此重试'; }
+  });
+  dialog.append(close, save, full);
   dialog.addEventListener('click', event => {
     if (event.target !== full) dialog.close();
   });
@@ -304,7 +320,7 @@ function renderReplyImage(source, workspace) {
       wrapper.rel = 'noopener noreferrer';
     } else {
       wrapper.type = 'button';
-      wrapper.addEventListener('click', () => previewImage(img));
+      wrapper.addEventListener('click', () => previewImage(img, local?.path.split('/').at(-1)));
     }
     wrapper.title = t('查看原图');
     wrapper.append(img);
