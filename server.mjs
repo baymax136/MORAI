@@ -15,6 +15,7 @@ import { answerPayload, pendingQuestions, questionReplyView } from './lib/questi
 import { appendDesktopMessages, approvalDecision, commandDetail, hasUserMessage, loadedReplyItem, mergeSavedTurns, pendingApprovals, projectTurns, questionGroups, recordedTurnStatuses, threadRunning, threadSettings, transcript } from './lib/transcript.mjs';
 import { followUpContext, generateFollowUps } from './lib/follow-up.mjs';
 import { remainingQuota } from './lib/rate-limits.mjs';
+import { highlightAssets } from './lib/highlight-assets.mjs';
 import { replyItemPage, toolMedia } from './lib/reply-content.mjs';
 import { bridgeConfig, hasLocalIpv6, loadConfig, managementGrant, managementSession, writeConfig } from './lib/bridge-config.mjs';
 import { webAccess, longSession, matchesCode, pairingLink, sessionCookie } from './lib/web-access.mjs';
@@ -632,7 +633,7 @@ const staticFiles = new Map([
   ['/vendor/html2canvas-pro.js', './node_modules/html2canvas-pro/dist/html2canvas-pro.esm.js', 'text/javascript'],
   ['/vendor/jsqr.js', import.meta.resolve('jsqr'), 'text/javascript'],
   ['/vendor/highlight.js', './node_modules/@highlightjs/cdn-assets/es/highlight.min.js', 'text/javascript'],
-  ['/vendor/highlight-powershell.js', './node_modules/@highlightjs/cdn-assets/es/languages/powershell.min.js', 'text/javascript'],
+  ...highlightAssets.map(([route, file]) => [route, file, 'text/javascript']),
   ['/vendor/katex/katex.mjs', new URL('katex.mjs', katexRoot), 'text/javascript'],
   ['/vendor/katex/katex.css', new URL('katex.min.css', katexRoot), 'text/css'],
   ...readdirSync(new URL('fonts/', katexRoot)).filter(name => name.endsWith('.woff2'))

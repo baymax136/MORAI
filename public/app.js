@@ -153,6 +153,7 @@ let searchNavigation;
 let threads = [];
 let workspaces = [];
 let threadsReadAt = 0;
+let pinRevision = 0;
 let sidebarBrowser;
 let hasChatgptSidebar = false;
 let conversationMode = 'codex';
@@ -2142,6 +2143,7 @@ async function openCapabilities() {
   } catch (error) { status.textContent = error.message; }
 }
 
+let closeSubmittedRequest;
 async function nativeRequestSheet(thread, { title = `处理 ${agentLabel()} 请求`, token, panels } = {}) {
   const content = showSheet(title);
   const body = element('div', '', 'native-request');
@@ -2150,7 +2152,8 @@ async function nativeRequestSheet(thread, { title = `处理 ${agentLabel()} 请�
   const refresh = sheetAction('refresh', '刷新状态', () => void load());
   content.append(status, body, refresh);
   sheet.scrollTop = 0;
-  const url = agentBase() + '/threads/' + thread + '/native-panels';
+  const base = agentBase();
+  const url = base + '/threads/' + thread + '/native-panels';
   let busy = false;
   let cancelled = false;
   function cancelCommand() {
@@ -2162,9 +2165,11 @@ async function nativeRequestSheet(thread, { title = `处理 ${agentLabel()} 请�
     cancelled = true;
     if (!busy) cancelCommand();
   };
-  const current = () => sheet.open && body.isConnected && conversationMode === 'codex' && selected === thread;
-  async function load(operation = {}) {
+  else dismissSheetContent = () => { closeSubmittedRequest = undefined; };
+  const current = () => sheet.open && body.isConnected && conversationMode === 'codex' && selected === thread && agentBase() === base;
+  async function load(operation = {}, submitting = false) {
     if (busy || !current()) return;
+    closeSubmittedRequest = undefined;
     busy = true;
     const inputs = body.querySelectorAll(':is(button, input, select, textarea):enabled');
     for (const control of inputs) control.disabled = true;
@@ -2172,8 +2177,29 @@ async function nativeRequestSheet(thread, { title = `处理 ${agentLabel()} 请�
     status.hidden = false;
     status.textContent = '正在与 Codex 同步…';
     try {
-      const result = await api(url, { token, ...operation });
-      if (current()) render(result.panels, operation);
+      let { panels: rows } = await api(url, { token, ...operation });
+      if (!current()) return;
+      // The desktop sometimes returns the question once more while dismissing it.
+      // Read its status again without ever replaying the click.
+      if (!token && submitting && rows.some(row => row.key === operation.panel)) {
+        closeSubmittedRequest = () => { if (current()) sheet.close(); };
+        if (state?.connection === 'live' && state.otherRequests === 0) return closeSubmittedRequest();
+        for (const delay of [200, 450, 900]) {
+          await new Promise(resolve => setTimeout(resolve, delay));
+          if (!current()) return;
+          ({ panels: rows } = await api(url, {}));
+          if (!current()) return;
+          if (!rows.some(row => row.key === operation.panel)) {
+            closeSubmittedRequest = undefined;
+            break;
+          }
+        }
+      }
+      if (!token && !rows.length && body.childElementCount && operation.operation !== 'fill') {
+        sheet.close();
+        return;
+      }
+      render(rows, operation);
     } catch (error) {
       if (current()) status.textContent = error.message;
     } finally {
@@ -2215,7 +2241,8 @@ async function nativeRequestSheet(thread, { title = `处理 ${agentLabel()} 请�
         button.addEventListener('click', () => {
           if (!token && /^(?:allow|approve|always allow|accept|implement|允许|批准|始终允许|实施|执行)/i.test(label) &&
               !window.confirm('确认「' + label + '」？')) return;
-          void load({ operation: 'click', panel: panel.key, control: control.key });
+          const submitting = !control.option && /^(?:发送|提交(?:答案)?|跳过|send|submit(?: answer)?|skip)$/i.test(label);
+          void load({ operation: 'click', panel: panel.key, control: control.key }, submitting);
         });
         (control.option ? options : actions).append(button);
       }
@@ -2293,7 +2320,7 @@ function pickerMenu(title, glyph, label, value, back, { pinAction, deleteAction,
   const feedback = element('p', '', 'subtext');
   if (rename) content.append(sheetAction('edit', '重命名', rename));
   if (handoff) content.append(sheetAction('handoff', '交给另一个助手', handoff));
-  if (pinAction) content.append(sheetAction('pin', pinAction.label, pinAction.run));
+  if (pinAction) content.append(sheetAction('pin', pinAction.label, event => pinAction.run(event, feedback)));
   content.append(sheetAction(glyph, label, async () => {
     try {
       await copyText(value);
@@ -2479,20 +2506,25 @@ function threadRow(row, onSelect, back, pinnedShortcut = false) {
       handoff: () => void openThreadMenuHandoff(row, back),
       pinAction: {
         label: row.pinned ? '取消置顶' : '置顶',
-        run: async event => {
+        run: async (event, feedback) => {
           const action = event.currentTarget;
           const agent = activeAgent;
+          const pinned = !row.pinned;
           action.disabled = true;
+          feedback.textContent = '';
           try {
-            const result = await api(agentBase(agent) + '/threads/' + row.id + '/pin', { pinned: !row.pinned });
+            const result = await api(agentBase(agent) + '/threads/' + row.id + '/pin', { pinned });
             if (agent !== activeAgent) return;
-            applyThreadList(result);
+            if (!result.ok || result.pinned !== pinned || !Array.isArray(result.threads)) throw new Error('置顶状态未保存，请刷新后重试。');
+            pinRevision++;
+            applyThreadList(result, { id: row.id, pinned });
             if (!action.isConnected || !sheet.open) return;
             if (wideLayout.matches) sheet.close();
             else back();
           } catch (error) {
             action.disabled = false;
-            showFeedback(error.message, true);
+            if (action.isConnected && sheet.open) feedback.textContent = error.message;
+            else if (agent === activeAgent && error.name !== 'AbortError') showFeedback(error.message, true);
           }
         }
       },
@@ -5189,6 +5221,7 @@ function render(next) {
   updateActivation();
   if (readable) drawHistory(next, { allowAutoSpeak: true });
   updateSession();
+  if (live && next.otherRequests === 0) closeSubmittedRequest?.();
   renderApprovals(live ? next.approvals : [], live ? next.otherRequests : 0, live ? next.approvalResult : undefined);
   renderQuestions(selected, live ? next.questions ?? [] : []);
   renderTaskPanels(selected, next);
@@ -5654,19 +5687,45 @@ function requirePairing(message) {
 
 async function loadThreads({ includeDesktopSelection = false } = {}) {
   const agent = activeAgent;
+  const revision = pinRevision;
   const result = await api(agentBase(agent) + '/threads' + (includeDesktopSelection ? '?selection=1' : ''));
-  if (agent !== activeAgent) return;
+  if (agent !== activeAgent || revision !== pinRevision) return;
   applyThreadList(result);
   return result.desktopThreadId;
 }
 
-function applyThreadList(result) {
+// Older hosts acknowledge unpinning but merge Codex's native pins back into the same response.
+// Only keep a browser override when that conflict actually occurs, scoped to the computer and account.
+function reconcileThreadPins(rows, change) {
+  if (!machine?.id || (activeAgent !== 'codex' && agentInfo()?.client !== 'codex')) return rows;
+  const key = 'unpin-fallback:' + machine.id + ':' + activeAgent;
+  let saved;
+  try { saved = JSON.parse(preference(key, '[]')); } catch {}
+  const unpinned = new Set(Array.isArray(saved) ? saved : []);
+  const before = unpinned.size;
+  if (change) {
+    if (!change.pinned && rows.some(row => row.id === change.id && row.pinned)) unpinned.add(change.id);
+    else unpinned.delete(change.id);
+  }
+  if (unpinned.size) {
+    for (const row of rows) if (row.pinned === false) unpinned.delete(row.id);
+  }
+  if (unpinned.size !== before || change && before) {
+    if (unpinned.size) savePreference(key, JSON.stringify([...unpinned]));
+    else removePreference(key);
+  }
+  if (!unpinned.size) return rows;
+  return rows.map(row => unpinned.has(row.id) ? { ...row, pinned: false } : row)
+    .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+}
+
+function applyThreadList(result, pinChange) {
   if (result.machine) {
     machine = result.machine;
     machines.remember(machine);
     syncModeButtons();
   }
-  threads = result.threads;
+  threads = reconcileThreadPins(result.threads, pinChange);
   workspaces = result.workspaces;
   let initialized = false;
   for (const row of threads) {

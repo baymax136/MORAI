@@ -2,6 +2,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } fro
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadL2dVendorAssets } from '../lib/pet-store.mjs';
+import { highlightAssets } from '../lib/highlight-assets.mjs';
 
 const HERE = resolve(fileURLToPath(new URL('.', import.meta.url)));
 const REPO_ROOT = resolve(HERE, '..');
@@ -29,7 +30,7 @@ const vendorFiles = [
   [join(REPO_ROOT, 'node_modules', 'html2canvas-pro', 'dist', 'html2canvas-pro.esm.js'), join(OUT_DIR, 'vendor', 'html2canvas-pro.js')],
   [join(REPO_ROOT, 'node_modules', 'jsqr', 'dist', 'jsQR.js'), join(OUT_DIR, 'vendor', 'jsqr.js')],
   [join(REPO_ROOT, 'node_modules', '@highlightjs', 'cdn-assets', 'es', 'highlight.min.js'), join(OUT_DIR, 'vendor', 'highlight.js')],
-  [join(REPO_ROOT, 'node_modules', '@highlightjs', 'cdn-assets', 'es', 'languages', 'powershell.min.js'), join(OUT_DIR, 'vendor', 'highlight-powershell.js')],
+  ...highlightAssets.map(([route, file]) => [join(REPO_ROOT, file), join(OUT_DIR, route)]),
   [join(REPO_ROOT, 'node_modules', 'katex', 'dist', 'katex.mjs'), join(OUT_DIR, 'vendor', 'katex', 'katex.mjs')],
   [join(REPO_ROOT, 'node_modules', 'katex', 'dist', 'katex.min.css'), join(OUT_DIR, 'vendor', 'katex', 'katex.css')]
 ];
@@ -54,10 +55,11 @@ if (existsSync(fileURLToPath(l2dEntry))) {
   writeFileSync(join(OUT_DIR, 'vendor', 'l2d-cubism2.js'), l2dAssets.cubism2Bytes);
 }
 
-// 4. Copy tunnel-crypto.mjs into relay-server/lib for standalone Docker image builds
+// 4. Copy shared modules into relay-server/lib for standalone Docker image builds
 if (!android) {
   mkdirSync(join(HERE, 'lib'), { recursive: true });
   cpSync(join(REPO_ROOT, 'lib', 'tunnel-crypto.mjs'), join(HERE, 'lib', 'tunnel-crypto.mjs'));
+  cpSync(join(REPO_ROOT, 'lib', 'highlight-assets.mjs'), join(HERE, 'lib', 'highlight-assets.mjs'));
 }
 
 console.log(`已构建${android ? '安卓版' : '公网中继'}静态资源：${OUT_DIR}`);

@@ -15,6 +15,8 @@ const paths = {
   sidebar: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/>',
   computer: '<rect x="3" y="3" width="18" height="13" rx="2"/><path d="M8 21h8m-4-5v5"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  expand: '<path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/>',
+  shrink: '<path d="M4 9h5V4m6 0v5h5M9 20v-5H4m16 0h-5v5"/>',
   refresh: '<path d="M20 7v5h-5M4 17v-5h5m10.2-3a7.5 7.5 0 0 0-12.3-3L4 9m16 6-2.9 3A7.5 7.5 0 0 1 4.8 15"/>',
   search: '<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/>',
   shield: '<path d="M12 22s7-3.5 7-9V5l-7-3-7 3v8c0 5.5 7 9 7 9Zm0-15v5m0 4h.01"/>',

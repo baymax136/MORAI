@@ -151,6 +151,121 @@ test('desktop unpin closes the menu in place and mobile pin returns to its picke
   assert.deepEqual(changes, [false, true]);
 });
 
+test('five native Codex pins can be removed on a legacy host even when its sidebar reports them again', { skip: !chrome }, async t => {
+  const threads = Array.from({ length: 5 }, (_, i) => ({ id: 'native-' + i, title: '会话 ' + i, pinned: true }));
+  let machine = 'legacy';
+  let fail = true;
+  const server = createServer(async (req, res) => {
+    const { pathname } = new URL(req.url, 'http://127.0.0.1');
+    const data = (value, status = 200) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+    if (pathname === '/api/threads') return data({ threads, workspaces: [], machine: { id: machine } });
+    if (pathname.endsWith('/pin') && req.method === 'POST') {
+      if (fail) return data({ error: '置顶保存失败' }, 500);
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      // Legacy MORAI merges pinned=true from Codex after successfully saving pinned=false.
+      return data({ ok: true, pinned: JSON.parse(body).pinned, threads, workspaces: [] });
+    }
+    if (pathname.endsWith('/stream')) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      return res.write('event: state\ndata: {"connection":"live","items":[],"turns":[]}\n\n');
+    }
+    if (pathname.startsWith('/api/')) return data({});
+    return serveFrontend(pathname, res);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  page.setDefaultTimeout(5000);
+  await page.goto('http://127.0.0.1:' + server.address().port + '/?thread=native-0');
+  await page.locator('#sidebar-tab-recent').click();
+  const pins = page.locator('#sidebar-results [data-nav-key^="pinned-"]');
+  const unpin = page.getByRole('button', { name: '取消置顶', exact: true });
+  const options = i => page.getByRole('button', { name: '会话 ' + i + ' 的选项', exact: true });
+  await options(0).click();
+  await unpin.click();
+  await page.locator('#sheet').getByText('置顶保存失败').waitFor();
+  assert.equal(await pins.count(), 5);
+  fail = false;
+  for (let i = 0; i < 5; i++) {
+    if (i) await options(i).click();
+    await unpin.click();
+    await page.locator('#sheet').waitFor({ state: 'hidden' });
+    assert.equal(await pins.count(), 4 - i);
+  }
+  await page.reload();
+  await options(1).waitFor();
+  assert.equal(await pins.count(), 0);
+  await options(1).click();
+  await page.getByRole('button', { name: '置顶', exact: true }).click();
+  await page.locator('#sheet').waitFor({ state: 'hidden' });
+  assert.equal(await pins.count(), 1);
+  machine = 'another-computer';
+  await page.reload();
+  await options(1).waitFor();
+  assert.equal(await pins.count(), 5);
+});
+
+test('Codex request sheet stays open for choices, errors and follow-ups, then closes after submission', { skip: !chrome }, async t => {
+  const machine = { id: 'test', capabilities: { remoteControl: true } };
+  let question = 1, selected = false, sends = 0;
+  const server = createServer(async (req, res) => {
+    const { pathname } = new URL(req.url, 'http://127.0.0.1');
+    const data = (value, status = 200) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+    if (pathname === '/api/machine') return data(machine);
+    if (pathname === '/api/threads') return data({ threads: [{ id: 't', title: '测试' }], workspaces: [], machine });
+    if (pathname.endsWith('/stream')) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      return res.write('event: state\ndata: {"connection":"live","cdp":true,"items":[],"turns":[],"approvals":[],"otherRequests":1}\n\n');
+    }
+    if (pathname.endsWith('/native-panels')) {
+      let raw = '';
+      for await (const chunk of req) raw += chunk;
+      const { control } = JSON.parse(raw);
+      if (control === 'choice') selected = true;
+      if (control === 'send') {
+        sends++;
+        if (sends === 1) return data({ error: '发送失败，请重试。' }, 409);
+        if (sends === 2) { question++; selected = false; }
+      }
+      // A desktop transition can leave the old panel visible for one more snapshot.
+      if (sends === 3 && !control) return data({ panels: [] });
+      return data({ panels: [{
+        key: 'panel-' + question, heading: '第 ' + question + ' 题', question: true, fields: [],
+        controls: [{ key: 'choice', number: 1, title: '示例选项', checked: selected },
+          { key: 'send', title: '发送', disabled: !selected }]
+      }] });
+    }
+    if (pathname.startsWith('/api/')) return data({});
+    return serveFrontend(pathname, res);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
+  page.setDefaultTimeout(5000);
+  await page.goto('http://127.0.0.1:' + server.address().port + '/?thread=t');
+  const sheet = page.locator('#sheet');
+  const send = sheet.getByRole('button', { name: '发送', exact: true });
+  const choice = sheet.getByText('示例选项');
+  await page.getByRole('button', { name: '处理 Codex 请求' }).click();
+  await choice.click();
+  await send.click();
+  await sheet.getByText('发送失败，请重试。').waitFor();
+  assert.equal(await sheet.locator('.native-request-option').getAttribute('aria-pressed'), 'true');
+  await send.click();
+  await sheet.getByText('第 2 题').waitFor();
+  await choice.click();
+  await send.click();
+  await sheet.waitFor({ state: 'hidden' });
+  assert.equal(sends, 3);
+});
+
 test('Kimi quota offers login and refresh instead of hiding when authorization expires', { skip: !chrome }, async t => {
   const machine = { id: 'fixture', name: 'Fixture', agents: [
     { id: 'kimi', client: 'kimi', label: 'Kimi Code', capabilities: { quota: true } }

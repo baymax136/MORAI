@@ -5,6 +5,7 @@ import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { WebSocket, WebSocketServer } from 'ws';
+import { highlightAssets } from '../lib/highlight-assets.mjs';
 import {
   computeKeyFingerprint,
   computeRelayHostAuthProof,
@@ -195,7 +196,7 @@ function loadStaticAssets(staticDir) {
       ['/vendor/dompurify.js', join(REPO_ROOT, 'node_modules', 'dompurify', 'dist', 'purify.es.mjs')],
       ['/vendor/jsqr.js', join(REPO_ROOT, 'node_modules', 'jsqr', 'dist', 'jsQR.js')],
       ['/vendor/highlight.js', join(REPO_ROOT, 'node_modules', '@highlightjs', 'cdn-assets', 'es', 'highlight.min.js')],
-      ['/vendor/highlight-powershell.js', join(REPO_ROOT, 'node_modules', '@highlightjs', 'cdn-assets', 'es', 'languages', 'powershell.min.js')],
+      ...highlightAssets.map(([route, file]) => [route, join(REPO_ROOT, file)]),
       ['/vendor/katex/katex.mjs', join(REPO_ROOT, 'node_modules', 'katex', 'dist', 'katex.mjs')],
       ['/vendor/katex/katex.css', join(REPO_ROOT, 'node_modules', 'katex', 'dist', 'katex.min.css')]
     ];

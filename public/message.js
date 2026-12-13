@@ -62,7 +62,7 @@ DOMPurify.addHook('beforeSanitizeAttributes', node => {
   }
 });
 let highlighter;
-let powershell;
+const extraGrammars = new Set(['powershell', 'dockerfile', 'dos', 'dart', 'gradle', 'latex', 'properties', 'protobuf', 'scala']);
 
 export function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -120,16 +120,25 @@ function copyButton(readText) {
 function codeBlock(pre, previous) {
   const original = pre.firstElementChild;
   const source = (original?.textContent ?? pre.textContent).replace(/\n$/, '');
-  const language = original?.className?.match(/(?:^|\s)language-([\w+-]+)/)?.[1] || '纯文本';
+  const language = original?.className?.match(/(?:^|\s)language-([\w+-]+)/)?.[1];
+  return renderCodeBlock(pre, { source, language, previous });
+}
+
+// File previews use raw source so that HTML, Markdown fences and the final newline stay intact.
+export function renderCodeBlock(pre, { source, language, previous, file = false, wrap = false }) {
   const block = element('div', '', 'code-block');
   const toolbar = element('div', '', 'code-toolbar');
   const actions = element('div', '', 'code-actions');
-  pre.dataset.numbered = previous?.dataset.numbered ?? 'true';
-  pre.dataset.wrap = previous?.dataset.wrap ?? 'false';
+  const label = element('span', language || '纯文本');
+  // A file can contain hundreds of thousands of short lines. Keep those previews as one text node.
+  const plain = file && source.split('\n', 5001).length > 5000;
+  pre.dataset.numbered = previous?.dataset.numbered ?? String(!plain);
+  pre.dataset.wrap = previous?.dataset.wrap ?? String(wrap);
   for (const [flag, glyph, on, off] of [
     ['numbered', 'number', '显示行号', '隐藏行号'],
     ['wrap', 'wrap', '开启自动换行', '关闭自动换行']
   ]) {
+    if (plain && flag === 'numbered') continue;
     const enabled = pre.dataset[flag] === 'true';
     const button = iconButton(glyph, enabled ? off : on);
     button.setAttribute('aria-pressed', enabled);
@@ -143,23 +152,26 @@ function codeBlock(pre, previous) {
     actions.append(button);
   }
   actions.append(copyButton(() => source));
-  toolbar.append(element('span', language), actions);
-  const code = setCodeLines(pre, source);
+  toolbar.append(label, actions);
+  const code = plain ? element('code', source) : setCodeLines(pre, source);
+  if (plain) pre.replaceChildren(code);
   pre.replaceWith(block);
   block.append(toolbar, pre);
   if (previous) {
     const scroll = previous.scrollLeft;
     queueMicrotask(() => { pre.scrollLeft = scroll; });
   }
-  if (language !== '纯文本') {
+  if (language && !plain && (!file || source.length <= 128 * 1024)) {
     highlighter ??= import('/vendor/highlight.js').then(module => module.default);
     return highlighter.then(async engine => {
-      if (['powershell', 'ps1', 'pwsh', 'ps'].includes(language.toLowerCase()) && !engine.getLanguage('powershell')) {
-        powershell ??= import('/vendor/highlight-powershell.js').then(module => engine.registerLanguage('powershell', module.default));
-        await powershell;
+      const syntax = /^(?:ps1|pwsh|ps)$/i.test(language) ? 'powershell' : language.toLowerCase();
+      if (!engine.getLanguage(syntax) && extraGrammars.has(syntax)) {
+        const grammar = await import('/vendor/highlight-' + syntax + '.js');
+        if (!engine.getLanguage(syntax)) engine.registerLanguage(syntax, grammar.default);
       }
-      const syntax = language.toLowerCase() === 'pwsh' ? 'powershell' : language;
-      if (!code.isConnected || !engine.getLanguage(syntax)) return;
+      const grammar = engine.getLanguage(syntax);
+      if (!code.isConnected || !grammar) return;
+      if (file) label.textContent = grammar.name || language;
       const value = engine.highlight(source, { language: syntax, ignoreIllegals: true }).value;
       const tokens = DOMPurify.sanitize(value, { RETURN_DOM_FRAGMENT: true, ALLOWED_TAGS: ['span'], ALLOWED_ATTR: ['class'] });
       let line = 0;

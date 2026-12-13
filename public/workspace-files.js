@@ -1,6 +1,6 @@
-import { canPreview, previewScope, renderPreview } from './workspace-preview.js';
-import { copyText, element, renderMarkdown } from './message.js';
-import { icon } from './icons.js';
+import { canPreview, previewScope, renderPreview, setupPreviewDrawer } from './workspace-preview.js';
+import { copyText, element } from './message.js';
+import { icon, iconButton } from './icons.js';
 import { localizeError } from './error-text.js';
 import { parseWorkspaceLink, workspaceLinkRelative } from './workspace-link.js?v=2';
 import { fetchWorkspaceDownload } from './workspace-download.js';
@@ -199,28 +199,53 @@ function openFilePreview({ base, path, api, current, panel, back }) {
   const name = path.split('/').at(-1);
   const url = base + '/file?' + new URLSearchParams({ path });
   const dialog = panel ? null : element('dialog', '', 'workspace-preview-dialog');
-  const root = panel || dialog;
+  const root = panel || element('div', '', 'workspace-file-preview');
   const bar = element('div', '', 'workspace-preview-bar');
-  const close = element('button', panel ? '← 返回列表' : '关闭', 'action-button');
+  const title = element('h3', '', 'workspace-preview-title');
+  title.setAttribute('data-no-ui-i18n', '');
+  title.append(icon('file'), element('span', name));
+  title.title = path;
+  const expand = iconButton('expand', '');
+  expand.append(icon('shrink'));
+  const close = element('button', panel ? '返回列表' : '关闭', 'action-button');
+  close.autofocus = true;
   const copy = element('button', '复制路径', 'action-button');
   const download = element('button', '下载文件', 'action-button primary');
   for (const button of [close, copy, download]) button.type = 'button';
-  const meta = element('p', path, 'subtext workspace-preview-path');
-  const status = element('p', '', 'subtext');
+  const meta = element('div', '', 'workspace-preview-path');
+  meta.setAttribute('data-no-ui-i18n', '');
+  const folder = element('span', path.slice(0, -name.length));
+  folder.title = path;
+  const size = element('span');
+  meta.append(folder, size);
+  const status = element('div', '', 'subtext workspace-preview-status');
   status.setAttribute('role', 'status');
   status.hidden = true;
   const box = element('div', '正在读取文件…', 'workspace-preview-content');
-  bar.append(close, copy, download);
-  root.replaceChildren(bar, meta, status, box);
+  const actions = element('div', '', 'workspace-preview-actions');
+  const controls = element('div', '', 'workspace-preview-controls');
+  actions.append(copy, download);
+  controls.append(expand, close);
+  bar.append(title, meta, actions, controls);
+  root.replaceChildren(bar, status, box);
   if (dialog) {
+    dialog.append(root);
     dialog.setAttribute('aria-label', '文件预览 ' + name);
     dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
     dialog.addEventListener('close', () => dialog.remove(), { once: true });
     document.body.append(dialog);
-    dialog.showModal();
   }
   const scope = previewScope(root);
   const signal = scope.signal;
+  setupPreviewDrawer(root, expand, signal);
+  if (dialog) dialog.showModal();
+  else {
+    close.focus({ preventScroll: true });
+    root.closest('dialog')?.addEventListener('cancel', event => {
+      event.preventDefault();
+      close.click();
+    }, { signal });
+  }
   let cached;
   signal.addEventListener('abort', () => { cached = undefined; }, { once: true });
   close.onclick = () => {
@@ -244,7 +269,7 @@ function openFilePreview({ base, path, api, current, panel, back }) {
       const data = await api(url + '&preview=1');
       if (signal.aborted) return;
       if (current && !current()) { dialog?.close(); return; }
-      meta.textContent = path + ' · ' + formatBytes(data.size) + (data.truncated ? '（仅预览前 256 KB）' : '');
+      size.textContent = formatBytes(data.size) + (data.truncated ? '（仅前 256 KB）' : '');
       box.replaceChildren();
       await renderPreview(box, { ...data, name }, url, signal, value => { cached = value; });
     } catch (err) {
@@ -402,6 +427,8 @@ export function openWorkspaceFilesSheet({ showSheet, api, agentBase, threadId, d
 
   let activePreview;
   function openPreview(relPath) {
+    clearTimeout(searchTimer);
+    const previousFocus = document.activeElement;
     activePreview?.abort();
     previewWrap.hidden = false;
     listWrap.hidden = crumbs.hidden = controls.hidden = true;
@@ -417,6 +444,7 @@ export function openWorkspaceFilesSheet({ showSheet, api, agentBase, threadId, d
         listWrap.hidden = false;
         status.textContent = previous;
         syncTabs();
+        previousFocus?.focus({ preventScroll: true });
       }
     });
   }

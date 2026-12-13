@@ -6,6 +6,7 @@ COPY relay-server/package.json ./relay-server/package.json
 RUN cd /app/relay-server && npm install --omit=dev
 
 COPY lib/tunnel-crypto.mjs ./lib/tunnel-crypto.mjs
+COPY lib/highlight-assets.mjs ./lib/highlight-assets.mjs
 COPY relay-server/auth-store.mjs ./relay-server/auth-store.mjs
 COPY relay-server/portal.html ./relay-server/portal.html
 COPY relay-server/admin.html ./relay-server/admin.html
