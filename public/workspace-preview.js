@@ -168,7 +168,7 @@ export function previewScope(box) {
   return controller;
 }
 
-export async function renderPreview(box, data, url, signal, cache) {
+export async function renderPreview(box, data, url, signal, cache, onProgress) {
   const ext = data.name.split('.').pop().toLowerCase();
   const spreadsheet = /^(xlsx?|xlsm|xlsb|ods)$/.test(ext);
   const video = /^(mp4|webm|m4v|mov|ogv|mkv)$/.test(ext);
@@ -185,7 +185,8 @@ export async function renderPreview(box, data, url, signal, cache) {
       }
       const progress = element('p', '正在加载预览…', 'subtext');
       box.append(progress);
-      const response = await fetchWorkspaceDownload(url, signal);
+      onProgress?.(0, data.size);
+      const response = await fetchWorkspaceDownload(url, signal, undefined, onProgress);
       if (Number(response.headers.get('content-length')) > limit * 1024 ** 2) {
         await response.body.cancel();
         throw Error('文件过大，请下载后查看。');

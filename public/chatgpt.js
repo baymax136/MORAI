@@ -51,6 +51,7 @@ export function installChatgpt({
   api,
   request,
   showSheet,
+  openFollowUps,
   closeSheet,
   buildModeSwitch,
   openSettings,
@@ -90,6 +91,7 @@ export function installChatgpt({
   const voiceLabel = byId('chatgpt-voice-label');
   const polishButton = byId('chatgpt-polish');
   const newChip = byId('chatgpt-new-chip');
+  const followUps = byId('chatgpt-follow-ups');
   const regenChip = byId('chatgpt-regen-chip');
   const exportChip = byId('chatgpt-export-chip');
   const frame = byId('chatgpt-welcome');
@@ -192,6 +194,28 @@ export function installChatgpt({
     attachmentsBox.hidden = !files.length;
   }
 
+  function canRecommend() {
+    return openFollowUps && visible && selected && !input.disabled && !input.value && !posting && !uploadingFiles &&
+      view?.messages?.some(row => ['user', 'assistant'].includes(row.role) && row.text?.trim());
+  }
+
+  followUps?.addEventListener('click', () => {
+    if (!canRecommend()) return;
+    const id = selected;
+    const token = version;
+    openFollowUps({
+      path: chatPath + '/' + encodeURIComponent(id) + '/follow-ups',
+      external: true,
+      current: () => token === version && selected === id && canRecommend(),
+      fill: text => {
+        input.value = text;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.focus({ preventScroll: true });
+        input.setSelectionRange(text.length, text.length);
+      }
+    });
+  });
+
   function render() {
     const ready = state === 'ready';
     const busy = Boolean(view?.active);
@@ -227,6 +251,7 @@ export function installChatgpt({
     }
     importButton.hidden = !view?.messages.length || !canImport();
 
+    if (followUps) followUps.hidden = !canRecommend();
     if (newChip) newChip.hidden = !selected;
     if (regenChip) regenChip.hidden = !selected || busy || !view?.canRegenerate;
     if (exportChip) exportChip.hidden = !view?.messages?.length;
@@ -287,7 +312,10 @@ export function installChatgpt({
 
   function beginPolling(wait = 0) {
     clearTimeout(timer);
-    if (visible && !document.hidden && state === 'ready' && selected) timer = setTimeout(read, wait);
+    const background = document.hidden && tts?.canSpeakInBackground?.();
+    if (visible && (!document.hidden || background) && state === 'ready' && selected) {
+      timer = setTimeout(read, background ? Math.max(wait, 2000) : wait);
+    }
   }
 
   function checkLogin() {

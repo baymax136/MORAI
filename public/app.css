@@ -604,7 +604,8 @@ dialog.reply-image-preview { width: fit-content; max-width: calc(100% - 20px); m
 .dock { grid-area: 3 / 1; background: var(--page); padding: 3px max(12px, env(safe-area-inset-right)) max(24px, var(--shell-safe-bottom)) max(12px, env(safe-area-inset-left)); }
 .dock-inner { max-width: var(--column); margin: 0 auto; position: relative; }
 .latest { position: absolute; right: 3px; bottom: 100%; z-index: 1; margin-bottom: 6px; border: 1px solid var(--line); background: var(--page); border-radius: 50%; box-shadow: var(--shadow); }
-.quick-tools { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 5px 13px; }
+.quick-tools { display: flex; gap: 6px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; margin: 0 0 5px 13px; }
+.quick-tools > * { flex: none; white-space: nowrap; }
 .quick-tools:not(:has(> :not([hidden]))) { display: none; }
 .plan-mode-indicator { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 2px 9px; border-radius: 16px; background: var(--blue-soft); color: var(--blue-text); font-size: 12px; }
 .plan-mode-indicator svg, .goal-indicator svg { width: 15px; height: 15px; vertical-align: middle; }
@@ -616,14 +617,6 @@ dialog.reply-image-preview { width: fit-content; max-width: calc(100% - 20px); m
 .goal-indicator[data-status="active"] #goal-indicator-status { color: var(--blue-text); }
 .goal-indicator[data-status="complete"] #goal-indicator-status { color: var(--good); }
 .goal-indicator-objective { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
-.draft-suggestion { display: flex; align-items: center; margin: 0 2px 6px; padding-inline-end: 4px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); }
-.draft-suggestion-apply { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: 1; min-width: 0; min-height: 44px; padding: 6px 9px 6px 11px; border: 0; border-radius: 12px; background: transparent; text-align: start; }
-.draft-suggestion-apply:hover { background: var(--hover); }
-.draft-suggestion-copy { min-width: 0; line-height: 1.4; }
-.draft-suggestion-label { display: block; color: var(--muted); font-size: 11px; }
-.draft-suggestion-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: 13px; }
-.draft-suggestion-action { flex: none; color: var(--blue-text); font-size: 12px; }
-.follow-up-generate { margin: 0 0 5px 13px; }
 .follow-up-choices { display: grid; gap: 7px; }
 .follow-up-choice { min-height: 44px; padding: 9px 11px; text-align: start; line-height: 1.5; white-space: normal; }
 .chip { min-height: 28px; border: 0; border-radius: 16px; background: var(--surface); display: inline-flex; gap: 6px; align-items: center; padding: 2px 9px; font-size: 12px; white-space: nowrap; }
@@ -1340,7 +1333,18 @@ html:has(#sheet[open] .remote-control) { overscroll-behavior-y: none; }
 :root[data-theme=dark] .mcp-chip[data-state=warn] { color: #fbbf24; }
 
 /* Workspace Files & Artifacts */
-.workspace-files-panel { display: grid; gap: 10px; }
+.workspace-files-panel { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+dialog:has(.workspace-files-panel):not(:has(.workspace-file-preview:not([hidden]))) { width: min(720px, 100%); max-height: 92dvh; }
+.workspace-batch { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.workspace-batch .subtext { margin-right: auto; }
+.workspace-batch .action-button, .workspace-files-tabs .action-button { font-size: 12px; padding: 7px 10px; }
+.workspace-transfers:empty { display: none; }
+.workspace-transfers { max-height: 18dvh; overflow: auto; overflow-wrap: anywhere; }
+.workspace-transfer { display: grid; gap: 4px; padding: 7px 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.workspace-transfer progress { width: 100%; height: 7px; accent-color: var(--blue); }
+.workspace-file-preview .workspace-transfer { padding-inline: 14px; }
+.workspace-file-row.is-located { border-color: var(--blue); background: var(--blue-soft); }
+.workspace-file-row input[type=checkbox] { width: 19px; height: 19px; flex: none; accent-color: var(--blue); }
 .workspace-files-tabs { display: flex; gap: 8px; flex-wrap: wrap; }
 .workspace-files-controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .workspace-files-search { flex: 1 1 180px; min-width: 0; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
@@ -1348,7 +1352,7 @@ html:has(#sheet[open] .remote-control) { overscroll-behavior-y: none; }
 .workspace-breadcrumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 12px; }
 .crumb-btn { border: 0; background: var(--subtle); color: var(--blue-text); padding: 3px 8px; border-radius: 6px; cursor: pointer; font-size: 12px; }
 .crumb-sep { color: var(--soft); }
-.workspace-files-list { display: grid; gap: 6px; max-height: 52vh; overflow: auto; }
+.workspace-files-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; max-height: 52vh; overflow: auto; }
 .workspace-file-row { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid var(--thin-line); border-radius: 9px; background: var(--page); min-width: 0; }
 .workspace-file-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; border: 0; background: transparent; text-align: left; cursor: pointer; padding: 2px 0; color: var(--ink); }
 .workspace-file-main:disabled { opacity: 0.6; cursor: default; }
@@ -1397,7 +1401,7 @@ dialog:has(.workspace-file-preview[data-edge=bottom]:not([hidden])) { border-rad
 .workspace-preview-path { grid-area: path; color: var(--muted); font-size: 12px; }
 .workspace-preview-path span:empty { display: none; }
 .workspace-preview-path span:last-child { flex: none; }
-.workspace-preview-actions { grid-area: actions; }
+.workspace-preview-actions { grid-area: actions; flex-wrap: wrap; }
 .workspace-preview-controls { grid-area: controls; }
 .workspace-preview-controls .icon-button[aria-pressed=false] svg:last-child,
 .workspace-preview-controls .icon-button[aria-pressed=true] svg:first-child { display: none; }
@@ -1406,11 +1410,12 @@ dialog:has(.workspace-file-preview[data-edge=bottom]:not([hidden])) { border-rad
   flex: 1; display: flex; flex-direction: column; overflow: auto; min-width: 0; min-height: 0;
   overscroll-behavior: contain; padding: 14px 16px 14px 8px; overflow-wrap: anywhere;
 }
-@container (max-width: 540px) {
-  .workspace-preview-bar { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'title controls' 'path actions'; gap: 6px; padding: 4px 12px 10px; }
+@container (max-width: 820px) {
+  .workspace-preview-bar { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'title controls' 'path controls' 'actions actions'; gap: 6px; padding: 4px 12px 10px; }
   .workspace-preview-controls { justify-self: end; }
   .workspace-preview-content { padding: 10px; }
-  .workspace-preview-bar .action-button { padding-inline: 9px; }
+  .workspace-preview-bar .action-button { padding: 6px 8px; font-size: 12px; white-space: nowrap; }
+  .workspace-preview-actions { gap: 5px; }
 }
 .workspace-preview-content > .code-block {
   flex: 1; min-height: 0; display: flex; flex-direction: column; margin: 0; border-radius: 10px;

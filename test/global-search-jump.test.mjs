@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { chromium } from 'playwright-core';
 import { createKimiProvider } from '../lib/providers/kimi/index.mjs';
+import { createThreadReads } from '../lib/thread-reads.mjs';
 import { searchThreadTranscripts } from '../lib/thread-search.mjs';
 
 const chrome = [chromium.executablePath(),
@@ -589,4 +590,137 @@ test('search opens the matching line and navigates repeated hits across messages
   assert.equal(new URL(page.url()).searchParams.get('thread'), 'other');
   assert.equal(await handoff.getByRole('button', { name: '确认发送' }).isEnabled(), false);
   assert.deepEqual(pageErrors, []);
+});
+
+test('desktop subagent sheet preserves unread status until a phone opens the parent', { skip: !chrome }, async t => {
+  let now = 100;
+  const reads = createThreadReads(':memory:', () => now);
+  reads.decorate('codex', { threads: [] });
+  now = 200;
+  const server = createServer(async (req, res) => {
+    const { pathname } = new URL(req.url, 'http://127.0.0.1');
+    const data = value => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+    if (pathname === '/api/threads') return data(reads.decorate('codex', {
+      threads: [{ id: 'current', title: '当前会话' }, { id: 'older', title: '较早会话', resultAt: 150 }],
+      workspaces: [], machine: { id: 'fixture', capabilities: {} }
+    }));
+    if (pathname === '/api/threads/older/subagents') return data({ subagents: [{ id: 'child', title: '派生任务' }] });
+    if (pathname === '/api/threads/older/read' && req.method === 'POST') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      return data({ ok: reads.mark('codex', 'older', JSON.parse(body).resultAt) });
+    }
+    if (pathname.endsWith('/stream')) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.write('event: state\ndata: {"connection":"live","items":[],"turns":[]}\n\n');
+      return;
+    }
+    if (pathname.startsWith('/api/')) return data({});
+    return serveFrontend(pathname, res);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); reads.close(); });
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  t.after(() => browser.close());
+  const desktop = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const phone = await browser.newPage({ viewport: { width: 390, height: 710 }, hasTouch: true });
+  const url = `http://127.0.0.1:${server.address().port}/?thread=current`;
+  for (const page of [desktop, phone]) {
+    page.setDefaultTimeout(9500);
+    await page.goto(url);
+  }
+  await desktop.locator('#sidebar-tab-recent').click();
+  const dot = desktop.locator('#sidebar-results [data-state=unread]');
+  await dot.waitFor();
+  await desktop.getByRole('button', { name: '较早会话 的选项' }).click();
+  await desktop.getByRole('button', { name: '查看子代理', exact: true }).click();
+  await desktop.locator('.subagent-card').getByText('派生任务').waitFor();
+  await desktop.keyboard.press('Escape');
+  await phone.locator('#thread-trigger').click();
+  await phone.locator('#sheet [data-nav-key="thread-older"] [data-state=unread]').waitFor();
+  await phone.locator('#sheet [data-nav-key="thread-older"]').click();
+  await dot.waitFor({ state: 'detached' });
+  assert.equal(new URL(desktop.url()).searchParams.get('thread'), 'current');
+});
+
+test('follow-ups share the MCP row across agents and fill only the active composer', { skip: !chrome }, async t => {
+  const id = '11111111-2222-3333-4444-555555555551';
+  const agents = ['codex', 'codex-extra', 'kimi', 'antigravity'].map(id => ({
+    id, client: id.split('-')[0], label: id, capabilities: { followUps: true }
+  }));
+  const machine = { id: 'fixture', agents, capabilities: {} };
+  const messages = [{ id: 'answer', role: 'assistant', text: '已完成测试' }];
+  const calls = [];
+  const server = createServer(async (req, res) => {
+    const { pathname } = new URL(req.url, 'http://127.0.0.1');
+    const data = value => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+    if (pathname.endsWith('/threads')) return data({ threads: [{ id, title: '会话' }], workspaces: [], machine });
+    if (pathname.endsWith('/follow-ups')) {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      calls.push([pathname, JSON.parse(body)]);
+      return data({ suggestions: ['如何验证？'] });
+    }
+    if (pathname === '/api/chatgpt/chats') return data({ state: 'ready', source: 'desktop', chats: [{ id, title: '聊天' }] });
+    if (pathname === '/api/chatgpt/chats/' + id) return data({ ready: true, messages });
+    if (pathname.endsWith('/stream')) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      const view = { connection: 'live', threadId: id, approvals: [], otherRequests: 0,
+        suggestedReply: pathname.startsWith('/api/threads/') ? '原生建议' : undefined,
+        mcpServers: [{ name: 'sample', status: 'loaded' }],
+        turns: [{ id: 'turn', status: 'completed' }],
+        items: [{ id: 'answer', turnId: 'turn', kind: 'agentMessage', text: '已完成测试' }] };
+      res.write('event: state\ndata: ' + JSON.stringify(view) + '\n\n');
+      return;
+    }
+    if (pathname.startsWith('/api/')) return data({});
+    return serveFrontend(pathname, res);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(8500);
+  for (const agent of [...agents.map(row => row.id), 'chatgpt']) {
+    const chat = agent === 'chatgpt';
+    const query = chat ? 'mode=chatgpt&chat=' + id : 'agent=' + agent + '&thread=' + id;
+    await page.goto(`http://127.0.0.1:${server.address().port}/?${query}`);
+    const button = page.locator(chat ? '#chatgpt-follow-ups' : '#generate-follow-ups');
+    await button.waitFor();
+    for (const width of [1280, 375]) {
+      await page.setViewportSize({ width, height: 780 });
+      const next = page.locator(chat ? '#chatgpt-new-chip' : '#mcp-trigger');
+      const [a, b] = await Promise.all([button.boundingBox(), next.boundingBox()]);
+      assert.ok(a && b, agent + ' at ' + width);
+      assert.equal(a.y, b.y);
+      assert.ok(a.x + a.width <= b.x);
+    }
+    await button.click();
+    if (agent === 'codex') {
+      await page.locator('.follow-up-choice', { hasText: '原生建议' }).waitFor();
+      await page.keyboard.press('Escape');
+      await page.locator('#input').press('Tab');
+      assert.equal(await page.locator('#input').inputValue(), '原生建议');
+      await page.locator('#input').fill('');
+      await button.click();
+    }
+    await page.locator('.follow-up-choice').waitFor();
+    const base = chat ? '/api/chatgpt/chats' : agent === 'codex' ? '/api/threads' : '/api/agents/' + agent + '/threads';
+    assert.deepEqual(calls.at(-1), [base + '/' + id + '/follow-ups', {}]);
+    if (agent === 'kimi') {
+      await page.getByRole('button', { name: '用 Codex 生成', exact: true }).click();
+      await page.locator('#sheet .sheet-action').waitFor({ state: 'detached' });
+      await page.locator('#sheet [role=status]').filter({ hasText: '正在根据' }).waitFor({ state: 'detached' });
+      assert.equal(calls.at(-1)[1].useCodex, true);
+    }
+    await page.locator('.follow-up-choice').click();
+    assert.equal(await page.locator(chat ? '#chatgpt-input' : '#input').inputValue(), '如何验证？');
+    assert.equal(await button.isHidden(), true);
+  }
+  assert.deepEqual(errors, []);
 });

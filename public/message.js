@@ -332,7 +332,13 @@ function renderReplyImage(source, workspace) {
       wrapper.rel = 'noopener noreferrer';
     } else {
       wrapper.type = 'button';
-      wrapper.addEventListener('click', () => previewImage(img, local?.path.split('/').at(-1)));
+      wrapper.addEventListener('click', async () => {
+        if (local && workspace?.openFile) {
+          const url = await workspaceImageUrl(local, workspace).catch(() => '');
+          if (url) return workspace.openFile(new URL(url, location.href).searchParams.get('path'));
+        }
+        previewImage(img, local?.path.split('/').at(-1));
+      });
     }
     wrapper.title = t('查看原图');
     wrapper.append(img);

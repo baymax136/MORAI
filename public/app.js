@@ -18,6 +18,7 @@ import { createSendQueue, reconcileOptimisticRows } from './send-queue.js';
 import { localizeError, localizeErrorMessage } from './error-text.js';
 import { createUsageCircle, exhaustedQuotaInfo, formatQuotaCountdown } from './usage-circles.js';
 import { createTaskAlertMonitor, playNotificationTone, requestTaskNotificationPermission } from './notifications.js?v=local-notifications-1';
+import * as workspaceDownloads from './workspace-download.js';
 import { downloadWorkspaceLink, openWorkspaceFilesSheet } from './workspace-files.js?v=resume-1';
 import { openWebTerminalSheet } from './web-terminal.js';
 import { buildThreadMarkdown, downloadMarkdownFile, openShareCardSheet, openSubagentsSheet } from './share-export.js';
@@ -55,9 +56,6 @@ const approval = byId('approval');
 const renderQuestions = installQuestions(byId('questions'), (threadId, key, answers) =>
   api(agentBase() + '/threads/' + threadId + '/answer', { key, answers }));
 const input = byId('input');
-const draftSuggestion = byId('draft-suggestion');
-const draftSuggestionText = byId('draft-suggestion-text');
-const applyDraftSuggestion = byId('apply-draft-suggestion');
 const generateFollowUps = byId('generate-follow-ups');
 const send = byId('send');
 const composer = byId('composer');
@@ -308,8 +306,8 @@ function syncPreferences() {
 syncPreferences();
 dark.addEventListener('change', syncPreferences);
 
-async function api(path, body, { signal } = {}) {
-  return request(path, body === undefined ? { signal } : {
+async function api(path, body, { signal, onProgress } = {}) {
+  return request(path, body === undefined ? { signal, onProgress } : {
     signal,
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
   });
@@ -320,6 +318,10 @@ async function request(path, options) {
   let response;
   try {
     response = await fetch(path, options);
+    // 旧版 Android 直连会从 APK 加载下载模块。
+    if (options?.onProgress && workspaceDownloads.trackResponse) {
+      response = workspaceDownloads.trackResponse(response, options.onProgress);
+    }
   } catch (error) {
     throw Object.assign(new Error(localizeError(error, '网络连接失败，请检查网络或确认服务正在运行。')), { cause: error });
   }
@@ -418,19 +420,20 @@ function voiceMachineId() {
   return window.__moraiRelay?.getActiveProfile?.()?.hostId || machine?.id;
 }
 const ttsPlayer = createTtsPlayer({
+  backgroundPlayback: isDesktopViewport,
   getMachineId: voiceMachineId,
   getMode: () => machine?.capabilities?.ttsMode || 'browser',
   getSpeed: () => machine?.capabilities?.ttsSpeed ?? 1.05,
   getClientId: () => ttsClientId,
   canPlayAuto: async () => {
-    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return false;
+    const background = document.visibilityState !== 'visible';
+    if (background && !isDesktopViewport) return false;
     try {
       const response = await fetch('/api/tts/owner', { cache: 'no-store' });
-      if (!response.ok) return true;
+      if (!response.ok) return !background;
       const data = await response.json();
-      if (data?.activeClientId && data.activeClientId !== ttsClientId) return false;
-    } catch { /* allow fallback if offline */ }
-    return true;
+      return data?.activeClientId ? data.activeClientId === ttsClientId : !background;
+    } catch { return !background; }
   },
   onError: message => showFeedback(message, true, false, 'tts')
 });
@@ -439,10 +442,13 @@ ttsChannel?.addEventListener('message', event => {
     ttsPlayer.stop();
   }
 });
-window.addEventListener('focus', () => claimTtsClient(false));
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') claimTtsClient(false);
-});
+// Focusing another desktop tab must not stop a reply already playing.
+if (!isDesktopViewport) {
+  window.addEventListener('focus', () => claimTtsClient(false));
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) claimTtsClient(false);
+  });
+}
 const ttsBridge = {
   toggle: (id, text) => {
     if (!ttsPlayer.isPlaying(id) && !ttsPlayer.isQueued(id)) claimTtsClient(true);
@@ -464,7 +470,18 @@ function itemUrl(threadId, id, query, base = agentBase()) {
 }
 const readItem = (threadId, id, query) => request(itemUrl(threadId, id, query));
 readItem.url = itemUrl;
+function browseWorkspace(defaultTab, initialPath) {
+  if (!selected) return;
+  const threadId = selected;
+  const agent = activeAgent;
+  const generation = hostGeneration;
+  openWorkspaceFilesSheet({
+    showSheet, api, agentBase, threadId, machineId: machine?.id, defaultTab, initialPath,
+    current: () => generation === hostGeneration && selected === threadId && activeAgent === agent && conversationMode === 'codex'
+  });
+}
 readItem.workspace = threadId => ({
+  openFile: path => { if (selected === threadId) browseWorkspace('recent', path); },
   base: `${agentBase()}/threads/${encodeURIComponent(threadId)}`,
   cwd: (state?.threadId === threadId && state.cwd) || threads.find(thread => thread.id === threadId)?.cwd
 });
@@ -627,7 +644,7 @@ function drawHistory(next, { allowAutoSpeak = false } = {}) {
       allRows: rows,
       liveRows
     });
-    if (toSpeak.length && autoSpeakEnabled() && document.visibilityState === 'visible' &&
+    if (toSpeak.length && autoSpeakEnabled() && (isDesktopViewport || document.visibilityState === 'visible') &&
         configPage.hidden && conversationMode === 'codex') {
       for (const entry of toSpeak) {
         void ttsPlayer.enqueue(entry.id, entry.text, { auto: true });
@@ -1109,7 +1126,7 @@ function resetHistory(id) {
   olderMessages.textContent = '加载更早消息';
   olderMessages.removeAttribute('title');
   if (id) {
-    claimTtsClient(true);
+    if (!document.hidden) claimTtsClient(true);
     sendQueue.refreshView();
   }
 }
@@ -1283,11 +1300,8 @@ function canRecommend() {
 
 function renderDraftSuggestion() {
   const suggestion = availableSuggestion();
-  draftSuggestion.hidden = !suggestion;
-  generateFollowUps.hidden = Boolean(suggestion) || !canRecommend();
-  if (!suggestion || draftSuggestionText.textContent === suggestion.text) return;
-  draftSuggestionText.textContent = suggestion.text;
-  applyDraftSuggestion.title = suggestion.text;
+  generateFollowUps.hidden = !suggestion && !canRecommend();
+  generateFollowUps.title = suggestion ? '按 Tab 填入：' + suggestion.text : '推荐追问';
 }
 
 function fillSuggestedReply(text) {
@@ -1297,53 +1311,82 @@ function fillSuggestedReply(text) {
   updateSend();
 }
 
-function useDraftSuggestion(fill) {
+function useDraftSuggestion() {
   const suggestion = availableSuggestion();
   if (!suggestion) return false;
   dismissedSuggestions.set(selected, suggestion.key);
-  if (fill) fillSuggestedReply(suggestion.text);
-  else updateSend();
+  fillSuggestedReply(suggestion.text);
   return true;
 }
 
-applyDraftSuggestion.addEventListener('click', () => useDraftSuggestion(true));
-byId('dismiss-draft-suggestion').addEventListener('click', () => useDraftSuggestion(false));
-generateFollowUps.addEventListener('click', () => {
-  if (!canRecommend()) return;
-  const target = selected;
+function openFollowUps({ path, current, fill, native, external = false }) {
+  const generation = hostGeneration;
   const content = showSheet('推荐追问');
   const panel = element('div', '', 'follow-up-choices');
-  content.append(panel);
   const status = element('p', '', 'subtext');
   status.setAttribute('role', 'status');
+  const actions = element('div');
+  content.append(panel, status, actions);
+  const valid = () => generation === hostGeneration && sheet.open && panel.isConnected && current();
 
-  async function load() {
+  function showChoices(suggestions) {
+    panel.replaceChildren(...[...new Set([native, ...suggestions].filter(Boolean))].slice(0, 3).map(text => {
+      const option = element('button', text, 'action-button follow-up-choice');
+      option.type = 'button';
+      option.addEventListener('click', () => {
+        if (!valid()) {
+          status.textContent = '请在原会话的输入框为空时填入。';
+          return;
+        }
+        sheet.close();
+        fill(text);
+      });
+      return option;
+    }));
+  }
+
+  async function load(useCodex = false) {
+    if (!valid()) return;
     status.textContent = '正在根据当前会话生成追问…';
-    panel.replaceChildren(status);
+    actions.replaceChildren();
     try {
-      const { suggestions } = await api(agentBase() + '/threads/' + target + '/follow-ups', {});
-      if (!sheet.open || !panel.isConnected || selected !== target) return;
-      panel.replaceChildren(...suggestions.map(text => {
-        const option = element('button', text, 'action-button follow-up-choice');
-        option.type = 'button';
-        option.addEventListener('click', () => {
-          if (selected !== target || !canRecommend()) {
-            status.textContent = '请在当前会话的输入框为空时填入。';
-            if (!status.isConnected) panel.prepend(status);
-            return;
-          }
-          sheet.close();
-          fillSuggestedReply(text);
-        });
-        return option;
-      }));
+      const { suggestions } = await api(path, useCodex ? { useCodex: true } : {});
+      if (!valid()) return;
+      if (!suggestions?.length) throw new Error('暂无可用的追问。');
+      showChoices(suggestions);
+      status.textContent = '';
+      if (external && !useCodex) {
+        status.textContent = '以上为本地建议。选择下方按钮会将最近最多 6 条对话文本交给默认 Codex 账号生成追问。';
+        actions.append(sheetAction('sparkles', '用 Codex 生成', () => void load(true)));
+      }
     } catch (error) {
-      if (!sheet.open || !panel.isConnected || selected !== target) return;
+      if (!valid()) return;
       status.textContent = error.message;
-      panel.append(sheetAction('refresh', '再试一次', () => void load()));
+      actions.append(sheetAction('refresh', '再试一次', () => void load(useCodex)));
     }
   }
-  void load();
+
+  if (native) {
+    showChoices([]);
+    if (canRecommend()) actions.append(sheetAction('sparkles', '生成更多追问', () => void load()));
+  } else void load();
+}
+
+generateFollowUps.addEventListener('click', () => {
+  const target = selected;
+  const agent = activeAgent;
+  const native = availableSuggestion();
+  if (!native && !canRecommend()) return;
+  openFollowUps({
+    path: agentBase() + '/threads/' + encodeURIComponent(target) + '/follow-ups',
+    external: activeClientType() !== 'codex',
+    current: () => agent === activeAgent && selected === target && (canRecommend() || Boolean(availableSuggestion())),
+    native: native?.text,
+    fill: text => {
+      if (native) dismissedSuggestions.set(target, native.key);
+      fillSuggestedReply(text);
+    }
+  });
 });
 
 function updateSend() {
@@ -1757,7 +1800,7 @@ function openOverviewSheet() {
 
   const actions = element('div', '', 'overview-actions');
   actions.append(
-    sheetAction('folder', '工作区与产出文件', () => openWorkspaceFilesSheet({ showSheet, api, agentBase, threadId: selected, defaultTab: fileSet.size ? 'artifacts' : 'browse' })),
+    sheetAction('folder', '工作区与产出文件', () => browseWorkspace(fileSet.size ? 'artifacts' : 'browse')),
     sheetAction('terminal', '打开工作区终端', () => openWebTerminalSheet({ showSheet, agentId: activeAgent, threadId: selected, onDismiss: fn => { dismissSheetContent = fn; } })),
     sheetAction('sparkles', subCount ? `查看子代理（${subCount}）` : '查看子代理', () => openSubagentsSheet({ showSheet, api, agentBase, threadId: selected })),
     sheetAction('file', '导出 Markdown 对话记录', () => {
@@ -1803,7 +1846,7 @@ function openOverviewSheet() {
 
 filesTrigger?.addEventListener('click', () => {
   if (!selected) return;
-  openWorkspaceFilesSheet({ showSheet, api, agentBase, threadId: selected, defaultTab: 'browse' });
+  browseWorkspace('browse');
 });
 terminalTrigger?.addEventListener('click', () => {
   if (!selected) return;
@@ -2037,7 +2080,7 @@ floatingPet = installFloatingPet({
   },
   onOpenOverview: () => openOverviewSheet(),
   onOpenFiles: () => {
-    if (selected) openWorkspaceFilesSheet({ showSheet, api, agentBase, threadId: selected, defaultTab: 'artifacts' });
+    if (selected) browseWorkspace('artifacts');
   },
   onOpenTerminal: () => {
     if (selected) openWebTerminalSheet({ showSheet, agentId: activeAgent, threadId: selected, onDismiss: fn => { dismissSheetContent = fn; } });
@@ -2283,17 +2326,33 @@ async function nativeRequestSheet(thread, { title = `处理 ${agentLabel()} 请�
 }
 
 
-let seenResults = new Map();
-try { seenResults = new Map(Object.entries(JSON.parse(preference('seen-results', '{}')))); }
-catch { /* A malformed preference starts with the desktop's read state. */ }
+// The host owns read state. Keep acknowledgements in memory to cover list
+// responses that were already in flight when the user opened a result.
+const acknowledged = new Map();
 
 function rememberResult(id, at) {
-  const value = Math.max(0, at ?? 0, seenResults.get(id) ?? 0);
-  if (seenResults.get(id) !== value) {
-    seenResults.set(id, value);
-    savePreference('seen-results', JSON.stringify(Object.fromEntries(seenResults)));
-  }
+  if (!id || !at || document.hidden) return;
+  const key = draftKey(id);
+  const previous = acknowledged.get(key) ?? 0;
+  if (previous >= at) return;
+  const row = threads.find(item => item.id === id);
+  if (row && !row.unread && row.resultAt >= at) return;
+  acknowledged.set(key, at);
+  if (row && row.resultAt <= at) row.unread = false;
+  void api(agentBase() + '/threads/' + encodeURIComponent(id) + '/read', { resultAt: at }).catch(() => {
+    if (acknowledged.get(key) === at) acknowledged.delete(key);
+  });
 }
+
+function readVisibleResult() {
+  if (conversationMode !== 'codex' || !configPage.hidden || sheet.open || document.hidden || !selected ||
+      state?.threadId !== selected || state.active || !['history', 'live'].includes(state.connection)) return;
+  const row = threads.find(item => item.id === selected);
+  rememberResult(selected, Math.max(state.resultAt || 0, row?.resultAt || 0));
+}
+
+document.addEventListener('visibilitychange', readVisibleResult);
+sheet.addEventListener('close', readVisibleResult);
 
 function relativeTime(value) {
   if (!Number.isFinite(value) || value <= 0) return '';
@@ -2315,10 +2374,11 @@ function pickerIcon(glyph, label, activate) {
   return button;
 }
 
-function pickerMenu(title, glyph, label, value, back, { pinAction, deleteAction, rename, handoff } = {}) {
+function pickerMenu(title, glyph, label, value, back, { pinAction, deleteAction, rename, handoff, subagents } = {}) {
   const content = showSheet(title);
   const feedback = element('p', '', 'subtext');
   if (rename) content.append(sheetAction('edit', '重命名', rename));
+  if (subagents) content.append(sheetAction('sparkles', '查看子代理', subagents));
   if (handoff) content.append(sheetAction('handoff', '交给另一个助手', handoff));
   if (pinAction) content.append(sheetAction('pin', pinAction.label, event => pinAction.run(event, feedback)));
   content.append(sheetAction(glyph, label, async () => {
@@ -2421,9 +2481,8 @@ function confirmDeleteThread(row, back) {
       const wasSelected = row.id === selected;
       await api(agentBase() + '/threads/' + row.id + '/delete', {});
       drafts.delete(draftKey(row.id));
-      seenResults.delete(row.id);
+      acknowledged.delete(draftKey(row.id));
       dismissedSuggestions.delete(row.id);
-      savePreference('seen-results', JSON.stringify(Object.fromEntries(seenResults)));
       if (wasSelected) {
         clearTimeout(streamRetry);
         stream?.close();
@@ -2480,8 +2539,7 @@ function threadRow(row, onSelect, back, pinnedShortcut = false) {
     info.append(preview);
   }
   const indicators = element('span', '', 'thread-indicators');
-  const seen = seenResults.get(row.id);
-  const unread = row.resultAt > (seen ?? row.resultAt) || row.unread && (seen === undefined || seen < 0);
+  const unread = row.unread;
   if (row.running || unread) {
     const state = row.running ? '运行中' : '有新结果';
     const marker = element('span', state, 'thread-status');
@@ -2504,6 +2562,7 @@ function threadRow(row, onSelect, back, pinnedShortcut = false) {
     pickerMenu(row.title, 'link', '复制会话链接', location.origin + (activeAgent === 'codex' ? '/?thread=' : '/?agent=' + activeAgent + '&thread=') + row.id, back, {
       rename: () => renameThreadFromList(row, back),
       handoff: () => void openThreadMenuHandoff(row, back),
+      subagents: () => openSubagentsSheet({ showSheet, api, agentBase, threadId: row.id }),
       pinAction: {
         label: row.pinned ? '取消置顶' : '置顶',
         run: async (event, feedback) => {
@@ -2839,7 +2898,7 @@ function mountThreadBrowser(content, { inSidebar = false, preferredWorkspace } =
       selectedWorkspace = workspace;
       if (workspace) openGroups.add(workspace);
     }
-    const next = JSON.stringify([threads, workspaces, selected, seenResults.get(selected)]);
+    const next = JSON.stringify([threads, workspaces, selected]);
     if (next === signature) return;
     signature = next;
     filter();
@@ -3400,6 +3459,7 @@ resetScale.disabled = pageScaleControl.value === String(defaultPagePercent) && t
 resetScale.addEventListener('click', () => { resetPageScale(); resetTextScale(); });
 
 const chatgpt = installChatgpt({
+  openFollowUps,
   useDictation,
   api,
   request,
@@ -3426,8 +3486,9 @@ const chatgpt = installChatgpt({
   tts: {
     ...ttsBridge,
     isAutoSpeak: () => autoSpeakEnabled(),
+    canSpeakInBackground: () => isDesktopViewport && autoSpeakEnabled(),
     speak: (id, text) => {
-      claimTtsClient(true);
+      if (!document.hidden) claimTtsClient(true);
       return ttsPlayer.enqueue(id, text, { auto: true });
     },
     stop: () => ttsPlayer.stop()
@@ -3969,6 +4030,7 @@ function syncConfigRoute() {
     window.scrollTo(0, 0);
   } else {
     configuration.close();
+    readVisibleResult();
     syncSidebar();
     refreshSearchCount();
     if (searchNavigation && !searchNavigation.counts) queueSearchCount(searchNavigation);
@@ -5170,7 +5232,6 @@ function render(next) {
   const readable = history || next.connection === 'live';
   const wasLive = state?.connection === 'live';
   const follow = showingCodex && (nearEnd() || !['history', 'live'].includes(state?.connection) && readable);
-  const completed = state?.active && !next.active && next.connection === 'live';
   const newlyWritable = next.connection === 'live' && next.canSend !== false &&
     (state?.connection !== 'live' || state?.canSend === false);
   state = next;
@@ -5184,9 +5245,7 @@ function render(next) {
     activation.modeChecked = false;
     activation.error = '';
   }
-  if (showingCodex && readable && selected && !sheet.open && !next.active) {
-    rememberResult(selected, completed ? Date.now() : threads.find(row => row.id === selected)?.resultAt);
-  }
+  readVisibleResult();
   dock.hidden = !showingCodex || !selected;
   releaseButton.hidden = next.shared || !next.managed || next.active || Boolean(next.approvals?.length || next.questions?.length);
   input.disabled = Boolean(next.readOnly);
@@ -5727,14 +5786,10 @@ function applyThreadList(result, pinChange) {
   }
   threads = reconcileThreadPins(result.threads, pinChange);
   workspaces = result.workspaces;
-  let initialized = false;
   for (const row of threads) {
-    if (seenResults.has(row.id)) continue;
-    const unseen = row.unread || threadsReadAt > 0 && row.resultAt > threadsReadAt;
-    seenResults.set(row.id, unseen ? -1 : (row.resultAt ?? 0));
-    initialized = true;
+    if (row.resultAt <= (acknowledged.get(draftKey(row.id)) ?? 0)) row.unread = false;
   }
-  if (initialized) savePreference('seen-results', JSON.stringify(Object.fromEntries(seenResults)));
+  readVisibleResult();
   threadsReadAt = Date.now();
   if (!sidebar.hidden) sidebarBrowser?.update();
 }
@@ -5814,7 +5869,7 @@ function enterToSend(event) {
 }
 input.addEventListener('keydown', event => {
   if (event.key === 'Tab' && !event.defaultPrevented && !event.shiftKey && !event.altKey && !event.ctrlKey &&
-      !event.metaKey && !event.isComposing && event.keyCode !== 229 && useDraftSuggestion(true)) {
+      !event.metaKey && !event.isComposing && event.keyCode !== 229 && useDraftSuggestion()) {
     event.preventDefault();
     return;
   }
@@ -6052,7 +6107,7 @@ document.addEventListener('visibilitychange', () => {
 async function switchAndroidHost(hostId, previousId) {
   const generation = ++hostGeneration;
   if (sheet.open) sheet.close();
-  if (machine && paired && previousId) cachedHosts.set(previousId, { machine, threads, workspaces, activeAgent, seenResults });
+  if (machine && paired && previousId) cachedHosts.set(previousId, { machine, threads, workspaces, activeAgent });
   paired = false;
   threadTrigger.disabled = true;
   clearInterval(quotaRefreshTimer);
@@ -6074,7 +6129,6 @@ async function switchAndroidHost(hostId, previousId) {
   machine = cached?.machine;
   threads = cached?.threads || [];
   workspaces = cached?.workspaces || [];
-  seenResults = cached?.seenResults || new Map();
   threadsReadAt = 0;
   changeMode('codex');
   desktopModeSync = undefined;

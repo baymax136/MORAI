@@ -1,3 +1,4 @@
+import { crc32 } from 'node:zlib';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -194,5 +195,93 @@ test('文件抽屉在电脑调宽、在手机调高，并保留高亮、原文�
   await page.waitForFunction(h => document.querySelector('dialog[open]').offsetHeight === h, height);
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'detached' });
+  assert.deepEqual(errors, []);
+});
+
+test('对话文件归集、所在目录定位、跨目录多选和下载进度', { skip: !chrome }, async t => {
+  const relay = createRelayServer({ accessToken: 'files', staticDir: '', stunUrls: [], logger: { log() {} } });
+  const { port } = await relay.listen({ host: '127.0.0.1', port: 0 });
+  t.after(() => relay.close());
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 375, height: 780 }, serviceWorkers: 'block' });
+  page.setDefaultTimeout(6000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/app.js?*', route => route.abort());
+  await page.goto('http://127.0.0.1:' + port + '/?batch-test');
+  await page.evaluate(async () => {
+    const { openWorkspaceFilesSheet, downloadWorkspaceLink } = await import('/workspace-files.js');
+    const entry = path => ({ relPath: path, name: path.split('/').at(-1), size: 6, exists: true });
+    const api = async path => {
+      if (path.includes('preview=1')) {
+        await new Promise(resolve => { window.readyPreview = resolve; });
+        return { kind: 'text', size: 6, text: 'abc123' };
+      }
+      if (path.includes('/artifacts')) return { files: [entry('二/文件.txt')] };
+      window.folder = new URL(path, location.href).searchParams.get('path');
+      return { entries: [entry('一/文件.txt')] };
+    };
+    window.fetch = async () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('abc'));
+        const end = () => { controller.enqueue(new TextEncoder().encode('123')); controller.close(); };
+        if (window.pending) end();
+        else window.pending = end;
+      }
+    }), { headers: { 'Content-Length': '6' } });
+    const openFile = initialPath => openWorkspaceFilesSheet({
+      showSheet() {
+        const sheet = document.querySelector('#sheet');
+        const content = document.querySelector('#sheet-content');
+        content.replaceChildren();
+        if (!sheet.open) sheet.showModal();
+        return content;
+      },
+      api, agentBase: () => '/api', threadId: 'test', initialPath
+    });
+    const link = document.createElement('a');
+    link.href = './一/文件.txt';
+    link.textContent = '打开附件';
+    link.onclick = e => downloadWorkspaceLink(e, { base: '/api/threads/test', api, current: () => true, openFile });
+    document.body.prepend(link);
+  });
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  await page.getByText('打开附件').click();
+  await page.getByRole('progressbar', { name: '加载预览' }).waitFor();
+  await page.evaluate(() => window.readyPreview());
+  await page.locator('.workspace-preview-code').waitFor();
+  await click('全屏预览');
+  assert.equal((await page.locator('#sheet').boundingBox()).height, 780);
+  await click('还原大小');
+  await click('所在文件夹');
+  await page.locator('.is-located').waitFor();
+  assert.equal(await page.evaluate(() => window.folder), '一');
+  await click('对话文件');
+  await page.getByText('一/文件.txt', { exact: true }).waitFor();
+  await click('批量下载');
+  await click('全选本页');
+  await click('产出与改动文件');
+  await page.getByRole('checkbox', { name: '选择 二/文件.txt' }).check();
+  await click('下载 ZIP（2）');
+  await page.getByText(/1\/2.*25%/).waitFor();
+  const [download] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => window.pending())]);
+  assert.equal(download.suggestedFilename(), '工作区文件.zip');
+  const zip = readFileSync(await download.path());
+  assert.equal(zip.readUInt32LE(zip.length - 22), 0x06054b50);
+  assert.equal(zip.readUInt16LE(zip.length - 12), 2);
+  let entry = zip.readUInt32LE(zip.length - 6);
+  for (const path of ['一/文件.txt', '二/文件.txt']) {
+    assert.equal(zip.readUInt32LE(entry), 0x02014b50);
+    const length = zip.readUInt16LE(entry + 28);
+    assert.equal(zip.toString('utf8', entry + 46, entry + 46 + length), path);
+    const local = zip.readUInt32LE(entry + 42);
+    assert.equal(zip.readUInt32LE(local), 0x04034b50);
+    const start = local + 30 + length;
+    const data = zip.subarray(start, start + zip.readUInt32LE(entry + 24));
+    assert.equal(data.toString(), 'abc123');
+    assert.equal(zip.readUInt32LE(entry + 16), crc32(data));
+    entry += 46 + length;
+  }
   assert.deepEqual(errors, []);
 });

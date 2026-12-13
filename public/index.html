@@ -408,6 +408,7 @@
         <section id="approval" class="approval" aria-label="等待处理的审批" hidden></section>
         <div id="quick-tools" class="quick-tools">
           <span id="plan-mode-indicator" class="plan-mode-indicator" role="status" hidden><span data-icon="checklist"></span>计划模式</span>
+          <button id="generate-follow-ups" class="chip" type="button" aria-haspopup="dialog" hidden><span data-icon="sparkles"></span><span>推荐追问</span></button>
           <button id="mcp-trigger" class="chip mcp-chip" type="button" aria-haspopup="dialog" hidden><span data-icon="plugin"></span><span id="mcp-label">MCP</span></button>
           <button id="files-trigger" class="chip" type="button" aria-haspopup="dialog" hidden><span data-icon="folder"></span><span>浏览文件</span></button>
           <button id="terminal-trigger" class="chip" type="button" aria-haspopup="dialog" hidden><span data-icon="terminal"></span><span>终端</span></button>
@@ -415,17 +416,6 @@
           <button id="overview-trigger" class="chip" type="button" aria-haspopup="dialog" hidden><span data-icon="checklist"></span><span>详情</span></button>
           <button id="commands-trigger" class="chip" type="button" aria-haspopup="dialog" hidden><span data-icon="terminal"></span><span>后台 Bash</span></button>
           <button id="progress-trigger" class="chip" type="button" aria-haspopup="dialog" hidden><span data-icon="checklist"></span><span id="progress-label">当前进度</span></button>
-        </div>
-        <button id="generate-follow-ups" class="chip follow-up-generate" type="button" aria-haspopup="dialog" hidden>推荐追问</button>
-        <div id="draft-suggestion" class="draft-suggestion" hidden>
-          <button id="apply-draft-suggestion" class="draft-suggestion-apply" type="button">
-            <span class="draft-suggestion-copy">
-              <span class="draft-suggestion-label">建议追问</span>
-              <span id="draft-suggestion-text" class="draft-suggestion-text"></span>
-            </span>
-            <span class="draft-suggestion-action">填入</span>
-          </button>
-          <button id="dismiss-draft-suggestion" class="icon-button" type="button" aria-label="隐藏这条建议" title="隐藏这条建议" data-icon="close"></button>
         </div>
         <button id="goal-indicator" class="goal-indicator" type="button" aria-haspopup="dialog" hidden>
           <span data-icon="pin"></span>
@@ -482,6 +472,7 @@
       <div class="dock-inner">
         <button id="chatgpt-latest" class="icon-button latest" type="button" aria-label="回到最新消息" title="回到最新消息" data-icon="arrow-down" hidden></button>
         <div id="chatgpt-quick-tools" class="quick-tools">
+          <button id="chatgpt-follow-ups" class="chip" type="button" aria-haspopup="dialog" hidden><span data-icon="sparkles"></span><span>推荐追问</span></button>
           <button id="chatgpt-new-chip" class="chip" type="button"><span data-icon="chat-plus"></span><span>新对话</span></button>
           <button id="chatgpt-regen-chip" class="chip" type="button" hidden><span data-icon="refresh"></span><span>重新生成</span></button>
           <button id="chatgpt-export-chip" class="chip" type="button" aria-haspopup="dialog" hidden><span data-icon="file"></span><span>导出 / 分享</span></button>

@@ -375,6 +375,7 @@ export function directSpeech(profile, text, speed, signal) {
 }
 
 export function createTtsPlayer({
+  backgroundPlayback = false,
   getMachineId,
   getMode = () => 'browser',
   getSpeed = () => 1.05,
@@ -386,6 +387,61 @@ export function createTtsPlayer({
   let activeId = null;
   let activeController = null;
   let activeAudio = null;
+  let sharedAudio;
+  let context;
+  const media = backgroundPlayback && globalThis.navigator?.mediaSession;
+  let mediaActive = false;
+  let resumePending;
+
+  function setPlaybackState(state) {
+    if (!media) return;
+    try { media.playbackState = state; } catch { /* Optional browser integration. */ }
+  }
+
+  function startMediaSession(mode) {
+    if (!media) return;
+    mediaActive = true;
+    const actions = {
+      stop,
+      pause() {
+        if (resumePending || !mediaActive) return;
+        activeAudio?.pause();
+        if (context) void context.suspend().catch(() => {});
+        if (mode === 'browser') window.speechSynthesis?.pause();
+        resumePending = { resolve: null };
+        setPlaybackState('paused');
+      },
+      play() {
+        if (!resumePending || !mediaActive) return;
+        const { resolve } = resumePending;
+        resumePending = null;
+        if (context) void context.resume().catch(() => {});
+        if (resolve) resolve();
+        else if (activeAudio && !activeAudio.ended) void activeAudio.play().catch(() => stop());
+        if (mode === 'browser') window.speechSynthesis?.resume();
+        setPlaybackState('playing');
+      }
+    };
+    for (const [name, handler] of Object.entries(actions)) {
+      try { media.setActionHandler(name, handler); } catch { /* Unsupported action. */ }
+    }
+    setPlaybackState('playing');
+  }
+
+  function endMediaSession() {
+    if (context) {
+      void context.close().catch(() => {});
+      context = undefined;
+    }
+    if (!mediaActive) return;
+    mediaActive = false;
+    resumePending?.resolve?.();
+    resumePending = null;
+    for (const name of ['play', 'pause', 'stop']) {
+      try { media.setActionHandler(name, null); } catch { /* Unsupported action. */ }
+    }
+    setPlaybackState('none');
+  }
   let activeObjectUrl = null;
   let resolveActivePlayback = null;
   let itemSeq = 0;
@@ -402,7 +458,8 @@ export function createTtsPlayer({
   function cleanupAudio() {
     if (activeAudio) {
       try { activeAudio.pause(); } catch { /* ignore */ }
-      activeAudio.src = '';
+      if (activeAudio.removeAttribute) activeAudio.removeAttribute('src');
+      else activeAudio.src = '';
       activeAudio = null;
     }
     if (activeObjectUrl) {
@@ -413,6 +470,7 @@ export function createTtsPlayer({
 
   function abortCurrentItem() {
     itemSeq++;
+    endMediaSession();
     const cancelPlayback = resolveActivePlayback;
     resolveActivePlayback = null;
     if (activeController) {
@@ -487,6 +545,40 @@ export function createTtsPlayer({
     return response.blob();
   }
 
+  // Chrome can defer an HTML audio element's first play until its tab is visible.
+  // Decode synthesized speech directly so switching tabs during synthesis also works.
+  async function playDesktopChunk(blob, seq) {
+    if (seq !== itemSeq) return;
+    if (!context) return playBlob(blob, seq);
+    const ctx = context;
+    let buffer;
+    try {
+      buffer = await ctx.decodeAudioData(await blob.arrayBuffer());
+    } catch {
+      return playBlob(blob, seq);
+    }
+    if (seq !== itemSeq) return;
+    if (ctx.state === 'suspended' && !resumePending) return playBlob(blob, seq);
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(ctx.destination);
+    await new Promise(resolve => {
+      const finish = () => {
+        source.onended = null;
+        source.disconnect();
+        if (resolveActivePlayback === cancel) resolveActivePlayback = null;
+        resolve();
+      };
+      const cancel = () => {
+        try { source.stop(); } catch { /* Already stopped. */ }
+        finish();
+      };
+      resolveActivePlayback = cancel;
+      source.onended = finish;
+      source.start();
+    });
+  }
+
   function playBlob(blob, seq) {
     return new Promise((resolve, reject) => {
       if (seq !== itemSeq) return resolve();
@@ -494,20 +586,26 @@ export function createTtsPlayer({
       let settled = false;
       const url = URL.createObjectURL(blob);
       activeObjectUrl = url;
-      const audio = new Audio(url);
+      // Reuse the element the user started, including across background chunks.
+      const audio = backgroundPlayback ? (sharedAudio ??= new Audio()) : new Audio();
+      audio.src = url;
       activeAudio = audio;
       const done = err => {
         if (settled) return;
         settled = true;
         if (resolveActivePlayback === cancel) resolveActivePlayback = null;
+        audio.removeEventListener?.('ended', ended);
+        audio.removeEventListener?.('error', failed);
         cleanupAudio();
         if (err && seq === itemSeq) reject(err);
         else resolve();
       };
       const cancel = () => done();
       resolveActivePlayback = cancel;
-      audio.addEventListener('ended', () => done(), { once: true });
-      audio.addEventListener('error', () => done(new Error('音频播放失败，请检查设备音量或浏览器权限。')), { once: true });
+      const ended = () => done();
+      const failed = () => done(new Error('音频播放失败，请检查设备音量或浏览器权限。'));
+      audio.addEventListener('ended', ended, { once: true });
+      audio.addEventListener('error', failed, { once: true });
       const promise = audio.play();
       if (promise && typeof promise.catch === 'function') {
         promise.catch(err => done(err));
@@ -569,6 +667,7 @@ export function createTtsPlayer({
         const allowed = await canPlayAuto();
         if (!allowed || seq !== itemSeq) return false;
       }
+      startMediaSession(mode);
       if (mode === 'browser') {
         if (hasAndroidTts()) {
           const signal = activeController.signal;
@@ -577,6 +676,9 @@ export function createTtsPlayer({
           await speakBrowserChunks(entry.chunks, speed, seq);
         }
       } else {
+        if (backgroundPlayback && globalThis.AudioContext) {
+          try { context = new AudioContext(); } catch { /* Use the HTML player. */ }
+        }
         // Sentence-by-sentence prefetch pipeline: fetch chunk i+1 while playing chunk i.
         let nextPromise = requestChunk(entry.chunks[0], speed, activeController.signal, { auto: entry.auto });
         for (let i = 0; i < entry.chunks.length; i++) {
@@ -588,7 +690,8 @@ export function createTtsPlayer({
             // Attach noop rejection handler so aborting current item never causes unhandled rejection.
             nextPromise.catch(() => {});
           }
-          await playBlob(blob, seq);
+          if (resumePending) await new Promise(resolve => { resumePending.resolve = resolve; });
+          await playDesktopChunk(blob, seq);
         }
       }
       return seq === itemSeq;
@@ -599,6 +702,7 @@ export function createTtsPlayer({
       return false;
     } finally {
       if (seq === itemSeq) {
+        endMediaSession();
         activeController = null;
         cleanupAudio();
       }

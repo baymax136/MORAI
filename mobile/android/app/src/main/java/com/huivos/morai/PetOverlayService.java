@@ -35,6 +35,7 @@ import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.core.app.NotificationCompat;
@@ -50,7 +51,7 @@ public class PetOverlayService extends Service {
     private static final String START = "com.huivos.morai.START_FLOATING_PET";
     private static final String STOP = "com.huivos.morai.STOP_FLOATING_PET";
     private static final int NOTIFICATION_ID = 9260;
-    private static final int MENU_HEIGHT = 120;
+    private static final int MENU_ITEM_HEIGHT = 44;
     private static final int DOCK_WIDTH = 24;
     private static final int DOCK_HEIGHT = 52;
     private static final Set<Runnable> visibilityListeners = new LinkedHashSet<>();
@@ -59,11 +60,14 @@ public class PetOverlayService extends Service {
     private WindowManager windows;
     private WindowManager.LayoutParams position;
     private FrameLayout floatingPet;
-    private LinearLayout panel;
     private TextView dockTab;
     private FrameLayout character;
     private PetOverlayWebView viewer;
     private LinearLayout menu;
+    private ScrollView menuWindow;
+    private WindowManager.LayoutParams menuPosition;
+    private TextView lockButton;
+    private boolean movementLocked;
     private JSONObject session = new JSONObject();
     private PetOverlaySettings settings;
     private PetReminderSound reminderSound;
@@ -117,6 +121,7 @@ public class PetOverlayService extends Service {
         if (visible == null) return;
         visible.floatingPet.setVisibility(editing ? View.INVISIBLE : View.VISIBLE);
         if (editing) {
+            visible.setMenuVisible(false);
             visible.cancelRoaming();
             visible.main.removeCallbacks(visible.tuck);
         }
@@ -161,12 +166,11 @@ public class PetOverlayService extends Service {
         try {
             settings = PetOverlaySettings.load(this);
             reminderSound = new PetReminderSound(this);
-            attachPet();
             String selection = intent == null ? null : intent.getStringExtra(PetOverlaySource.SESSION);
             JSONObject selected;
             try { selected = selection == null ? new JSONObject() : new JSONObject(selection); }
             catch (Exception error) { selected = new JSONObject(); }
-            applySession(selected);
+            attachPet(selected);
             getSystemService(AppOpsManager.class).startWatchingMode(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, getPackageName(), permissionListener);
             if (manual) PetOverlaySettings.setOverlayEnabled(this, true);
             visible = this;
@@ -189,22 +193,19 @@ public class PetOverlayService extends Service {
             .setContentIntent(open).setOngoing(true).addAction(0, "关闭桌宠", stop).build();
     }
 
-    private void attachPet() {
+    private void attachPet(JSONObject selected) {
         Display display = getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
         Context context = createDisplayContext(display);
         if (Build.VERSION.SDK_INT >= 30) context = context.createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null);
         windows = context.getSystemService(WindowManager.class);
         FrameLayout root = new FrameLayout(context);
         root.setBackgroundColor(Color.TRANSPARENT);
-        panel = new LinearLayout(context);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setGravity(Gravity.CENTER_HORIZONTAL);
-        root.addView(panel, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
         character = new FrameLayout(context);
         viewer = new PetOverlayWebView(context, this::handleReminder);
         viewer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         character.addView(viewer, new FrameLayout.LayoutParams(-1, -1));
-        character.setContentDescription("MORAI 桌宠，点按互动，拖动可移动，长按打开菜单");
+        var prefs = getSharedPreferences("morai-pet-position", MODE_PRIVATE);
+        movementLocked = prefs.getBoolean("movementLocked", false);
         character.setOnClickListener(view -> {
             JSONObject behavior = session.optJSONObject("behavior");
             String action = behavior == null ? "menu" : behavior.optString("clickAction", "menu");
@@ -215,19 +216,32 @@ public class PetOverlayService extends Service {
             }
         });
         character.setOnLongClickListener(view -> {
-            setMenuVisible(menu.getVisibility() != View.VISIBLE);
+            setMenuVisible(menuPosition == null);
             return true;
         });
-        panel.addView(character, new LinearLayout.LayoutParams(dp(82), dp(86)));
+        root.addView(character, new FrameLayout.LayoutParams(-1, -1));
 
         menu = new LinearLayout(context);
         menu.setOrientation(LinearLayout.VERTICAL);
-        menu.setBackground(pill(0xf022293b));
-        menu.setVisibility(View.GONE);
+        menuWindow = new ScrollView(context);
+        menuWindow.setBackground(pill(0xf022293b));
+        menuWindow.addView(menu, new ScrollView.LayoutParams(-1, -2));
+        menuWindow.setOnTouchListener((view, event) -> {
+            if (event.getActionMasked() != MotionEvent.ACTION_OUTSIDE) return false;
+            setMenuVisible(false);
+            return true;
+        });
         addMenuItem("返回会话", this::openMorai);
+        lockButton = addMenuItem("", () -> {
+            movementLocked = !movementLocked;
+            prefs.edit().putBoolean("movementLocked", movementLocked)
+                .putInt("x", position.x).putInt("y", position.y).putInt("dockSide", dockSide).apply();
+            updateLockLabel();
+            setMenuVisible(false);
+        });
+        updateLockLabel();
         addMenuItem("悬浮设置", this::openSettings);
         addMenuItem("关闭悬浮", () -> disable(this));
-        panel.addView(menu, new LinearLayout.LayoutParams(-1, dp(MENU_HEIGHT)));
 
         dockTab = new TextView(context);
         dockTab.setGravity(Gravity.CENTER);
@@ -243,17 +257,12 @@ public class PetOverlayService extends Service {
         dockTab.setOnLongClickListener(view -> { openSettings(); return true; });
         root.addView(dockTab, new FrameLayout.LayoutParams(-1, -1));
 
-        position = new WindowManager.LayoutParams(dp(82), dp(86), WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED, PixelFormat.TRANSLUCENT);
-        position.gravity = Gravity.TOP | Gravity.LEFT;
-        if (Build.VERSION.SDK_INT >= 30) {
-            position.setFitInsetsTypes(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            position.setFitInsetsIgnoringVisibility(true);
-        }
-        var prefs = getSharedPreferences("morai-pet-position", MODE_PRIVATE);
+        position = overlayParams(dp(82), dp(86));
         dockSide = settings.dockOnEdge() ? Math.max(-1, Math.min(1, prefs.getInt("dockSide", 0))) : 0;
-        docked = dockSide != 0;
-        moveWithinScreen(prefs.getInt("x", Integer.MAX_VALUE), prefs.getInt("y", dp(148)));
+        docked = !movementLocked && dockSide != 0;
+        // Clamp the saved anchor against the actual skin size in resize(), not the placeholder.
+        position.x = prefs.getInt("x", Integer.MAX_VALUE);
+        position.y = prefs.getInt("y", dp(148));
         View gestures = new View(context);
         gestures.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         character.addView(gestures, new FrameLayout.LayoutParams(-1, -1));
@@ -261,9 +270,15 @@ public class PetOverlayService extends Service {
             private final int touchSlop = ViewConfiguration.get(PetOverlayService.this).getScaledTouchSlop();
             private float startRawX, startRawY;
             private int startX, startY;
-            private boolean dragging;
-            private boolean openedMenu;
-            private final Runnable showMenu = () -> openedMenu = character.performLongClick();
+            private PetGesture gesture;
+            private final Runnable showMenu = () -> {
+                if (gesture == PetGesture.PRESS && character.performLongClick()) gesture = PetGesture.LONG_PRESS;
+            };
+
+            private void classify(MotionEvent event) {
+                gesture = gesture.move(Math.round(event.getRawX() - startRawX),
+                    Math.round(event.getRawY() - startRawY), touchSlop, movementLocked);
+            }
 
             @Override
             public boolean onTouch(View view, MotionEvent event) {
@@ -273,30 +288,31 @@ public class PetOverlayService extends Service {
                         cancelRoaming();
                         main.removeCallbacks(tuck);
                         startRawX = event.getRawX(); startRawY = event.getRawY();
-                        startX = position.x; startY = position.y; dragging = false; openedMenu = false;
+                        startX = position.x; startY = position.y;
+                        gesture = PetGesture.PRESS;
                         main.postDelayed(showMenu, ViewConfiguration.getLongPressTimeout());
                     }
                     case MotionEvent.ACTION_MOVE -> {
-                        if (openedMenu) return true;
-                        int dx = Math.round(event.getRawX() - startRawX);
-                        int dy = Math.round(event.getRawY() - startRawY);
-                        dragging |= Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop;
-                        if (dragging) {
-                            main.removeCallbacks(showMenu);
-                            moveWithinScreen(startX + dx, startY + dy);
+                        classify(event);
+                        if (gesture != PetGesture.PRESS) main.removeCallbacks(showMenu);
+                        if (gesture == PetGesture.DRAG) {
+                            setMenuVisible(false);
+                            moveWithinScreen(startX + Math.round(event.getRawX() - startRawX),
+                                startY + Math.round(event.getRawY() - startRawY));
                         }
                     }
                     case MotionEvent.ACTION_UP -> {
                         touching = false;
                         main.removeCallbacks(showMenu);
-                        if (dragging) {
+                        classify(event);
+                        if (gesture == PetGesture.DRAG) {
                             int right = Math.max(0, screenBounds().width() - position.width);
                             int threshold = dp(22);
                             dockSide = settings.dockOnEdge() && right > 0 && Math.min(position.x, right - position.x) <= threshold
                                 ? (position.x <= right - position.x ? -1 : 1) : 0;
                             if (dockSide != 0 && !reminderVisible) setDocked(true);
                             prefs.edit().putInt("x", position.x).putInt("y", position.y).putInt("dockSide", dockSide).apply();
-                        } else if (!openedMenu) character.performClick();
+                        } else if (gesture == PetGesture.PRESS) character.performClick();
                         scheduleRoaming();
                         scheduleDock();
                     }
@@ -312,30 +328,74 @@ public class PetOverlayService extends Service {
             }
         });
         if (editingSettings) root.setVisibility(View.INVISIBLE);
+        applySession(selected);
         windows.addView(root, position);
         floatingPet = root;
     }
 
-    private void addMenuItem(String label, Runnable action) {
+    private WindowManager.LayoutParams overlayParams(int width, int height) {
+        var params = new WindowManager.LayoutParams(width, height, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED, PixelFormat.TRANSLUCENT);
+        params.gravity = Gravity.TOP | Gravity.LEFT;
+        if (Build.VERSION.SDK_INT >= 30) {
+            params.setFitInsetsTypes(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            params.setFitInsetsIgnoringVisibility(true);
+        }
+        return params;
+    }
+
+    private void updateLockLabel() {
+        lockButton.setText(movementLocked ? "解锁移动" : "锁定移动");
+        character.setContentDescription(movementLocked ? "MORAI 桌宠，位置已锁定，长按打开菜单解锁"
+            : "MORAI 桌宠，点按互动，拖动可移动，长按打开菜单");
+    }
+
+    private TextView addMenuItem(String label, Runnable action) {
         TextView item = new TextView(menu.getContext());
         item.setText(label);
         item.setTextSize(13);
         item.setTextColor(Color.WHITE);
         item.setGravity(Gravity.CENTER);
         item.setOnClickListener(view -> action.run());
-        menu.addView(item, new LinearLayout.LayoutParams(-1, dp(40)));
+        menu.addView(item, new LinearLayout.LayoutParams(-1, dp(MENU_ITEM_HEIGHT)));
+        return item;
     }
 
     private void setMenuVisible(boolean show) {
+        if (show == (menuPosition != null)) return;
         cancelRoaming();
-        menu.setVisibility(show ? View.VISIBLE : View.GONE);
-        resize();
+        if (show) {
+            menuPosition = overlayParams(1, 1);
+            menuPosition.flags |= WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH;
+            positionMenu(screenBounds());
+            menuWindow.scrollTo(0, 0);
+            try {
+                windows.addView(menuWindow, menuPosition);
+            } catch (WindowManager.BadTokenException | SecurityException error) {
+                menuPosition = null;
+                stopSelf();
+                return;
+            }
+        } else {
+            menuPosition = null;
+            windows.removeView(menuWindow);
+        }
         scheduleRoaming();
         scheduleDock();
     }
 
+    private void positionMenu(Rect bounds) {
+        PetMenuPlacement place = PetMenuPlacement.beside(bounds.width(), bounds.height(),
+            position.x, position.y, position.width, position.height,
+            dp(120), dp(MENU_ITEM_HEIGHT) * menu.getChildCount(), dp(6));
+        menuPosition.x = place.x();
+        menuPosition.y = place.y();
+        menuPosition.width = place.width();
+        menuPosition.height = place.height();
+    }
+
     private void applySession(JSONObject next) {
-        if (session.toString().equals(next.toString()) && viewer.getUrl() != null) return;
+        if (floatingPet != null && session.toString().equals(next.toString()) && viewer.getUrl() != null) return;
         session = next;
         PetOverlaySettings.rememberLocalSession(this, session);
         resize();
@@ -348,27 +408,29 @@ public class PetOverlayService extends Service {
         double scale = Double.isFinite(size) ? Math.max(0.3, Math.min(3.5, size)) : 1;
         double width = Math.max(1, session.optDouble("width", Math.round((live2d ? 136 : 78) * scale)));
         double height = Math.max(1, session.optDouble("height", Math.round((live2d ? 168 : 78) * scale)));
-        boolean menuOpen = menu.getVisibility() == View.VISIBLE;
-        int menuHeight = menuOpen ? dp(MENU_HEIGHT) : 0;
         Rect bounds = screenBounds();
         float density = getResources().getDisplayMetrics().density;
         double fit = Math.min(1, Math.min(Math.max(1, bounds.width() - dp(4)) / (width * density),
-            Math.max(1, bounds.height() - dp(8) - menuHeight) / (height * density)));
+            Math.max(1, bounds.height() - dp(8)) / (height * density)));
         int frameWidth = Math.max(dp(68), (int) Math.round(width * density * fit) + dp(4));
         int frameHeight = (int) Math.round(height * density * fit) + dp(8);
-        int windowWidth = docked ? dp(DOCK_WIDTH) : menuOpen ? Math.max(frameWidth, dp(132)) : frameWidth;
-        int windowHeight = docked ? dp(DOCK_HEIGHT) : frameHeight + menuHeight;
+        int windowWidth = docked ? dp(DOCK_WIDTH) : frameWidth;
+        int windowHeight = docked ? dp(DOCK_HEIGHT) : frameHeight;
         boolean resizing = position.width != windowWidth || position.height != windowHeight;
         if (resizing) cancelRoaming();
-        character.setLayoutParams(new LinearLayout.LayoutParams(frameWidth, frameHeight));
-        panel.setAlpha(docked ? 0f : 1f);
-        panel.setImportantForAccessibility(docked ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        character.setLayoutParams(new FrameLayout.LayoutParams(frameWidth, frameHeight, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+        character.setAlpha(docked ? 0f : 1f);
+        character.setImportantForAccessibility(docked ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
         dockTab.setText(dockSide < 0 ? "›" : "‹");
         dockTab.setVisibility(docked ? View.VISIBLE : View.GONE);
         position.width = windowWidth;
         position.height = windowHeight;
         int x = touching || dockSide == 0 ? position.x : dockSide < 0 ? 0 : bounds.width() - windowWidth;
         moveWithinScreen(x, position.y);
+        if (menuPosition != null) {
+            positionMenu(bounds);
+            windows.updateViewLayout(menuWindow, menuPosition);
+        }
         if (resizing) scheduleRoaming();
     }
 
@@ -381,7 +443,7 @@ public class PetOverlayService extends Service {
     private void scheduleDock() {
         main.removeCallbacks(tuck);
         if (visible == this && dockSide != 0 && !docked && !reminderVisible && !touching && !editingSettings
-            && menu.getVisibility() != View.VISIBLE) main.postDelayed(tuck, 4500);
+            && !movementLocked && menuPosition == null) main.postDelayed(tuck, 4500);
     }
 
     private void handleReminder(String event) {
@@ -444,7 +506,7 @@ public class PetOverlayService extends Service {
 
     private void scheduleRoaming() {
         main.removeCallbacks(roam);
-        if (visible == this && dockSide == 0 && !touching && !editingSettings && menu.getVisibility() != View.VISIBLE
+        if (visible == this && dockSide == 0 && !touching && !editingSettings && !movementLocked && menuPosition == null
             && settings.movement() != PetOverlaySettings.FIXED) main.postDelayed(roam, settings.intervalMillis());
     }
 
@@ -522,6 +584,7 @@ public class PetOverlayService extends Service {
         main.removeCallbacksAndMessages(null);
         if (reminderSound != null) reminderSound.release();
         getSystemService(AppOpsManager.class).stopWatchingMode(permissionListener);
+        if (menuPosition != null && menuWindow.getParent() != null) windows.removeView(menuWindow);
         if (floatingPet != null && floatingPet.getParent() != null) windows.removeView(floatingPet);
         if (viewer != null) {
             character.removeView(viewer);

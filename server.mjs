@@ -13,7 +13,7 @@ import { parseArgs } from 'node:util';
 import { gzipSync } from 'node:zlib';
 import { answerPayload, pendingQuestions, questionReplyView } from './lib/questions.mjs';
 import { appendDesktopMessages, approvalDecision, commandDetail, hasUserMessage, loadedReplyItem, mergeSavedTurns, pendingApprovals, projectTurns, questionGroups, recordedTurnStatuses, threadRunning, threadSettings, transcript } from './lib/transcript.mjs';
-import { followUpContext, generateFollowUps } from './lib/follow-up.mjs';
+import { chatFollowUpContext, followUpContext, generateFollowUps, localFollowUps } from './lib/follow-up.mjs';
 import { remainingQuota } from './lib/rate-limits.mjs';
 import { highlightAssets } from './lib/highlight-assets.mjs';
 import { replyItemPage, toolMedia } from './lib/reply-content.mjs';
@@ -22,6 +22,8 @@ import { webAccess, longSession, matchesCode, pairingLink, sessionCookie } from 
 import { listenerHosts, matchingIpv6, normalizeHost } from './lib/listen-addresses.mjs';
 import { changeLongPairing, loadLongPairing, longPairingPath, longPairingSummary, moraiData, readLongPairing } from './lib/long-pairing.mjs';
 import { availableSettings, createSettingsCatalog, validateThreadSettings } from './lib/settings-catalog.mjs';
+import { createThreadReads } from './lib/thread-reads.mjs';
+import { prepareCodexCatalog, isSubagent } from './lib/codex-catalog.mjs';
 import { buildThreadIndex, desktopSidebar, mergeThreadIndex, pathKey, resolveWorkspace } from './lib/thread-index.mjs';
 import { applyThreadPins, setPinnedThread, setThreadPinOverride } from './lib/thread-pins.mjs';
 import { codexThreadTitle, createCodexThreadNaming, createThreadAutoNamer } from './lib/thread-titles.mjs';
@@ -217,6 +219,16 @@ function isInternalRelayRequest(request) {
 const uploads = attachmentStore(join(moraiData, 'uploads'));
 const clientDefaultsPath = join(moraiData, 'client-defaults.json');
 let clientDefaults = loadClientDefaults(clientDefaultsPath);
+const threadReads = createThreadReads(join(moraiData, 'thread-reads.sqlite'));
+
+async function acknowledgeResult(request, response, agent, threadId) {
+  const body = await readJson(request, 1024);
+  if (!threadReads.mark(agent, threadId, body?.resultAt)) {
+    return json(response, 400, { error: '无效的会话结果时间。' });
+  }
+  return json(response, 200, { ok: true });
+}
+
 const uiPreferencesPath = join(moraiData, 'ui-preferences.json');
 let uiPreferences = loadUiPreferences(uiPreferencesPath);
 const notificationConfigPath = join(moraiData, 'notifications.json');
@@ -372,24 +384,10 @@ function threadCatalog() {
   let db;
   try {
     db = new DatabaseSync(join(codexHome, 'state_5.sqlite'), { readOnly: true });
-    const listThreads = db.prepare(`
-      SELECT id, name, title, first_user_message, cwd, project_id, is_pinned, rollout_path, source,
-        COALESCE(recency_at_ms, updated_at_ms) AS updated_at_ms FROM threads
-      WHERE archived = 0
-    `);
+    const { listThreads, listSubagents } = prepareCodexCatalog(db);
     const listProjects = db.prepare('SELECT id, name, updated_at_ms FROM projects');
     const listProjectRoots = db.prepare('SELECT project_id, path FROM project_roots ORDER BY position');
     const findThread = db.prepare('SELECT id, name, title, first_user_message, cwd, rollout_path FROM threads WHERE id = ? AND archived = 0');
-    let listSubagents = null;
-    try {
-      listSubagents = db.prepare(`
-        SELECT id, name, title, first_user_message, agent_nickname, agent_role, rollout_path,
-          COALESCE(recency_at_ms, updated_at_ms) AS updated_at_ms
-        FROM threads
-        WHERE attached_thread_parent_id = ? AND archived = 0
-        ORDER BY updated_at_ms DESC
-      `);
-    } catch {}
     return catalog = { db, listThreads, listProjects, listProjectRoots, findThread, listSubagents };
   } catch (error) {
     db?.close();
@@ -420,12 +418,14 @@ function threadIndex(includeActivity = true, live) {
   if (includeActivity) {
     const liveTitles = live && new Map(live.threads.map(row => [row.id, row.title]));
     for (const row of rows) {
+      if (isSubagent(row)) continue;
       const track = tracks.get(row.id);
       row.liveTitle = liveTitles?.get(row.id) || track?.cdpView?.title;
       const state = track?.managed || track?.owner ? track.state : undefined;
       const activity = threadActivity(row.rollout_path);
       row.running = state ? threadRunning(state) : activity.running;
       row.resultAt = activity.resultAt;
+      row.nativeRead = Boolean(row.readTurn && row.readTurn === activity.turnId && !activity.running);
     }
   }
   const result = buildThreadIndex(rows, index?.listProjects.all() ?? [], index?.listProjectRoots.all() ?? [], sidebar);
@@ -776,25 +776,7 @@ async function refreshSavedHistory(track) {
 }
 
 function listCodexSubagents(parentId) {
-  const stmt = threadCatalog()?.listSubagents;
-  if (!stmt || !parentId) return [];
-  try {
-    return stmt.all(parentId).map(row => {
-      const act = threadActivity(row.rollout_path);
-      return {
-        id: row.id,
-        name: row.agent_nickname || row.agent_role || '子 Agent',
-        title: row.name || row.title || row.first_user_message?.slice(0, 80) || '子代理任务',
-        preview: (row.first_user_message || '').replace(/\s+/g, ' ').slice(0, 160),
-        status: act.running ? 'inProgress' : 'completed',
-        running: act.running,
-        stepCount: 0,
-        updatedAt: Number(row.updated_at_ms) || 0
-      };
-    });
-  } catch {
-    return [];
-  }
+  return threadCatalog()?.listSubagents(parentId) ?? [];
 }
 
 async function serveWorkspaceFileRoute(cwd, searchParams, request, response) {
@@ -872,7 +854,7 @@ function baseView(track, row) {
       active: isCodexTrackActive(track),
       tokenUsage: live?.tokenUsage ?? activity.tokenUsage, ...history, questions,
       mcpServers: readCodexMcpServers(), mcpSource: 'client',
-      subagentCount: listCodexSubagents(track.id).length,
+      resultAt: activity.resultAt, subagentCount: listCodexSubagents(track.id).length,
       goalEditable: live?.connection === 'live' && live.goal !== undefined,
       ...(feed ? { turns: feed.turns, items } : {}),
       ...(saved ? { title: saved.title || live?.title,
@@ -887,7 +869,7 @@ function baseView(track, row) {
     const activation = opening || managed.pending(track.id) ? 'opening' : track.needsActivation ? 'available' : undefined;
     return { connection: saved ? 'history' : track.waiting, threadId: track.id, error: track.error, activation,
       mcpServers: readCodexMcpServers(), mcpSource: 'client',
-      subagentCount: listCodexSubagents(track.id).length,
+      resultAt: activity.resultAt, subagentCount: listCodexSubagents(track.id).length,
       ...(saved ? { ...saved.view, title: saved.title, active: savedActive } : {}), ...subscription, ...history };
   }
   const live = Boolean(track.managed && !track.state.readOnly);
@@ -900,7 +882,7 @@ function baseView(track, row) {
     threadId: track.id, revision: track.revision, ...data, ...feed, tokenUsage: data.tokenUsage ?? activity.tokenUsage,
     turns: recordedTurnStatuses(feed.turns, activity), ...history,
     mcpServers: readCodexMcpServers(), mcpSource: 'client',
-    subagentCount: listCodexSubagents(track.id).length,
+    resultAt: activity.resultAt, subagentCount: listCodexSubagents(track.id).length,
     ...subscription,
     collaborationMode: track.desktopIndicators?.collaborationMode ?? data.collaborationMode,
     goal: track.desktopIndicators?.goal === undefined ? data.goal : track.desktopIndicators.goal,
@@ -918,21 +900,36 @@ async function recommendFor(threadId) {
   if (!track?.clients.size) throw Object.assign(new Error('请先打开这条会话。'), { status: 409 });
   const state = view(track);
   if (state.connection !== 'live' || state.canSend === false) throw Object.assign(new Error('请先连接这条会话。'), { status: 409 });
-  const context = followUpContext(state.items);
+  return recommendFrom('codex', threadId, followUpContext(state.items), codexHome);
+}
+
+const followUpTasks = new Map();
+
+async function recommendFrom(agent, threadId, context, home) {
   if (!context.length) throw Object.assign(new Error('有会话内容后才能生成追问。'), { status: 400 });
-  const source = JSON.stringify(context);
-  if (track.followUp?.source === source) return track.followUp.promise;
-  if (track.followUp?.running || recommending >= 2) {
+  if (!home) return localFollowUps(context);
+  const key = JSON.stringify([agent, threadId]);
+  const source = createHash('sha256').update(JSON.stringify(context)).digest('hex');
+  const previous = followUpTasks.get(key);
+  if (previous?.source === source) return previous.promise;
+  if (previous?.running || recommending >= 2) {
     throw Object.assign(new Error('正在生成追问，请稍后再试。'), { status: 429 });
   }
   const task = { source, running: true };
-  track.followUp = task;
+  followUpTasks.set(key, task);
   recommending++;
-  task.promise = generateFollowUps(codexBinary, codexHome, context).catch(error => {
-    if (track.followUp === task) track.followUp = undefined;
+  task.promise = generateFollowUps(codexBinary, home, context).catch(error => {
+    followUpTasks.delete(key);
     console.warn('推荐追问生成失败', typeof error.code === 'string' || typeof error.code === 'number' ? error.code : error.name);
     throw Object.assign(new Error('暂时无法生成追问，请确认电脑上的 Codex 可以正常回复后重试。'), { status: 503 });
-  }).finally(() => { task.running = false; recommending--; });
+  }).finally(() => {
+    task.running = false;
+    recommending--;
+    const timer = setTimeout(() => {
+      if (followUpTasks.get(key) === task) followUpTasks.delete(key);
+    }, 60_000);
+    timer.unref();
+  });
   return task.promise;
 }
 
@@ -1696,7 +1693,7 @@ async function handleProviderRequest(provider, subPath, request, response, endpo
     return await controlTarget(provider.remoteDesktop, provider.label, request, response, endpoint, cookies, '/api' + subPath);
   }
   if (request.method === 'GET' && subPath === '/threads') {
-    return json(response, 200, { ...await provider.listThreads(), machine: currentMachine() });
+    return json(response, 200, { ...threadReads.decorate(provider.id, await provider.listThreads()), machine: currentMachine() });
   }
   if (request.method === 'GET' && subPath === '/search') {
     const q = searchParams.get('q') || '';
@@ -1730,11 +1727,20 @@ async function handleProviderRequest(provider, subPath, request, response, endpo
   const threadRoute = resource === 'threads' && providerThreadIdPattern.test(threadId ?? '') && !extra.length;
   if (!threadRoute) return json(response, 404, { error: '找不到该会话或操作。' });
 
+  if (action === 'follow-ups' && request.method === 'POST' && fileId === undefined && provider.followUpItems) {
+    const body = await readJson(request, 1024);
+    const home = provider.client === 'codex' ? provider.home : body?.useCodex === true ? codexHome : undefined;
+    const context = followUpContext(provider.followUpItems(threadId));
+    return json(response, 200, { suggestions: await recommendFrom(provider.id, threadId, context, home) });
+  }
+  if (action === 'read' && request.method === 'POST' && fileId === undefined) {
+    return await acknowledgeResult(request, response, provider.id, threadId);
+  }
   if (action === 'pin' && request.method === 'POST' && fileId === undefined) {
     const body = await readJson(request);
     if (typeof body?.pinned !== 'boolean') throw new Error('请选择置顶或取消置顶。');
     const updated = await provider.setPin(threadId, body.pinned);
-    return json(response, 200, { ...updated, ok: true, pinned: body.pinned });
+    return json(response, 200, { ...threadReads.decorate(provider.id, updated), ok: true, pinned: body.pinned });
   }
   if (action === 'rename' && request.method === 'POST' && fileId === undefined) {
     if (typeof provider.renameThread !== 'function') {
@@ -1800,6 +1806,7 @@ async function handleProviderRequest(provider, subPath, request, response, endpo
     return json(response, 200, listWorkspaceFiles(info.cwd, {
       rel: searchParams.get('path') || '',
       query: searchParams.get('q') || '',
+      focus: searchParams.get('focus') || '',
       showHidden: searchParams.get('hidden') === '1'
     }));
   }
@@ -2916,6 +2923,11 @@ async function handleChatgpt(request, response, endpoint, cookies, pathname, sea
         await chatgpt.send(id.toLowerCase(), body?.text, files);
       } else if (resource === 'chats' && chatgptId.test(id) && !extra.length && action === 'stop') {
         await chatgpt.stop(id.toLowerCase());
+      } else if (resource === 'chats' && chatgptId.test(id) && !extra.length && action === 'follow-ups') {
+        const chat = await chatgpt.read(id.toLowerCase(), false);
+        if (!authorized()) return locked();
+        const context = chatFollowUpContext(chat.messages);
+        result = { suggestions: await recommendFrom('chatgpt', id, context, body?.useCodex === true ? codexHome : undefined) };
       } else if (resource === 'chats' && chatgptId.test(id) && !extra.length && action === 'regenerate') {
         if (typeof chatgpt.regenerate !== 'function') return json(response, 409, { error: '当前 ChatGPT 模式暂不支持重新生成。' });
         await chatgpt.regenerate(id.toLowerCase());
@@ -3030,7 +3042,7 @@ async function handleRequest(request, response) {
     }
     if (request.method === 'GET' && pathname === '/api/threads') {
       await antigravity?.ensureCdp?.();
-      return json(response, 200, { ...await availableThreads({ includeDesktopSelection: searchParams.get('selection') === '1' }),
+      return json(response, 200, { ...threadReads.decorate('codex', await availableThreads({ includeDesktopSelection: searchParams.get('selection') === '1' })),
         machine: currentMachine() });
     }
     if (request.method === 'GET' && pathname === '/api/search') {
@@ -3160,6 +3172,9 @@ async function handleRequest(request, response) {
       response.once('close', () => stream.destroy());
       return stream.pipe(response);
     }
+    if (threadRoute && action === 'read' && request.method === 'POST' && fileId === undefined) {
+      return await acknowledgeResult(request, response, 'codex', threadId);
+    }
     if (threadRoute && action === 'pin' && request.method === 'POST') {
       if (!findThread(threadId) && !(cdp && (await cdp.index()).threads.some(row => row.id === threadId))) {
         return json(response, 404, { error: '找不到这条会话。' });
@@ -3167,7 +3182,7 @@ async function handleRequest(request, response) {
       const body = await readJson(request);
       if (typeof body?.pinned !== 'boolean') throw new Error('请选择置顶或取消置顶。');
       setThreadPinOverride(threadPinsPath, threadId, body.pinned);
-      return json(response, 200, { ...await availableThreads(), ok: true, pinned: body.pinned });
+      return json(response, 200, { ...threadReads.decorate('codex', await availableThreads()), ok: true, pinned: body.pinned });
     }
     if (threadRoute && action === 'rename' && fileId === undefined && request.method === 'POST') {
       const title = conversationTitle((await readJson(request, 1024))?.title);
@@ -3213,6 +3228,7 @@ async function handleRequest(request, response) {
       return json(response, 200, listWorkspaceFiles(row.cwd, {
         rel: searchParams.get('path') || '',
         query: searchParams.get('q') || '',
+        focus: searchParams.get('focus') || '',
         showHidden: searchParams.get('hidden') === '1'
       }));
     }

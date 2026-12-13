@@ -625,3 +625,75 @@ test('selectAutoSpeakReplies never replays history when entering idle or in-prog
     []
   );
 });
+
+test('desktop speech keeps a single media session across chunks and releases it on stop', async t => {
+  const actions = new Map();
+  const media = { setActionHandler: (key, fn) => actions.set(key, fn) };
+  const original = Object.getOwnPropertyDescriptor(navigator, 'mediaSession');
+  const oldAudio = globalThis.Audio;
+  const elements = [];
+  Object.defineProperty(navigator, 'mediaSession', { configurable: true, value: media });
+  t.after(() => {
+    if (original) Object.defineProperty(navigator, 'mediaSession', original);
+    else delete navigator.mediaSession;
+    globalThis.Audio = oldAudio;
+  });
+  globalThis.Audio = class extends EventTarget {
+    constructor() { super(); elements.push(this); }
+    play() { this.paused = false; this.plays = (this.plays || 0) + 1; return Promise.resolve(); }
+    pause() { this.paused = true; }
+  };
+  const player = createTtsPlayer({
+    backgroundPlayback: true, getMode: () => 'local', canPlayAuto: async () => true,
+    fetchAudio: async text => new Blob([text])
+  });
+  const playing = player.enqueue('reply', 'A'.repeat(90) + '!' + 'B'.repeat(90), { auto: true });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(media.playbackState, 'playing');
+  const audio = elements[0];
+  actions.get('pause')();
+  assert.equal(audio.paused, true);
+  assert.equal(media.playbackState, 'paused');
+  actions.get('play')();
+  assert.equal(audio.paused, false);
+  audio.dispatchEvent(new Event('ended'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(elements.length, 1);
+  assert.equal(audio.plays, 3);
+  actions.get('stop')();
+  assert.equal(await playing, false);
+  assert.equal(media.playbackState, 'none');
+  assert.equal(actions.get('play'), null);
+});
+
+test('desktop speech that finishes synthesizing in the background uses Web Audio and cancels cleanly', async t => {
+  const original = globalThis.AudioContext;
+  const contexts = [];
+  const sources = [];
+  t.after(() => { globalThis.AudioContext = original; });
+  globalThis.AudioContext = class {
+    constructor() { this.state = 'running'; contexts.push(this); }
+    async decodeAudioData(bytes) { return bytes; }
+    createBufferSource() {
+      return {
+        connect() {}, disconnect() {}, start() { sources.push(this); },
+        stop() { this.stopped = true; }
+      };
+    }
+    async close() { this.state = 'closed'; }
+  };
+  const player = createTtsPlayer({
+    backgroundPlayback: true, getMode: () => 'cloud',
+    fetchAudio: async text => new Blob([text])
+  });
+  const playing = player.enqueue('reply', 'A'.repeat(90) + '!' + 'B'.repeat(90));
+  await new Promise(resolve => setImmediate(resolve));
+  sources[0].onended();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(contexts.length, 1);
+  assert.equal(sources.length, 2);
+  player.stop();
+  assert.equal(await playing, false);
+  assert.equal(sources[1].stopped, true);
+  assert.equal(contexts[0].state, 'closed');
+});

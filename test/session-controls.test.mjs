@@ -91,22 +91,32 @@ test('background turn events update stored threads that are absent from the side
   assert.equal(idle.threads.find(row => row.id === 'background').running, false);
 });
 
-test('running subagent threads stay visible and identify their agent', () => {
-  const { threads } = buildThreadIndex([{ id: 'child', title: 'Parent task', first_user_message: 'Parent task', running: true,
-    source: JSON.stringify({ subagent: { thread_spawn: { parent_thread_id: 'parent', agent_nickname: 'James', depth: 1 } } })
-  }], [], [], {});
-  assert.equal(threads[0].running, true);
-  assert.match(threads[0].preview, /子 Agent · James/);
+test('subagents stay out of the picker, workspace counts and desktop merge', () => {
+  const index = buildThreadIndex([
+    { id: 'parent', title: 'Parent' },
+    { id: 'child', running: true, is_pinned: true, source: JSON.stringify({
+      subagent: { thread_spawn: { parent_thread_id: 'parent', agent_nickname: 'James' } }
+    }) },
+    { id: 'review', source: '{"subagent":{"other":"guardian"}}' },
+    { id: 'attached', attached_thread_parent_id: 'parent' }
+  ], [], [], {});
+  assert.equal(index.workspaces[0].count, 1);
+  const merged = mergeThreadIndex(index, {
+    threads: [{ id: 'child' }, { id: 'attached' }, { id: 'review' }],
+    desktopThreadId: 'child', workspaces: []
+  });
+  assert.deepEqual(merged.threads.map(row => row.id), ['parent']);
+  assert.equal(merged.desktopThreadId, undefined);
 });
 
-test('empty projects and native unread markers are available to the picker', () => {
+test('empty projects remain available and historical desktop unread markers are ignored', () => {
   const { threads, workspaces } = buildThreadIndex(
     [{ id: 'working', title: 'Working', running: true, resultAt: 100, project_id: 'empty' }],
     [{ id: 'empty', name: 'Working space' }, { id: 'new', name: 'New space', updated_at_ms: 10 }],
     [{ project_id: 'new', path: 'C:/Work/new' }],
     { 'electron-thread-read-state-v1': { unreadByIdentity: { 'local:test': ['working'] } } }
   );
-  assert.deepEqual([threads[0].running, threads[0].unread, threads[0].resultAt], [true, true, 100]);
+  assert.deepEqual([threads[0].running, threads[0].unread, threads[0].resultAt], [true, false, 100]);
   assert.equal(workspaces.find(row => row.id === 'project:new').count, 0);
 });
 

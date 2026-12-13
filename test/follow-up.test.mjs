@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { followUpContext, generateFollowUps } from '../lib/follow-up.mjs';
+import { chatFollowUpContext, followUpContext, generateFollowUps, localFollowUps } from '../lib/follow-up.mjs';
 
 test('follow-up generation receives dialogue and runs in a separate tool-free temporary turn', async () => {
   const context = followUpContext([
@@ -44,4 +44,18 @@ test('follow-up generation receives dialogue and runs in a separate tool-free te
   assert.equal(turn.effort, 'low');
   assert.deepEqual(JSON.parse(turn.input[0].text), { conversation: context });
   assert.deepEqual(rejected, [[6, -32601]]);
+});
+
+test('local follow-ups use the latest dialogue, ignore tools and preserve user language', () => {
+  const context = chatFollowUpContext([
+    { role: 'user', text: '帮我看看这个问题' },
+    { role: 'assistant', text: 'Error in `parser.js`' },
+    { role: 'tool', text: 'private' }
+  ]);
+  assert.equal(context.length, 2);
+  const suggestions = localFollowUps(context);
+  assert.equal(suggestions.length, 3);
+  assert.match(suggestions[0], /复现/);
+  assert.match(suggestions[2], /parser.js/);
+  assert.match(localFollowUps([{ role: 'user', text: 'Compare the options' }])[0], /Compare/);
 });

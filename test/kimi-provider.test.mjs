@@ -1081,3 +1081,30 @@ test('Kimi transcript store unwraps uploaded document/reference envelopes into c
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('Kimi tracks config.update, preserves profile aliases and falls back to MORAI defaults', async t => {
+  const fixture = makeTempKimiHome();
+  const wire = join(fixture.sessionDir, 'agents', 'main', 'wire.jsonl');
+  const provider = createKimiProvider({
+    home: fixture.root, moraiData: fixture.root, acpClient: { close() {} },
+    getClientDefaults: () => ({ model: 'kimi-code/fallback' })
+  });
+  t.after(async () => {
+    await provider.close();
+    rmSync(fixture.root, { recursive: true, force: true });
+  });
+  const current = async () => (await provider.getSettings(fixture.sessionId, false)).current.model;
+  const rows = [
+    { type: 'profile.bind', modelAlias: 'kimi-k2.5' },
+    { type: 'config.update', modelAlias: 'kimi-code/k3.1-pro-highspeed' },
+    { type: 'turn.ended', replyModel: { provider: 'openai', model: 'k3.1-pro' } },
+    { type: 'config.update', thinkingEffort: 'high' }
+  ];
+  writeFileSync(wire, rows.map(row => JSON.stringify(row)).join('\n'));
+  assert.equal(await current(), 'kimi-code/k3.1-pro-highspeed');
+  assert.equal(parseKimiWire([rows[2]]).modelAlias, 'k3.1-pro');
+  writeFileSync(wire, JSON.stringify(rows[0]));
+  assert.equal(await current(), 'kimi-k2.5');
+  writeFileSync(wire, JSON.stringify(rows[3]));
+  assert.equal(await current(), 'kimi-code/fallback');
+});
