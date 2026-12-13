@@ -2,6 +2,7 @@ import { copyText, element, renderMarkdown } from './message.js';
 import { icon } from './icons.js';
 import { localizeError } from './error-text.js';
 import { parseWorkspaceLink, workspaceLinkRelative } from './workspace-link.js?v=2';
+import { fetchWorkspaceDownload } from './workspace-download.js';
 
 function formatBytes(bytes) {
   if (!Number.isFinite(bytes) || bytes < 0) return '';
@@ -54,9 +55,24 @@ async function saveAndroidFile(saver, name, fetchFile) {
   }
 }
 
-function saveBrowserDownload(name, fetchFile, onStart) {
-  const worker = navigator.serviceWorker?.controller;
-  if (!worker) return Promise.resolve(false);
+async function saveBrowserDownload(name, fetchFile, onStart) {
+  const service = navigator.serviceWorker;
+  if (!service) return false;
+  // On the first visit the worker may still be claiming this page. Give it a
+  // chance to stream the file before falling back to an in-memory Blob.
+  if (!service.controller) {
+    await new Promise(resolve => {
+      function ready() {
+        clearTimeout(timer);
+        service.removeEventListener('controllerchange', ready);
+        resolve();
+      }
+      const timer = setTimeout(ready, 2500);
+      service.addEventListener('controllerchange', ready);
+    });
+  }
+  const worker = service.controller;
+  if (!worker) return false;
 
   const token = crypto.randomUUID();
   const channel = new MessageChannel();
@@ -70,6 +86,7 @@ function saveBrowserDownload(name, fetchFile, onStart) {
     const timer = setTimeout(() => finish(false), 5000);
     function finish(handled, error) {
       clearTimeout(timer);
+      if (abort.signal.aborted) void reader?.cancel().catch(() => {});
       frame.remove();
       port.close();
       if (error) reject(error);
@@ -145,14 +162,10 @@ export async function downloadWorkspaceFile(url, name, report = () => {}) {
     return;
   }
   report(saver ? '请选择文件的保存位置。' : `正在连接电脑，准备下载 ${name}…`);
-  const fetchFile = async signal => {
-    const response = await fetch(url, { cache: 'no-store', signal });
-    if (!response.ok) {
-      const data = await response.json().catch(() => ({}));
-      throw new Error(data.error || `下载失败（HTTP ${response.status}）。`);
-    }
-    return response;
-  };
+  const fetchFile = signal => fetchWorkspaceDownload(url, signal, (offset, attempt) => {
+    report(attempt ? `已下载 ${formatBytes(offset)}，正在尝试续传（第 ${attempt} 次）…` :
+      `已恢复下载 ${name}，已接收 ${formatBytes(offset)}。`);
+  });
   if (saver) {
     const saved = await saveAndroidFile(saver, name, async () => {
       report(`正在保存 ${name}…`);

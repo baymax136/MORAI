@@ -1,4 +1,4 @@
-import { downloadWorkspaceLink } from './workspace-files.js?v=message-link-2';
+import { downloadWorkspaceLink } from './workspace-files.js?v=resume-1';
 import './android-tts.js';
 
 async function api(path) {

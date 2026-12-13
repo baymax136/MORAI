@@ -1,10 +1,13 @@
 package com.huivos.morai;
 
+import android.Manifest;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
+import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -16,6 +19,7 @@ import android.widget.LinearLayout;
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -29,6 +33,15 @@ public class DirectActivity extends AppCompatActivity {
     private WorkspaceFileSaver fileSaver;
     private PetOverlaySource petSource;
     private NativeSpeechBridge speech;
+    private PermissionRequest pendingMic;
+    private AlertDialog micPrompt;
+    private boolean micAllowedForPage;
+    private boolean requestingMic;
+    private final ActivityResultLauncher<String> microphone = registerForActivityResult(
+        new ActivityResultContracts.RequestPermission(), granted -> {
+            requestingMic = false;
+            finishMicRequest(granted);
+        });
     private ValueCallback<Uri[]> fileCallback;
     private final ActivityResultLauncher<Intent> picker = registerForActivityResult(
         new ActivityResultContracts.StartActivityForResult(), result -> {
@@ -74,7 +87,11 @@ public class DirectActivity extends AppCompatActivity {
         new TaskNotificationBridge(this).attach(page, origin, false);
         page.setWebViewClient(new WebViewClient() {
             @Override
-            public void onPageStarted(WebView view, String url, Bitmap favicon) { speech.stop(); }
+            public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                speech.stop();
+                micAllowedForPage = false;
+                finishMicRequest(false);
+            }
 
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -114,6 +131,34 @@ public class DirectActivity extends AppCompatActivity {
         });
         page.setWebChromeClient(new WebChromeClient() {
             @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                String[] resources = request.getResources();
+                if (pendingMic != null || requestingMic || resources.length != 1 ||
+                    !PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resources[0]) || !isMicPage(request)) {
+                    request.deny();
+                    return;
+                }
+                pendingMic = request;
+                // The app's Android permission alone does not authorize a remote computer.
+                if (micAllowedForPage) requestSystemMic();
+                else micPrompt = new AlertDialog.Builder(DirectActivity.this)
+                    .setTitle("允许使用麦克风？")
+                    .setMessage("允许当前连接的电脑页面使用麦克风进行语音输入？\n" + origin)
+                    .setPositiveButton("允许", (dialog, which) -> requestSystemMic())
+                    .setNegativeButton("取消", (dialog, which) -> finishMicRequest(false))
+                    .setOnCancelListener(dialog -> finishMicRequest(false))
+                    .show();
+            }
+
+            @Override
+            public void onPermissionRequestCanceled(PermissionRequest request) {
+                if (request == pendingMic) {
+                    pendingMic = null;
+                    finishMicRequest(false);
+                }
+            }
+
+            @Override
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams parameters) {
                 if (fileCallback != null) fileCallback.onReceiveValue(null);
                 fileCallback = callback;
@@ -139,11 +184,42 @@ public class DirectActivity extends AppCompatActivity {
         return MoraiAndroid.directUri(url.toString()) != null && origin.equals(MoraiAndroid.origin(url));
     }
 
+    private boolean isMicPage(PermissionRequest request) {
+        if (isFinishing() || isDestroyed() || page.getUrl() == null || request.getOrigin() == null ||
+            !"https".equals(request.getOrigin().getScheme()) || !sameOrigin(request.getOrigin())) return false;
+        Uri current = Uri.parse(page.getUrl());
+        String path = current.getPath();
+        return sameOrigin(current) && ("/".equals(path) || "/index.html".equals(path));
+    }
+
+    private void requestSystemMic() {
+        if (pendingMic == null || !isMicPage(pendingMic)) {
+            finishMicRequest(false);
+        } else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            finishMicRequest(true);
+        } else {
+            requestingMic = true;
+            microphone.launch(Manifest.permission.RECORD_AUDIO);
+        }
+    }
+
+    private void finishMicRequest(boolean granted) {
+        if (micPrompt != null) micPrompt.dismiss();
+        micPrompt = null;
+        PermissionRequest request = pendingMic;
+        pendingMic = null;
+        if (request == null) return;
+        if (granted && isMicPage(request)) {
+            micAllowedForPage = true;
+            request.grant(new String[] { PermissionRequest.RESOURCE_AUDIO_CAPTURE });
+        } else request.deny();
+    }
+
     private WebResourceResponse localAppAsset(String path) {
         if (path == null) return null;
         String type = switch (path) {
-            case "/message.js", "/workspace-link.js", "/workspace-files.js", "/android-direct-download.js",
-                "/android-tts.js", "/tts-player.js", "/pet.js" -> "text/javascript";
+            case "/message.js", "/workspace-link.js", "/workspace-files.js", "/workspace-download.js", "/android-direct-download.js",
+                "/android-tts.js", "/tts-player.js", "/pet.js", "/voice.js", "/error-text.js" -> "text/javascript";
             case "/android-pet-visibility.css" -> "text/css";
             default -> null;
         };
@@ -183,6 +259,7 @@ public class DirectActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        finishMicRequest(false);
         if (speech != null) speech.pause();
         if (fileSaver != null) fileSaver.close();
         if (fileCallback != null) fileCallback.onReceiveValue(null);

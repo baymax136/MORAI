@@ -79,6 +79,33 @@ test('saved replies remain visible when the desktop only renders user messages',
   assert.deepEqual(appendDesktopMessages(saved, { ...current, items: [{ ...current.items[0], text: 'First question' }] }), saved);
 });
 
+test('desktop image-only replies survive a saved text prefix and disappear when the image is in history', () => {
+  const prompt = { id: 'q', kind: 'userMessage', turnId: 't', text: '截图' };
+  const photo = { id: 'photo', kind: 'agentMessage', turnId: 'dom', text: '', html: '<img src="shot.png">' };
+  const saved = { turns: [{ id: 't', status: 'inProgress' }], items: [prompt,
+    { id: 'a', kind: 'agentMessage', turnId: 't', text: '正在截图', phase: 'commentary' }] };
+  const live = { active: true, items: [prompt, photo] };
+  assert.equal(appendDesktopMessages(saved, live).items.at(-1).html, photo.html);
+  saved.items.push({ id: 'final', kind: 'agentMessage', turnId: 't', text: '![结果](shot.png)' });
+  assert.deepEqual(appendDesktopMessages(saved, live), saved);
+  const second = { ...photo, id: 'another', html: '<img src="another.png">' };
+  assert.equal(appendDesktopMessages(saved, { ...live, items: [prompt, photo, second] }).items.at(-1).id, 'another');
+});
+
+test('completed image generation streams the original bytes separately from the conversation', async () => {
+  const bytes = await readFile(new URL('../public/morai-icon-192.png', import.meta.url));
+  for (const prefix of ['', 'data:image/png;base64,']) {
+    const item = { id: 'generated', type: 'imageGeneration', status: 'completed', result: prefix + bytes.toString('base64') };
+    const view = projectTurns([{ id: 't', items: [item] }]);
+    assert.deepEqual(view.items[0].media, [{ index: 0, type: 'image' }]);
+    assert.equal(view.items[0].generatedImage, true);
+    assert.ok(!JSON.stringify(view).includes(item.result));
+    assert.deepEqual(toolMedia(item, 0), { mime: 'image/png', bytes });
+    assert.equal(toolMedia(item, 1), null);
+  }
+  assert.equal(toolMedia({ type: 'imageGeneration', result: 'arbitrary text' }, 0), null);
+});
+
 test('desktop history coalesces the same message ID and keeps a separate send with identical text', () => {
   const saved = projectTurns([{ id: 'saved-turn', status: 'completed', items: [
     { id: 'saved-message', type: 'userMessage', content: [{ type: 'text', text: '再试一次' }] }

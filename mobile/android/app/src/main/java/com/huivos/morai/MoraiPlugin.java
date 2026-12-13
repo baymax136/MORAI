@@ -11,6 +11,12 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 @CapacitorPlugin(name = "Morai")
 public class MoraiPlugin extends Plugin {
     @PluginMethod
+    public void checkUpdate(PluginCall call) {
+        ((MainActivity) getActivity()).checkUpdate();
+        call.resolve();
+    }
+
+    @PluginMethod
     public void openPetSettings(PluginCall call) {
         ((MainActivity) getActivity()).openPetSettings();
         call.resolve();

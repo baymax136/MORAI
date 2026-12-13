@@ -8,7 +8,7 @@ import { attachmentType, imageFilename, imageFormat, maxAttachments, maxAttachme
 import { installTaskPanels } from './task-panels.js';
 import { countTranscriptKeywords, createTranscript, highlightTranscriptKeywords } from './turns.js';
 import { filterReferences, installReferenceSuggestions } from './reference-suggestions.js';
-import { installQuestions, numberedOption, optionNumber } from './questions.js';
+import { installQuestions, numberedOption, optionNumber } from './questions.js?v=collapse-1';
 import { installConfiguration } from './configuration.js?v=backup-download-1';
 import { installMachines } from './machines.js?v=relay-machines-1';
 import { installChatgpt } from './chatgpt.js';
@@ -18,7 +18,7 @@ import { createSendQueue, reconcileOptimisticRows } from './send-queue.js';
 import { localizeError, localizeErrorMessage } from './error-text.js';
 import { createUsageCircle, exhaustedQuotaInfo, formatQuotaCountdown } from './usage-circles.js';
 import { createTaskAlertMonitor, playNotificationTone, requestTaskNotificationPermission } from './notifications.js?v=local-notifications-1';
-import { downloadWorkspaceLink, openWorkspaceFilesSheet } from './workspace-files.js?v=message-link-2';
+import { downloadWorkspaceLink, openWorkspaceFilesSheet } from './workspace-files.js?v=resume-1';
 import { openWebTerminalSheet } from './web-terminal.js';
 import { buildThreadMarkdown, downloadMarkdownFile, openShareCardSheet, openSubagentsSheet } from './share-export.js';
 import { openHandoffSheet } from './thread-handoff.js';
@@ -453,6 +453,10 @@ function itemUrl(threadId, id, query, base = agentBase()) {
 }
 const readItem = (threadId, id, query) => request(itemUrl(threadId, id, query));
 readItem.url = itemUrl;
+readItem.workspace = threadId => ({
+  base: `${agentBase()}/threads/${encodeURIComponent(threadId)}`,
+  cwd: (state?.threadId === threadId && state.cwd) || threads.find(thread => thread.id === threadId)?.cwd
+});
 function currentSendBehavior() {
   return preference('send-behavior', 'queue') === 'immediate' ? 'immediate' : 'queue';
 }
@@ -1106,8 +1110,7 @@ messages.addEventListener('click', event => {
   const target = selected;
   const agent = activeAgent;
   void downloadWorkspaceLink(event, {
-    base: `${agentBase(agent)}/threads/${encodeURIComponent(target)}`,
-    cwd: state?.threadId === target && state.cwd || threads.find(thread => thread.id === target)?.cwd,
+    ...readItem.workspace(target),
     api,
     current: () => selected === target && activeAgent === agent,
     report: (message, error) => showFeedback(message, error, /^(?:正在|请选择)/.test(message), 'workspace-link')
@@ -6010,3 +6013,4 @@ if (showHome) {
     }
   }
 }
+window.__moraiAndroid?.ready?.();

@@ -552,7 +552,7 @@ test('LLM speech polish resolves endpoints, reuses same-origin API key, strips w
   );
 });
 
-test('installVoice supports switching between tap-to-toggle and hold-to-talk trigger modes', () => {
+test('installVoice supports switching between tap-to-toggle and hold-to-talk trigger modes', async () => {
   const makeEmitter = () => {
     const map = new Map();
     return {
@@ -724,6 +724,21 @@ test('installVoice supports switching between tap-to-toggle and hold-to-talk tri
     assert.equal(polishButton.hidden, true);
     assert.equal(button.parentNode, toolbar);
     assert.deepEqual(toolbar.children, [button, sendAnchor]);
+    navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('Permission denied', 'NotAllowedError'); };
+    win.__moraiAndroid = {};
+    button.emit('click', { detail: 1 });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(button.dataset.voiceState, '');
+    assert.match(feedbacks.at(-1).text, /MORAI.*权限.*麦克风/);
+    assert.doesNotMatch(feedbacks.at(-1).text, /浏览器/);
+    delete win.__moraiAndroid;
+    button.emit('click', { detail: 1 });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(feedbacks.at(-1).text, /浏览器/);
+    win.moraiNativeTts = {};
+    win.isSecureContext = false;
+    button.emit('click', { detail: 1 });
+    assert.match(feedbacks.at(-1).text, /HTTPS.*加密中继/);
     voice.cancel();
   } finally {
     globalThis.window = prevWindow;

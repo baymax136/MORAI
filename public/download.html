@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0b1024">
-  <meta name="description" content="下载 MORAI，支持 Windows 10 / 11（x64）、Android 和搭载 Apple 芯片的 Mac。">
+  <meta name="description" content="下载 MORAI，支持 Windows 10 / 11（x64）、Android 和 Mac（Apple 芯片、Intel）。">
   <link rel="icon" type="image/svg+xml" href="/morai-icon.svg">
   <link rel="stylesheet" href="/landing.css?v=desktop-downloads-1">
   <title>下载 MORAI</title>
@@ -22,61 +22,70 @@
   <main>
     <h1>下载 MORAI</h1>
     <p class="site-lead">在电脑上启动 MORAI，再用手机扫描配对二维码，接续桌面上的 AI 会话。</p>
-    <p>Windows、Android 和网页端现已更新四款内置桌宠：星环、桃桃、青芽和月兔。网页端也改进了加密配置备份导出，增加保存进度提示。</p>
+    <p>0.1.12 支持在对话中查看 AI 回复的图片，点按即可查看大图。手机端下载大文件时遇到网络中断，可自动重试未完成的部分。建议同时更新 Windows 和 Android 客户端。</p>
     <section aria-labelledby="download-windows">
       <h2 id="download-windows">Windows</h2>
       <p class="download-version">
-        <span>Windows 10 / 11（x64） · v0.1.10</span>
-        <time datetime="2026-12-12">2026 年 12 月 12 日</time>
+        <span>Windows 10 / 11（x64） · v0.1.12</span>
+        <time datetime="2026-12-13">2026 年 12 月 13 日</time>
       </p>
       <div class="download-packages">
         <article>
           <h3>安装版</h3>
           <p>通过安装向导选择安装目录，并创建桌面和开始菜单快捷方式。</p>
-          <a class="site-button" href="/downloads/windows/0.1.10-20261212/MORAI-Windows-x64-Setup.exe" download>下载安装版 <span aria-hidden="true">↓</span></a>
+          <a class="site-button" href="/downloads/windows/0.1.12-20261213/MORAI-Windows-x64-Setup.exe" download>下载安装版 <span aria-hidden="true">↓</span></a>
         </article>
         <article>
           <h3>便携版</h3>
           <p>下载后直接运行，适合需要免安装使用的电脑。</p>
-          <a class="site-button" href="/downloads/windows/0.1.10-20261212/MORAI-Windows-x64-Portable.exe" download>下载便携版 <span aria-hidden="true">↓</span></a>
+          <a class="site-button" href="/downloads/windows/0.1.12-20261213/MORAI-Windows-x64-Portable.exe" download>下载便携版 <span aria-hidden="true">↓</span></a>
         </article>
       </div>
       <div class="download-resources">
-        <a class="site-text-link" href="/downloads/windows/0.1.10-20261212/SHA256SUMS.txt">SHA-256 校验值 <span aria-hidden="true">→</span></a>
+        <a class="site-text-link" href="/downloads/windows/0.1.12-20261213/SHA256SUMS.txt">SHA-256 校验值 <span aria-hidden="true">→</span></a>
         <a class="site-text-link" href="/guide.html#quick-start">安装后如何配对 <span aria-hidden="true">→</span></a>
       </div>
     </section>
     <section aria-labelledby="download-android">
       <h2 id="download-android">Android</h2>
       <p class="download-version">
-        <span>Android 8.0 及以上 · v0.1.10</span>
-        <time datetime="2026-12-12">2026 年 12 月 12 日</time>
+        <span>Android 8.0 及以上 · v0.1.12</span>
+        <time datetime="2026-12-13">2026 年 12 月 13 日</time>
       </p>
-      <p>新增安卓原生朗读，优先使用离线中文音色。缺少音色时可从提示打开系统语音设置。</p>
+      <p>本版修复了麦克风授权问题，更新了启动页。使用 0.1.10 或更早版本的用户，请下载下方 APK 覆盖安装一次，无需卸载。0.1.11 起，应用启动或回到前台时会自动检查更新，也可在配对页或配置中心点「检查更新」。</p>
       <div class="download-resources">
-        <a class="site-button" href="/downloads/android/0.1.10-20261212/MORAI-Android-0.1.10-Debug.apk" download>下载公测 APK <span aria-hidden="true">↓</span></a>
-        <a class="site-text-link" href="/downloads/android/0.1.10-20261212/SHA256SUMS.txt">SHA-256 校验值 <span aria-hidden="true">→</span></a>
+        <a class="site-button" href="/downloads/android/0.1.12-20261213/MORAI-Android-0.1.12-Debug.apk" download>下载公测 APK <span aria-hidden="true">↓</span></a>
+        <a class="site-text-link" href="/downloads/android/0.1.12-20261213/SHA256SUMS.txt">SHA-256 校验值 <span aria-hidden="true">→</span></a>
       </div>
     </section>
     <section aria-labelledby="download-macos">
       <h2 id="download-macos">macOS</h2>
       <p class="download-version">
-        <span>Apple 芯片（arm64） · v0.1.0</span>
-        <time datetime="2026-12-11">2026 年 12 月 11 日</time>
+        <span>Apple 芯片与 Intel · v0.1.10</span>
+        <time datetime="2026-12-12">2026 年 12 月 12 日</time>
       </p>
+      <p>在苹果菜单中打开「关于本机」查看芯片或处理器。打开 DMG 后，将 MORAI 拖入「应用程序」。</p>
       <div class="download-packages">
         <article>
-          <h3>DMG 安装版</h3>
-          <p>打开磁盘映像，将 MORAI 拖入「应用程序」。</p>
+          <h3>Apple 芯片（arm64）</h3>
+          <p>适用于 M 系列芯片的 Mac。</p>
           <div class="download-resources">
-            <a class="site-button" href="/downloads/macos/0.1.0-20261211/MORAI-Mac-arm64.dmg" download>下载 DMG <span aria-hidden="true">↓</span></a>
-            <a class="site-button" href="/downloads/macos/0.1.0-20261211/MORAI-Mac-arm64.zip" download>下载 ZIP <span aria-hidden="true">↓</span></a>
+            <a class="site-button" href="/downloads/macos/0.1.10-20261212/MORAI-Mac-arm64.dmg" download aria-label="下载 Apple 芯片 版 DMG">下载 DMG <span aria-hidden="true">↓</span></a>
+            <a class="site-button" href="/downloads/macos/0.1.10-20261212/MORAI-Mac-arm64.zip" download aria-label="下载 Apple 芯片 版 ZIP">下载 ZIP <span aria-hidden="true">↓</span></a>
+          </div>
+        </article>
+        <article>
+          <h3>Intel（x64）</h3>
+          <p>适用于配备 Intel 处理器的 Mac。</p>
+          <div class="download-resources">
+            <a class="site-button" href="/downloads/macos/0.1.10-20261212/MORAI-Mac-x64.dmg" download aria-label="下载 Intel 版 DMG">下载 DMG <span aria-hidden="true">↓</span></a>
+            <a class="site-button" href="/downloads/macos/0.1.10-20261212/MORAI-Mac-x64.zip" download aria-label="下载 Intel 版 ZIP">下载 ZIP <span aria-hidden="true">↓</span></a>
           </div>
         </article>
         <article>
           <h3>公测版首次打开</h3>
           <p>此公测版尚未经过 Apple 公证。请从官网下载并核对 SHA-256。若首次打开时被 macOS 拦截，请前往「系统设置 → 隐私与安全性」，点按「仍要打开」。</p>
-          <a class="site-text-link" href="/downloads/macos/0.1.0-20261211/SHA256SUMS.txt">SHA-256 校验值 <span aria-hidden="true">→</span></a>
+          <a class="site-text-link" href="/downloads/macos/0.1.10-20261212/SHA256SUMS.txt">SHA-256 校验值 <span aria-hidden="true">→</span></a>
         </article>
       </div>
     </section>

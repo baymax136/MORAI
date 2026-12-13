@@ -17,8 +17,10 @@
 
 
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
-        <item name="windowSplashScreenBackground">#171324</item>
-        <item name="windowSplashScreenAnimatedIcon">@drawable/morai_android_icon</item>
+        <item name="windowSplashScreenBackground">#090F20</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/morai_launch</item>
+        <item name="android:statusBarColor">#090F20</item>
+        <item name="android:navigationBarColor">#090F20</item>
         <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
     </style>
 

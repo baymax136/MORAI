@@ -260,6 +260,21 @@ test('CDP keeps local threads in their project and acts only on the matching con
   assert.equal(intermediate.text, 'Unwrapped progress message');
   assert.equal(intermediate.phase, 'commentary');
   await page.evaluate(() => {
+    const block = document.createElement('div');
+    block.id = 'image-answer';
+    block.dataset.markdownTextStyle = 'assistant-message';
+    block.innerHTML = `<button><span data-file-reference data-prompt-link-href="/D:/project/截图.png">
+      <img src="blob:desktop-only" alt="预览"></span>打开</button>
+      <button><img src="./second.png" alt="第二张"></button><span hidden><img src="hidden.png"></span>`;
+    document.querySelector('[data-turn-key="turn"]').append(block);
+  });
+  const photo = (await desktop.snapshot(first)).items.at(-1);
+  assert.equal(photo.text, '');
+  assert.match(photo.html, /<img src="\/D:\/project\/截图.png" alt="预览">/);
+  assert.match(photo.html, /<img src=".\/second.png"/);
+  assert.doesNotMatch(photo.html, /blob:|hidden.png|button|打开/);
+  await page.locator('#image-answer').evaluate(node => node.remove());
+  await page.evaluate(() => {
     const turn = document.createElement('div');
     turn.dataset.turnKey = 'same-native-turn';
     for (const id of ['first-send', 'first-send', 'second-send']) {

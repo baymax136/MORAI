@@ -60,7 +60,7 @@ import { loadClientDefaults, normalizeClientDefaults, publicClientDefaults, writ
 import { createMcpManager, listConfiguredMcpForClient } from './lib/mcp-manager.mjs';
 import { createNotificationDispatcher, loadNotificationConfig, normalizeNotificationConfig, publicNotificationConfig, sendWebhookNotification, writeNotificationConfig } from './lib/notifications.mjs';
 import { createDesktopTaskNotifications } from './lib/task-notifications.mjs';
-import { collectThreadArtifacts, listWorkspaceFiles, readWorkspaceFileInfo, readWorkspaceFilePreview } from './lib/workspace-files.mjs';
+import { collectThreadArtifacts, listWorkspaceFiles, streamWorkspaceFile, readWorkspaceFilePreview } from './lib/workspace-files.mjs';
 import { createTerminalSessionManager } from './lib/web-terminal.mjs';
 import { searchThreadTranscripts } from './lib/thread-search.mjs';
 import { createPetStore, loadL2dVendorAssets } from './lib/pet-store.mjs';
@@ -594,6 +594,7 @@ const staticFiles = new Map([
   ['/task-panels.js', './public/task-panels.js', 'text/javascript'],
   ['/notifications.js', './public/notifications.js', 'text/javascript'],
   ['/workspace-files.js', './public/workspace-files.js', 'text/javascript'],
+  ['/workspace-download.js', './public/workspace-download.js', 'text/javascript'],
   ['/workspace-link.js', './public/workspace-link.js', 'text/javascript'],
   ['/web-terminal.js', './public/web-terminal.js', 'text/javascript'],
   ['/share-export.js', './public/share-export.js', 'text/javascript'],
@@ -781,26 +782,13 @@ function listCodexSubagents(parentId) {
   }
 }
 
-async function serveWorkspaceFileRoute(cwd, searchParams, response) {
+async function serveWorkspaceFileRoute(cwd, searchParams, request, response) {
   const relPath = searchParams.get('path') || '';
   if (!relPath) return json(response, 400, { error: '请提供文件路径。' });
   if (searchParams.get('preview') === '1') {
     return json(response, 200, readWorkspaceFilePreview(cwd, relPath));
   }
-  const info = readWorkspaceFileInfo(cwd, relPath);
-  const headers = {
-    'Content-Type': info.mime,
-    'Content-Length': info.size
-  };
-  if (searchParams.get('download') === '1') {
-    const encoded = encodeURIComponent(info.name).replace(/[!'()*]/g, char => '%' + char.charCodeAt(0).toString(16));
-    headers['Content-Disposition'] = `attachment; filename*=UTF-8''${encoded}`;
-  }
-  response.writeHead(200, headers);
-  const stream = createReadStream(info.fullPath);
-  stream.once('error', () => response.destroy());
-  response.once('close', () => stream.destroy());
-  return stream.pipe(response);
+  return streamWorkspaceFile(cwd, relPath, request, response, searchParams.get('download') === '1');
 }
 
 function isCodexTrackActive(track) {
@@ -1793,7 +1781,7 @@ async function handleProviderRequest(provider, subPath, request, response, endpo
   if (action === 'file' && request.method === 'GET' && fileId === undefined) {
     const info = provider.findThread(threadId);
     if (!info?.cwd) return json(response, 404, { error: '该会话未绑定本地工作区目录。' });
-    return await serveWorkspaceFileRoute(info.cwd, searchParams, response);
+    return await serveWorkspaceFileRoute(info.cwd, searchParams, request, response);
   }
   if (action === 'artifacts' && request.method === 'GET' && fileId === undefined) {
     const files = typeof provider.readArtifacts === 'function' ? await provider.readArtifacts(threadId) : [];
@@ -3202,7 +3190,7 @@ async function handleRequest(request, response) {
     if (threadRoute && action === 'file' && request.method === 'GET' && fileId === undefined) {
       const row = findThread(threadId);
       if (!row?.cwd) return json(response, 404, { error: '该会话未绑定本地工作区目录。' });
-      return await serveWorkspaceFileRoute(row.cwd, searchParams, response);
+      return await serveWorkspaceFileRoute(row.cwd, searchParams, request, response);
     }
     if (threadRoute && action === 'artifacts' && request.method === 'GET' && fileId === undefined) {
       const row = findThread(threadId);

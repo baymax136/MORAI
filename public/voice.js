@@ -1,4 +1,4 @@
-import { localizeError } from './error-text.js';
+import { localizeError, microphonePermissionMessage } from './error-text.js';
 
 const VAD_INTERVAL_MS = 60;
 const PAUSE_FLUSH_MS = 500;
@@ -926,6 +926,8 @@ export function installVoice(button, input, feedback, transcribe, {
       }, { once: true });
     });
     session.wsReady = wsReady;
+    // A permission dialog can outlive the handshake or prevent the await below.
+    void wsReady.catch(() => {});
 
     ws.addEventListener('message', event => {
       if (active !== session || session.cancelled) return;
@@ -1010,7 +1012,7 @@ export function installVoice(button, input, feedback, transcribe, {
       workletPromise
     ]);
     if (active !== session || session.cancelled) {
-      parkWarmStream(stream);
+      stream.getTracks().forEach(track => track.stop());
       return;
     }
     session.stream = stream;
@@ -1262,7 +1264,9 @@ export function installVoice(button, input, feedback, transcribe, {
 
   async function startSession(mode) {
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
-      feedback('网页录音需要 HTTPS 和支持录音的浏览器。你也可以使用手机输入法的语音键。', true);
+      feedback(window.moraiNativeTts || window.moraiFileSaver
+        ? '当前连接无法录音，请改用 HTTPS 地址或公网加密中继，也可以使用输入法的语音键。'
+        : '网页录音需要 HTTPS 和支持录音的浏览器。你也可以使用手机输入法的语音键。', true);
       return;
     }
 
@@ -1392,7 +1396,7 @@ export function installVoice(button, input, feedback, transcribe, {
       if (active !== session) return;
       cancel();
       const messages = {
-        NotAllowedError: '麦克风未授权，请在浏览器里允许麦克风访问后重试。',
+        NotAllowedError: microphonePermissionMessage(),
         NotFoundError: '找不到可用麦克风。',
         NotReadableError: '无法读取麦克风，请检查麦克风是否被其他应用占用。'
       };

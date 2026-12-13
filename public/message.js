@@ -4,7 +4,7 @@ import { icon, iconButton, referenceIcon } from './icons.js';
 import { mathExtensions, renderFormulas } from './markdown-math.js';
 import { handoffButton, handoffSourceLink } from './thread-handoff.js';
 import { t } from './i18n.js';
-import { parseWorkspaceLink } from './workspace-link.js';
+import { parseWorkspaceLink, workspaceLinkRelative } from './workspace-link.js';
 import {
   getCachedTranslation,
   getTargetLang,
@@ -38,7 +38,17 @@ const cjkStrongExtension = {
 };
 
 const markdown = new Marked({ breaks: true, extensions: [...mathExtensions, cjkStrongExtension] });
+// Keep native paths out of src, including while the sanitized fragment is adopted.
+const workspaceImages = new WeakMap();
 DOMPurify.addHook('beforeSanitizeAttributes', node => {
+  if (node.nodeName === 'IMG') {
+    const src = node.getAttribute('src')?.trim();
+    if (!src || /^(?:\/api\/|https?:\/\/|data:image\/)/i.test(src)) return;
+    node.removeAttribute('src');
+    const link = parseWorkspaceLink(src, { fileReference: true });
+    if (link && /\.(?:png|jpe?g|gif|webp|svg|bmp|ico)$/i.test(link.path)) workspaceImages.set(node, link);
+    return;
+  }
   if (node.nodeName !== 'A') return;
   node.removeAttribute('data-morai-workspace-link');
   const href = node.getAttribute('href');
@@ -178,8 +188,8 @@ function setCodeLines(pre, source) {
   return code;
 }
 
-export function renderMarkdown(container, text) {
-  return renderMessageMarkup(container, markdown.parse(text));
+export function renderMarkdown(container, text, workspace) {
+  return renderMessageMarkup(container, markdown.parse(text), workspace);
 }
 
 function sanitizeMessageMarkup(markup, options) {
@@ -239,7 +249,84 @@ export function transcriptSearchContent(item, text) {
   return wrapper;
 }
 
-export function renderMessageMarkup(container, markup) {
+// Direct Android connections may load this module alongside an older desktop UI.
+function directWorkspace(threadId) {
+  if (!window.moraiFileSaver || !threadId) return;
+  const params = new URL(location.href).searchParams;
+  if (params.get('mode') === 'chatgpt' || params.get('thread') !== threadId) return;
+  const agent = params.get('agent');
+  const base = agent && agent !== 'codex' ? '/api/agents/' + encodeURIComponent(agent) : '/api';
+  return { base: base + '/threads/' + encodeURIComponent(threadId) };
+}
+
+async function workspaceImageUrl(link, workspace) {
+  if (!workspace?.base) return '';
+  let path = link.relative ? link.path : workspaceLinkRelative(link, workspace.cwd);
+  if (!path && !workspace.cwd) {
+    workspace.rootRequest ??= fetch(workspace.base + '/files', { cache: 'no-store' })
+      .then(response => response.ok ? response.json() : null).then(list => list?.root);
+    path = workspaceLinkRelative(link, await workspace.rootRequest);
+  }
+  return path ? workspace.base + '/file?' + new URLSearchParams({ path }) : '';
+}
+
+function previewImage(image) {
+  if (!image.naturalWidth) return;
+  const dialog = element('dialog', '', 'reply-image-preview');
+  const close = iconButton('close', t('关闭'));
+  const full = element('img');
+  full.alt = image.alt;
+  full.src = image.currentSrc || image.src;
+  dialog.setAttribute('aria-label', image.alt || t('查看原图'));
+  dialog.append(close, full);
+  dialog.addEventListener('click', event => {
+    if (event.target !== full) dialog.close();
+  });
+  dialog.addEventListener('close', () => dialog.remove(), { once: true });
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+function renderReplyImage(source, workspace) {
+  const local = workspaceImages.get(source);
+  const src = source.getAttribute('src')?.trim() || '';
+  const remote = /^https?:\/\//i.test(src);
+  const img = element('img', '', 'markdown-image');
+  img.alt = source.alt || local?.path.split('/').at(-1) || t('图片');
+  img.loading = 'lazy';
+  img.decoding = 'async';
+  const nested = source.closest('a');
+  const wrapper = nested ? img : element(remote ? 'a' : 'button', '', 'markdown-image-link');
+  if (!nested) {
+    if (remote) {
+      wrapper.href = src;
+      wrapper.target = '_blank';
+      wrapper.rel = 'noopener noreferrer';
+    } else {
+      wrapper.type = 'button';
+      wrapper.addEventListener('click', () => previewImage(img));
+    }
+    wrapper.title = t('查看原图');
+    wrapper.append(img);
+  }
+  source.replaceWith(wrapper);
+  function unavailable() {
+    const fallback = element('span', t('图片无法加载：{name}', { name: img.alt }), 'reply-image-error');
+    if (remote) img.replaceWith(fallback);
+    else wrapper.replaceWith(fallback);
+  }
+  img.addEventListener('error', unavailable, { once: true });
+  if (local) {
+    void workspaceImageUrl(local, workspace).then(url => {
+      if (url) img.src = url;
+      else unavailable();
+    }, unavailable);
+  } else if (remote || /^(?:\/api\/|data:image\/)/i.test(src)) {
+    img.src = src;
+  } else unavailable();
+}
+
+export function renderMessageMarkup(container, markup, workspace) {
   const previous = [...container.querySelectorAll('.code-block pre')];
   const fragment = sanitizeMessageMarkup(markup);
   for (const input of fragment.querySelectorAll('input')) {
@@ -255,25 +342,7 @@ export function renderMessageMarkup(container, markup) {
     anchor.target = '_blank';
     anchor.rel = 'noreferrer noopener';
   }
-  for (const img of [...fragment.querySelectorAll('img')]) {
-    const src = (img.getAttribute('src') || '').trim();
-    if (!/^(?:\/api\/|https?:\/\/|data:image\/)/i.test(src)) {
-      img.remove();
-      continue;
-    }
-    img.loading = 'lazy';
-    img.decoding = 'async';
-    img.className = 'markdown-image';
-    if (!img.closest('a')) {
-      const link = element('a', '', 'markdown-image-link');
-      link.href = src;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      link.title = img.alt ? `${img.alt}（点击查看原图）` : '点击查看原图';
-      img.replaceWith(link);
-      link.append(img);
-    }
-  }
+  for (const img of fragment.querySelectorAll('img')) renderReplyImage(img, workspace);
   const code = [...fragment.querySelectorAll('pre')].map((pre, index) => codeBlock(pre, previous[index]));
   for (const table of fragment.querySelectorAll('table')) {
     for (const cell of table.querySelectorAll('th[align], td[align]')) {
@@ -425,7 +494,7 @@ function renderUserText(container, text, replies) {
   return [rows.map(row => row.speaker ? row.speaker + '：' + row.text : row.text).join('\n'), comment].filter(Boolean).join('\n\n');
 }
 
-export function createMessage(item, loadText, threadId, tts, onPromote, onHandoff) {
+export function createMessage(item, loadText, threadId, tts, onPromote, onHandoff, workspace = directWorkspace(threadId)) {
   const node = element('article', '', 'message ' + item.kind);
   const user = item.kind === 'userMessage';
   const assistant = item.kind === 'agentMessage';
@@ -502,8 +571,8 @@ export function createMessage(item, loadText, threadId, tts, onPromote, onHandof
   let translateButton;
   function renderOriginalBody() {
     if (user) userCopy = renderUserText(text, lastText, lastReplies ? JSON.parse(lastReplies) : undefined);
-    else if (lastMarkup) renderMessageMarkup(text, lastMarkup);
-    else renderMarkdown(text, lastText);
+    else if (lastMarkup) renderMessageMarkup(text, lastMarkup, workspace);
+    else renderMarkdown(text, lastText, workspace);
   }
 
   function syncTranslateUi() {
@@ -547,11 +616,11 @@ export function createMessage(item, loadText, threadId, tts, onPromote, onHandof
       if (trState.display === 'bilingual') {
         renderOriginalBody();
         translatedLabel.textContent = targetLang === 'en' ? 'Translation (EN)' : '译文（中文）';
-        renderMarkdown(translatedBody, translatedText);
+        renderMarkdown(translatedBody, translatedText, workspace);
         translatedBox.hidden = false;
       } else {
         translatedBox.hidden = true;
-        renderMarkdown(text, translatedText);
+        renderMarkdown(text, translatedText, workspace);
       }
     } else {
       translatedBox.hidden = true;
@@ -658,7 +727,7 @@ export function createMessage(item, loadText, threadId, tts, onPromote, onHandof
       lastText += page.text;
       translatedForSource = '';
       if (user) userCopy = renderUserText(text, lastText);
-      else renderMarkdown(text, lastText);
+      else renderMarkdown(text, lastText, workspace);
       more.hidden = page.next === null;
       more.textContent = '继续阅读';
       if (translatable) scheduleAutoTranslate(true);
@@ -755,10 +824,10 @@ export function createMessage(item, loadText, threadId, tts, onPromote, onHandof
         syncSpeak();
       }
       const replies = next.questionReplies && JSON.stringify(next.questionReplies);
-      const contentChanged = preview !== next.text || lastMarkup !== next.html || lastReplies !== replies;
+      const contentChanged = preview !== (next.text ?? '') || lastMarkup !== next.html || lastReplies !== replies;
       if (contentChanged) {
         const hadPrev = Boolean(preview);
-        preview = lastText = next.text;
+        preview = lastText = next.text ?? '';
         lastMarkup = next.html;
         lastReplies = replies;
         retryCount = 0;
@@ -786,7 +855,7 @@ export function createMessage(item, loadText, threadId, tts, onPromote, onHandof
       } else if (!promoting) {
         promoteButton.textContent = t('引导');
       }
-      text.hidden = !next.text && !(next.questionReplies?.length);
+      text.hidden = !next.text && !next.html && !(next.questionReplies?.length);
       const ctxSig = JSON.stringify(next.contextBlocks ?? []);
       if (ctxSig !== lastContextBlocks) {
         const openTitles = new Set([...contextWrap.querySelectorAll('details[open]')].map(d => d.dataset.ctxKey));

@@ -1,4 +1,85 @@
 #pairing-screen > [data-landing-content] { display: none; }
+#android-launch, #pairing-screen[data-relay-landing] {
+  background:
+    radial-gradient(ellipse 70% 45% at 10% 0, #5141a333, transparent),
+    radial-gradient(ellipse 70% 45% at 96% 18%, #13639129, transparent),
+    #090f20;
+  color: #f2f6ff;
+}
+#android-launch {
+  position: fixed; inset: 0; z-index: 9999; overflow: hidden;
+  display: grid; place-items: center; transition: opacity .22s ease;
+}
+#android-launch.leaving { pointer-events: none; opacity: 0; }
+.android-orbit {
+  width: 128px; height: 128px; position: relative; display: grid; place-items: center;
+  border-radius: 50%; isolation: isolate;
+  box-shadow: 0 0 110px 25px #476bff29, inset 0 0 80px #455cf71a;
+}
+.android-orbit::before, .android-orbit::after {
+  content: ""; position: absolute; inset: -8% -90%; z-index: -1;
+  border: 1px solid #92adff35; border-radius: 50%; transform: rotate(-21deg);
+  background: radial-gradient(circle at 16% 14%, #bdcaff 0 2px, #7a92ff40 3px, transparent 9px),
+              radial-gradient(circle at 87% 83%, #99fbff 0 2px, #4cfbff30 3px, transparent 10px);
+}
+.android-orbit::after { inset: -24% -128%; border-color: #9ab7ff26; transform: rotate(-21deg); opacity: .7; }
+#android-launch img { width: 100%; height: auto; filter: drop-shadow(0 10px 24px #5692fe44); }
+#android-launch strong, .android-brand {
+  display: block; letter-spacing: .24em; padding-left: .24em; text-align: center;
+  font-family: system-ui, sans-serif; font-weight: 700;
+}
+#android-launch strong { position: absolute; top: calc(50% + 126px); font-size: 23px; }
+.android-pulse {
+  position: absolute; bottom: max(10%, env(safe-area-inset-bottom)); width: 48px; height: 3px;
+  border-radius: 4px; background: linear-gradient(90deg, #ab95ff, #59dfee);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .android-pulse { animation: morai-pulse 1s ease-in-out infinite alternate; }
+  @keyframes morai-pulse { from { opacity: .38; transform: scaleX(.5); } }
+}
+@media (prefers-reduced-motion: reduce) { #android-launch { transition: none; } }
+#pairing-screen[data-relay-landing] {
+  display: flex; flex-direction: column; justify-content: center; align-items: center;
+  overflow: hidden; padding: max(26px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right))
+    max(18px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
+}
+#pairing-screen #pairing {
+  --page: #253450; --surface: #111c32; --subtle: #111b31; --line: #2d3b58;
+  --blue-text: #a8c6ff; --muted: #a6b3ce;
+  width: min(100%, 390px); border: 0; background: none; padding: 0; margin: 0;
+  box-shadow: none; position: relative;
+}
+#pairing .android-orbit { width: 68px; height: 68px; margin: 20px auto 30px; }
+#pairing .android-orbit img { width: 100%; height: auto; }
+#pairing .android-brand { font-size: 14px; }
+#pairing #pairing-title { margin: clamp(24px, 3.8vh, 40px) 0 6px; text-align: center; font-size: 26px; }
+#pairing #pairing-subtitle { margin-bottom: 24px; text-align: center; }
+#pairing .relay-pair-tabs { border-radius: 15px; padding: 4px; margin-bottom: 22px; }
+#pairing .relay-pair-tabs button { border-radius: 11px; font-size: 15px; }
+#pairing .relay-pair-tabs [aria-selected=true] { color: #e4eeff; background: #293c60; box-shadow: inset 0 1px #ffffff15; }
+#pairing .relay-account-form label { font-size: 14px; color: #dbe4fa; margin: 0 0 8px 2px; }
+#pairing .relay-account-form input {
+  border-radius: 13px; padding: 0 16px; min-height: 52px; margin-bottom: 18px;
+  color: #f2f5ff; background-color: #121e34;
+}
+#pairing input::placeholder { color: #8394b2; }
+#pairing .action-button.primary {
+  min-height: 52px; margin-top: 5px; font-size: 16px; font-weight: 650; border: 0; border-radius: 14px;
+  color: white; background: linear-gradient(112deg, #6654e8, #3269e3 70%, #2478d4);
+  box-shadow: 0 8px 28px #2451c333;
+}
+#pairing .relay-account-links { margin: 6px 0 12px; }
+#pairing #pairing-machine-list, #pairing .android-check-update {
+  display: block; margin: 0 auto; justify-content: center; width: 100%; border-radius: 12px;
+  background: transparent; border: 1px solid #34425e; color: #d8e4ff; min-height: 46px; font-size: 14px;
+}
+#pairing .android-check-update { border: 0; margin-top: 10px; color: #9eafce; font-size: 13px; }
+@media (max-height: 695px) {
+  #pairing .android-orbit { width: 52px; height: 52px; margin: 0 auto 20px; }
+  #pairing #pairing-title { margin-top: 16px; font-size: 23px; }
+  #pairing #pairing-subtitle, #pairing .relay-pair-tabs { margin-bottom: 12px; }
+  #pairing .relay-account-form input { margin-bottom: 12px; min-height: 46px; }
+}
 .config-head-actions:has(button) { flex-wrap: wrap; min-width: 0; }
 .config-head-actions > button { min-height: 44px; white-space: nowrap; }
 @media (max-width: 460px) {

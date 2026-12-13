@@ -537,7 +537,9 @@ export function installPairing(authenticate, onReady, onMachineLink, onVisibilit
       if (relayPane) relayPane.hidden = !isRelay;
       if (isRelay) {
         if (titleEl) titleEl.textContent = '连接你的电脑';
-        if (subtitleEl) subtitleEl.textContent = '登录中继账号选择在线电脑，或扫描电脑端的配对二维码。';
+        if (subtitleEl) subtitleEl.textContent = window.__moraiAndroid
+          ? '登录或扫码，继续桌面上的 AI 会话'
+          : '登录中继账号选择在线电脑，或扫描电脑端的配对二维码。';
         const supportsSub = relay.serverInfo?.authMode === 'subscription' || relay.serverInfo?.authMode === undefined;
         relayTabs.hidden = !supportsSub;
         setRelayTab(supportsSub ? relayTab : 'scan');

@@ -547,6 +547,8 @@ function turnBlocks(turn) {
         file.removed += change.removed;
         if (change.hasDiff) file.edits.push({ id: item.id, index: change.index, key: item.id + ':' + change.index });
       }
+    } else if (item.kind === 'tool' && item.generatedImage) {
+      blocks.push({ ...item, key, kind: 'generatedImage' });
     } else if (['reasoning', 'commandExecution', 'tool', 'fileChange'].includes(item.kind)) {
       const previous = blocks.at(-1);
       const entry = item.kind === 'fileChange' ? { ...item, kind: 'tool', label: '文件变更' } : item;
@@ -722,10 +724,18 @@ export function createTranscript(container, request, tts, onPromote, onHandoff) 
           update(turn) {
             reconcile(node, turnBlocks(turn), blocks, item => {
               if (item.kind === 'stack') return executionStack(read);
+              if (item.kind === 'generatedImage') {
+                const node = element('div', '', 'message markdown');
+                const images = item.media.filter(file => file.type === 'image')
+                  .map(file => `![${t('生成图片')}](<${read.url(item.id, { media: file.index })}>)`);
+                renderMarkdown(node, images.join('\n'));
+                return { node, update() {} };
+              }
               if (item.kind === 'files') return fileCard(item, read,
                 onHandoff && (excerpt => onHandoff({ threadId, ...excerpt })));
               if (['event', 'todo-list'].includes(item.kind)) return textCard(item);
-              return createMessage(item, offset => read(item.id, { offset }), threadId, tts, onPromote, onHandoff);
+              return createMessage(item, offset => read(item.id, { offset }), threadId, tts, onPromote, onHandoff,
+                request?.workspace?.(threadId));
             });
           }
         };

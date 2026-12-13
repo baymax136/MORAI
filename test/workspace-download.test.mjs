@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +12,7 @@ import { chromium, devices } from 'playwright-core';
 import { createRelayDeviceStore, loadOrCreateHostIdentity } from '../lib/relay-devices.mjs';
 import { createRelayHostManager } from '../lib/relay-host.mjs';
 import { encodeRelayPairingPayload } from '../lib/tunnel-mux.mjs';
+import { streamWorkspaceFile } from '../lib/workspace-files.mjs';
 import { createRelayServer } from '../relay-server/server.mjs';
 
 const chrome = [chromium.executablePath(),
@@ -31,21 +32,53 @@ test('workspace files download through the encrypted relay from both lists and t
   let bytes = randomBytes(40 * 1024 * 1024);
   const file = { name: '测试 + 结果.bin', relPath: '目录/测试 + 结果.bin', size: bytes.length, exists: true, kind: 'binary' };
   const prefix = '/api/threads/fixture';
+  const png = await readFile(new URL('../public/morai-icon-192.png', import.meta.url));
+  const imageRequests = [];
   let present = true;
   let releaseRemainder;
   const requests = [];
+  const ranges = [];
+  let interrupt;
+  let ranged = false;
 
   const desktop = createServer((req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
     if (req.headers['x-morai-internal-auth'] !== secret) return json(403, {});
     if (url.pathname === `${prefix}/artifacts`) return json(200, { files: [file] });
+    if (url.pathname === `${prefix}/items/output` && url.searchParams.get('media') === '0') {
+      return res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': png.length }).end(png);
+    }
     if (url.pathname === `${prefix}/files`) return json(200, { root: '/Users/example/MORAI', relPath: '', entries: [file] });
+    if (url.pathname === `${prefix}/file` && url.searchParams.get('path') !== file.relPath) {
+      const path = url.searchParams.get('path');
+      imageRequests.push(path);
+      if (path?.startsWith('目录/') && path.endsWith('.png') && !url.searchParams.has('download') && !url.searchParams.has('preview')) {
+        return res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': png.length }).end(png);
+      }
+      return json(404, {});
+    }
     if (url.pathname !== `${prefix}/file` || url.searchParams.get('path') !== file.relPath || !present) {
       return json(404, { error: '找不到该文件。' });
     }
     if (url.searchParams.get('preview') === '1') return json(200, file);
     if (url.searchParams.get('download') !== '1') return json(400, {});
+    if (ranged) {
+      const { range, 'if-match': tag } = req.headers;
+      ranges.push({ range, tag });
+      const [, start, end] = /^bytes=(\d+)-(\d+)$/.exec(range || '')?.map(Number) || [];
+      if (!interrupt && start >= bytes.length / 2) {
+        interrupt = ranges.length - 1;
+        res.writeHead(206, {
+          'Content-Range': `bytes ${start}-${end}/${bytes.length}`,
+          'Content-Length': end - start + 1, ETag: tag
+        });
+        // A truncated local stream becomes an early END frame on the encrypted tunnel.
+        res.end(bytes.subarray(start, start + 64 * 1024));
+        return;
+      }
+      return void streamWorkspaceFile(directory, file.relPath, req, res, true);
+    }
     requests.push(url);
     res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': bytes.length });
     if (requests.length === 1) {
@@ -117,6 +150,52 @@ test('workspace files download through the encrypted relay from both lists and t
   const publicFile = await fetch(`${origin}${prefix}/file?` + new URLSearchParams({ path: file.relPath, download: '1' }));
   assert.equal(publicFile.status, 404);
 
+  // The public relay must never receive the native path. Only the paired host serves image bytes.
+  const publicImageRequests = [];
+  page.on('request', request => {
+    if (request.url().startsWith(origin) && (request.resourceType() === 'image' || request.url().includes('/file?'))) {
+      publicImageRequests.push(request.url());
+    }
+  });
+  await page.evaluate(async () => {
+    const { createTranscript } = await import('/turns.js');
+    const { renderMessageMarkup } = await import('/message.js');
+    const feed = document.createElement('div');
+    feed.id = 'image-test';
+    document.querySelector('main').prepend(feed);
+    const root = document.createElement('div');
+    feed.append(root);
+    const request = () => {};
+    request.url = (thread, id, params) => '/api/threads/' + thread + '/items/' + id + '?' + new URLSearchParams(params);
+    request.workspace = thread => ({ base: '/api/threads/' + thread, cwd: 'D:\\file\\MORAI' });
+    createTranscript(root, request).update('fixture', [{ id: 't' }], [
+      { kind: 'tool', id: 'output', turnId: 't', generatedImage: true, media: [{ index: 0, type: 'image' }] },
+      { kind: 'agentMessage', id: 'a', turnId: 't',
+        text: '| 截图 | 相对路径 |\n|---|---|\n| ![启动页](/D:/file/MORAI/目录/截图%20+%201.png) | ![登录页](./目录/登录.png) |' },
+      { kind: 'agentMessage', id: 'b', turnId: 't', text: '',
+        html: '<img src="file:///d:/FILE/morai/目录/无文字.png" alt="无文字">' },
+      { kind: 'agentMessage', id: 'c', turnId: 't',
+        text: '![越界](D:/file/other/secret.png) ![上级](../secret.png) ![丢失](missing.png) ![非图片](./secret.txt)' }
+    ]);
+    const older = document.createElement('div');
+    feed.append(older);
+    renderMessageMarkup(older, '<img src="/Users/example/MORAI/目录/旧版.png" alt="旧版">', { base: '/api/threads/fixture' });
+  });
+  await page.waitForFunction(() => document.querySelectorAll('#image-test img').length === 5 &&
+    [...document.querySelectorAll('#image-test img')].every(image => image.naturalWidth === 192 && image.src.startsWith('blob:')),
+  null, { timeout: 5000 }).catch(async error => {
+    throw new Error(`${error.message}\n${await page.locator('#image-test').innerHTML()}\n${diagnostics.join('\n')}`);
+  });
+  assert.equal(await page.getByAltText('无文字').isVisible(), true);
+  assert.equal(await page.getByAltText('生成图片').isVisible(), true);
+  assert.equal(await page.locator('#image-test .reply-image-error').count(), 4);
+  assert.deepEqual(imageRequests.sort(), ['目录/截图 + 1.png', '目录/登录.png', '目录/无文字.png', '目录/旧版.png', 'missing.png'].sort());
+  assert.deepEqual(publicImageRequests, []);
+  await page.getByAltText('启动页').click({ timeout: 3000 });
+  await page.locator('dialog.reply-image-preview[open] img').waitFor({ timeout: 2000 });
+  await page.locator('dialog.reply-image-preview button').click();
+  await page.locator('#image-test').evaluate(node => node.remove());
+
   const rowDownload = page.getByText('下载', { exact: true });
   async function verifyDownload(action, afterStart) {
     const [download] = await Promise.all([
@@ -136,6 +215,15 @@ test('workspace files download through the encrypted relay from both lists and t
     // Withhold the remaining bytes until the browser has opened the download.
     releaseRemainder();
   });
+  await mkdir(join(directory, '目录'));
+  await writeFile(join(directory, file.relPath), bytes);
+  ranged = true;
+  await verifyDownload(page.getByRole('link', { name: 'Mac 消息文件' }));
+  assert.ok(interrupt > 0);
+  assert.ok(ranges[interrupt].tag);
+  assert.deepEqual(ranges[interrupt + 1], ranges[interrupt]);
+  assert.equal(ranges.filter(r => r.range.startsWith('bytes=0-')).length, 1);
+  ranged = false;
   bytes = randomBytes(180 * 1024);
   file.size = bytes.length;
   await page.getByRole('button', { name: '项目目录' }).click();

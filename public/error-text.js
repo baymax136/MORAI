@@ -1,5 +1,12 @@
 const hasChinese = value => /[\u4e00-\u9fff]/.test(value);
 
+export function microphonePermissionMessage() {
+  if (window.__moraiAndroid || window.moraiNativeTts || window.moraiFileSaver) {
+    return '麦克风未授权。请在手机「设置 → 应用 → MORAI → 权限 → 麦克风」中选择「使用应用时允许」，再重试。';
+  }
+  return '麦克风未授权，请在浏览器里允许麦克风访问后重试。';
+}
+
 const errorRules = [
   // Network & fetch errors (Chrome, Safari/iOS, Firefox, Node undici)
   [/\b(?:ECONNREFUSED|ERR_CONNECTION_REFUSED)\b/i, '连接被拒绝，请确认目标服务已启动且端口可用。'],

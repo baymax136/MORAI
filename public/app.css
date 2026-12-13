@@ -473,7 +473,13 @@ svg { display: block; width: 1em; height: 1em; flex: none; }
 .markdown hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 .markdown :not(pre) > code { background: var(--subtle); border-radius: 5px; padding: 1.5px 5px; font: .9em var(--mono); overflow-wrap: anywhere; }
 .markdown-image-link { display: inline-block; max-width: 100%; margin: 8px 0; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); background: var(--subtle); line-height: 0; }
+button.markdown-image-link { padding: 0; cursor: zoom-in; }
 .markdown-image { display: block; max-width: min(100%, 520px); max-height: 440px; width: auto; height: auto; object-fit: contain; }
+.reply-image-error { display: inline-block; padding: 6px 10px; color: var(--muted); font-size: .92em; line-height: 1.5; overflow-wrap: anywhere; }
+dialog.reply-image-preview { width: fit-content; max-width: calc(100% - 20px); max-height: 96dvh; margin: auto; padding: 0; border-radius: 14px; zoom: 1; }
+.reply-image-preview::backdrop { background: #000b; }
+.reply-image-preview img { display: block; max-width: 100%; max-height: 95dvh; object-fit: contain; }
+.reply-image-preview .icon-button { position: absolute; top: 8px; right: 8px; background: #000a; color: #fff; border-radius: 50%; }
 .table-wrap { overflow-x: auto; margin: 12px 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); -webkit-overflow-scrolling: touch; }
 .markdown table { border-collapse: separate; border-spacing: 0; width: 100%; min-width: 100%; font-size: calc(13.5px * var(--text-scale)); line-height: 1.5; }
 .markdown td, .markdown th { min-width: 5.5em; text-align: left; vertical-align: top; padding: 8px 12px; border-bottom: 1px solid var(--thin-line); border-right: 1px solid var(--thin-line); overflow-wrap: break-word; }
@@ -968,6 +974,13 @@ a.message-document:hover { background: var(--hover); border-color: var(--line); 
 .question-form + .question-form { border-top: 1px solid var(--line); }
 .question-form fieldset { border: 0; min-width: 0; margin: 0 0 12px; padding: 0; }
 .question-form legend { padding: 0; margin-bottom: 8px; font-size: max(16px, var(--font-size)); font-weight: 650; line-height: 1.45; overflow-wrap: anywhere; }
+.question-summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  width: 100%; min-height: 40px; margin-bottom: 8px; padding: 6px 10px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--blue-soft); color: var(--ink); font-size: 14px;
+}
+.question-summary span:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.question-summary span:last-child { flex: none; color: var(--blue-text); }
 .question-options, .native-request-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .request-option {
   display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: start; gap: 9px;

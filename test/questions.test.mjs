@@ -1,7 +1,58 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import test from 'node:test';
+import { chromium, devices } from 'playwright-core';
+import { createRelayServer } from '../relay-server/server.mjs';
 import { answerPayload, questionReplies, questionReplyView } from '../lib/questions.mjs';
 import { questionGroups, transcript } from '../lib/transcript.mjs';
+
+const chrome = [chromium.executablePath(),
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/chromium'
+].find(existsSync);
+
+test('on mobile only selected questions collapse, with edit and retry until submission succeeds', { skip: !chrome }, async t => {
+  const server = createRelayServer({ accessToken: 'questions-fixture', staticDir: '', logger: { log() {} } });
+  const { port } = await server.listen({ host: '127.0.0.1', port: 0 });
+  t.after(() => server.close());
+  const browser = await chromium.launch({ executablePath: chrome });
+  t.after(() => browser.close());
+  const page = await browser.newPage(devices['Pixel 7']);
+  page.setDefaultTimeout(5000);
+  await page.route('**/app.js?*', route => route.abort());
+  await page.goto(`http://127.0.0.1:${port}/`);
+  await page.evaluate(async () => {
+    const { installQuestions } = await import('/questions.js');
+    const panel = document.querySelector('#questions');
+    document.body.replaceChildren(panel);
+    window.answers = [];
+    const render = installQuestions(panel, async (thread, key, answers) => {
+      window.answers.push(answers);
+      if (window.answers.length === 1) throw new Error('网络中断');
+    });
+    window.refresh = () => render('test', [{ key: 'one', questions: [
+      { id: 'color', title: '颜色', options: [{ label: '红' }, { label: '蓝' }], custom: true },
+      { id: 'note', title: '备注', options: [], custom: true }
+    ] }]);
+    window.refresh();
+  });
+  const submit = page.getByRole('button', { name: '提交答案' });
+  await page.getByText('红', { exact: true }).tap();
+  await page.evaluate(() => window.refresh());
+  assert.equal(await page.locator('fieldset:visible').count(), 1);
+  assert.equal(await submit.isDisabled(), true);
+  await page.getByRole('button', { name: '修改第 1 题，红' }).tap();
+  await page.getByText('蓝', { exact: true }).tap();
+  await page.getByLabel('备注（自填答案）').fill('保留');
+  assert.deepEqual(await page.evaluate(() => window.answers), []);
+  await submit.tap();
+  await page.getByText('网络中断').waitFor();
+  await submit.tap();
+  await page.evaluate(() => window.refresh());
+  assert.equal(await page.locator('#questions').isHidden(), true);
+  assert.deepEqual(await page.evaluate(() => window.answers), Array(2).fill({ color: '蓝', note: '保留' }));
+});
 
 test('native questions belong to the current thread and only advertised methods are actionable', () => {
   const questions = [

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +12,7 @@ import { enforceRelayPolicy, normalizeRelayConfig, publicRelayConfig } from '../
 import { createRelayDeviceStore, loadOrCreateHostIdentity } from '../lib/relay-devices.mjs';
 import { createRelayHostManager } from '../lib/relay-host.mjs';
 import { createRelayClient } from '../lib/relay-client.mjs';
+import { streamWorkspaceFile } from '../lib/workspace-files.mjs';
 import { generateIdentityKeyPair } from '../lib/tunnel-crypto.mjs';
 import { decodeRelayPairingPayload, encodeRelayPairingPayload } from '../lib/tunnel-mux.mjs';
 import { buildTurnCredentials, createRelayServer } from '../relay-server/server.mjs';
@@ -26,7 +27,7 @@ async function waitFor(predicate, timeoutMs = 6000, intervalMs = 40) {
   throw new Error('Timed out waiting for condition');
 }
 
-function createMockLocalMorai(internalAuthToken) {
+function createMockLocalMorai(internalAuthToken, workspace) {
   const sseControllers = new Set();
   const server = createServer((req, res) => {
     if (req.headers['x-morai-internal-auth'] !== internalAuthToken) {
@@ -35,6 +36,9 @@ function createMockLocalMorai(internalAuthToken) {
       return;
     }
     const url = new URL(req.url || '/', 'http://127.0.0.1');
+    if (workspace && req.method === 'GET' && url.pathname === '/api/threads/t1/file') {
+      return void streamWorkspaceFile(workspace, 'fixture.bin', req, res, true);
+    }
     if (req.method === 'GET' && url.pathname === '/api/machine') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ id: 'mock-pc', name: 'Test Workstation', device: req.headers['x-morai-remote-device'] }));
@@ -438,7 +442,7 @@ test('dual-server Active-Standby HA failover, E2EE HTTP/binary/SSE/WS, revocatio
 test('E2EE tunnel upgrades automatically to direct WebRTC P2P DataChannel and serves encrypted traffic', async () => {
   const tempDir = mkdtempSync(join(tmpdir(), 'morai-relay-p2p-'));
   const internalToken = randomBytes(24).toString('base64url');
-  const mockLocal = createMockLocalMorai(internalToken);
+  const mockLocal = createMockLocalMorai(internalToken, tempDir);
   const localPort = await mockLocal.start();
 
   const relay = createRelayServer({
@@ -500,6 +504,22 @@ test('E2EE tunnel upgrades automatically to direct WebRTC P2P DataChannel and se
     assert.equal(res.status, 200);
     const data = await res.json();
     assert.equal(data.id, 'mock-pc');
+
+    // A retry must work through the relay even while the P2P channel is still open.
+    const bytes = randomBytes(512 * 1024);
+    writeFileSync(join(tempDir, 'fixture.bin'), bytes);
+    const first = await client.fetch('/api/threads/t1/file', {
+      headers: { Range: 'bytes=0-262143' }, signal: AbortSignal.timeout(6000)
+    });
+    assert.equal(first.status, 206);
+    assert.deepEqual(Buffer.from(await first.arrayBuffer()), bytes.subarray(0, 262144));
+    const rest = await client.fetch('/api/threads/t1/file', {
+      headers: { Range: 'bytes=262144-', 'If-Match': first.headers.get('etag') },
+      relayOnly: true, signal: AbortSignal.timeout(6000)
+    });
+    assert.equal(rest.status, 206);
+    assert.deepEqual(Buffer.from(await rest.arrayBuffer()), bytes.subarray(262144));
+    assert.equal(client.status().transport, 'p2p');
   } finally {
     client?.close();
     hostManager.close();

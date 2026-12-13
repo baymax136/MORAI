@@ -1,4 +1,4 @@
-import { localizeError } from './error-text.js';
+import { localizeError, microphonePermissionMessage } from './error-text.js';
 import { icon, iconButton } from './icons.js';
 import { copyText, element } from './message.js';
 import { bindInlineTranslation, getSearchableText, subscribeTranslation } from './translator.js';
@@ -910,7 +910,9 @@ export function installChatgpt({
       render();
     } catch (err) {
       recording = false;
-      feedback(localizeError(err, '无法访问麦克风，请检查权限。'), true);
+      recordStream?.getTracks().forEach(track => track.stop());
+      recordStream = null;
+      feedback(err.name === 'NotAllowedError' ? microphonePermissionMessage() : localizeError(err, '无法访问麦克风，请检查权限。'), true);
       render();
     }
   }

@@ -4,6 +4,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.webkit.WebView;
+import androidx.core.splashscreen.SplashScreen;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.WebViewListener;
 import org.json.JSONObject;
@@ -12,12 +13,15 @@ public class MainActivity extends BridgeActivity {
     private WorkspaceFileSaver fileSaver;
     private PetOverlaySource petSource;
     private NativeSpeechBridge speech;
+    private AppUpdates updates;
 
     @Override
     public void onCreate(Bundle saved) {
+        SplashScreen.installSplashScreen(this);
         registerPlugin(MoraiPlugin.class);
         super.onCreate(saved);
         if (getBridge() != null) {
+            updates = new AppUpdates(this);
             ConfigurationBack.install(this, getBridge().getWebView());
             petSource = new PetOverlaySource(this, getBridge().getWebView(), null);
             getBridge().addWebViewListener(new WebViewListener() {
@@ -35,6 +39,7 @@ public class MainActivity extends BridgeActivity {
     protected void load() {
         fileSaver = new WorkspaceFileSaver(this);
         var webView = (android.webkit.WebView) findViewById(com.getcapacitor.android.R.id.webview);
+        webView.setBackgroundColor(0xff090f20);
         fileSaver.attach(webView, TaskNotificationBridge.APP_ORIGIN);
         speech = new NativeSpeechBridge(this);
         speech.attach(webView, TaskNotificationBridge.APP_ORIGIN);
@@ -46,11 +51,16 @@ public class MainActivity extends BridgeActivity {
         runOnUiThread(() -> { if (petSource != null) petSource.openSettings(); });
     }
 
+    void checkUpdate() {
+        runOnUiThread(() -> { if (updates != null) updates.check(true); });
+    }
+
     @Override
     public void onResume() {
         super.onResume();
         if (speech != null) speech.resume();
         if (petSource != null) petSource.resume();
+        if (updates != null) updates.check(false);
     }
 
     @Override
@@ -62,6 +72,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        if (updates != null) updates.close();
         if (speech != null) speech.pause();
         if (fileSaver != null) fileSaver.close();
         super.onDestroy();
