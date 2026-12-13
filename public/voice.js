@@ -229,6 +229,7 @@ function downsampleToInt16(float32, inputRate, targetRate = 16000) {
 }
 
 export function installVoice(button, input, feedback, transcribe, {
+  useDictation = () => false,
   canStream = () => false,
   canCloudRefine = () => false,
   getTriggerMode = () => 'toggle',
@@ -849,6 +850,7 @@ export function installVoice(button, input, feedback, transcribe, {
     active = undefined;
     cancelPausePolish(session);
     session.cancelled = true;
+    if (session.dictation) void window.__moraiAndroid.stopDictation(true);
     session.stopping = true;
     session.queue.length = 0;
     session.controller.abort();
@@ -1234,6 +1236,12 @@ export function installVoice(button, input, feedback, transcribe, {
   }
 
   function stopGracefully(session) {
+    if (session.dictation) {
+      session.stopping = true;
+      setStatus('processing');
+      void window.__moraiAndroid.stopDictation(false);
+      return;
+    }
     if (session.streaming) return stopStreamingGracefully(session);
     if (active !== session || session.stopping) return;
     session.stopping = true;
@@ -1263,6 +1271,22 @@ export function installVoice(button, input, feedback, transcribe, {
   }
 
   async function startSession(mode) {
+    if (useDictation()) {
+      releaseWarmStream();
+      const session = { dictation: true, started: true, triggerMode: mode, queue: [], controller: new AbortController() };
+      active = session;
+      setStatus('recording');
+      feedback('本机离线听写中…', false, true);
+      try {
+        const text = await window.__moraiAndroid.dictate();
+        if (active !== session) return;
+        enqueueInsert(text);
+        finishSession(session, { clearFeedback: true });
+      } catch (error) {
+        finishSession(session, { error: true, message: error.message });
+      }
+      return;
+    }
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
       feedback(window.moraiNativeTts || window.moraiFileSaver
         ? '当前连接无法录音，请改用 HTTPS 地址或公网加密中继，也可以使用输入法的语音键。'

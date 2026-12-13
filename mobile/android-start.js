@@ -10,6 +10,22 @@
   window.__moraiAndroid = {
     ready,
     relayOrigin,
+    dictationAvailable: async () => (await native('dictationAvailable')).available,
+    allowDictation: async () => (await native('requestPermissions', { permissions: ['microphone'] })).microphone === 'granted',
+    dictate: async () => (await native('dictate')).text,
+    stopDictation: cancel => native('stopDictation', { cancel }),
+    measureRelay: async origin => (await native('measureRelay', { origin })).ms,
+    deviceVoice: async (machine, value) => (await native('deviceVoice', { machine, value })).value,
+    requestSpeech: async ({ url, headers, body }) => {
+      const result = await window.Capacitor.nativePromise('CapacitorHttp', 'request', {
+        url, method: 'POST', headers, data: body, responseType: 'arraybuffer',
+        disableRedirects: true, connectTimeout: 5000, readTimeout: 20000
+      });
+      if (result.status !== 200 || typeof result.data !== 'string' || !result.data) {
+        throw new Error('云端语音请求失败（HTTP ' + result.status + '）');
+      }
+      return new Blob([Uint8Array.from(atob(result.data), c => c.charCodeAt(0))], { type: 'audio/mpeg' });
+    },
     openDirect: url => native('openDirect', { url }),
     scan: async () => {
       const result = await window.Capacitor.nativePromise('CapacitorBarcodeScanner', 'scanBarcode', {
@@ -30,6 +46,9 @@
   };
 
   document.addEventListener('DOMContentLoaded', () => {
+    try {
+      if (localStorage.getItem('morai:relay:active-host:v1')) document.getElementById('android-launch')?.remove();
+    } catch {}
     setTimeout(ready, 3500);
     const pairing = document.getElementById('pairing');
     const mark = pairing?.querySelector('.pairing-mark');

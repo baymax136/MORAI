@@ -127,7 +127,7 @@ function appendShareAttachments(section, files) {
 async function loadShareImages(card, resources) {
   const images = [...card.querySelectorAll('img')];
   await Promise.all(images.map(async img => {
-    const source = img.dataset.shareSource;
+    const source = img.dataset.shareSource || img.__moraiApiSrc;
     try {
       const url = new URL(source, document.baseURI);
       if (!['https:', 'http:', 'blob:', 'data:'].includes(url.protocol)) throw new Error();
@@ -136,7 +136,8 @@ async function loadShareImages(card, resources) {
         img.src = url.href;
       } else {
         if (!resources.has(url.href)) {
-          resources.set(url.href, fetch(url, {
+          const cached = window.__moraiRelay?.cachedImage?.(url.href);
+          resources.set(url.href, fetch(cached || url, {
             signal: AbortSignal.timeout(12_000),
             referrerPolicy: 'no-referrer'
           }).then(async response => {

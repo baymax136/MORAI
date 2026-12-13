@@ -29,6 +29,7 @@ final class ConfigurationBack {
                 webView.evaluateJavascript(RETURN_TO_CHAT, result -> {
                     pending = false;
                     if ("true".equals(result) || activity.isFinishing() || activity.isDestroyed()) return;
+                    if (activity instanceof MainActivity && activity.moveTaskToBack(true)) return;
                     setEnabled(false);
                     try { dispatcher.onBackPressed(); }
                     finally { setEnabled(true); }

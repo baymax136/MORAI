@@ -59,7 +59,7 @@ import { checkAccountAuthStatus, CLIENT_DISPLAY_NAMES, createAccountAuthManager,
 import { loadClientDefaults, normalizeClientDefaults, publicClientDefaults, writeClientDefaults } from './lib/client-defaults.mjs';
 import { createMcpManager, listConfiguredMcpForClient } from './lib/mcp-manager.mjs';
 import { createNotificationDispatcher, loadNotificationConfig, normalizeNotificationConfig, publicNotificationConfig, sendWebhookNotification, writeNotificationConfig } from './lib/notifications.mjs';
-import { createDesktopTaskNotifications } from './lib/task-notifications.mjs';
+import { createDesktopTaskNotifications, petStatusStream } from './lib/task-notifications.mjs';
 import { collectThreadArtifacts, listWorkspaceFiles, streamWorkspaceFile, readWorkspaceFilePreview } from './lib/workspace-files.mjs';
 import { createTerminalSessionManager } from './lib/web-terminal.mjs';
 import { searchThreadTranscripts } from './lib/thread-search.mjs';
@@ -589,6 +589,7 @@ const staticFiles = new Map([
   ['/voice.js', './public/voice.js', 'text/javascript'],
   ['/voice-worklet.js', './public/voice-worklet.js', 'text/javascript'],
   ['/tts-player.js', './public/tts-player.js', 'text/javascript'],
+  ['/tts-request.js', './public/tts-request.js', 'text/javascript'],
   ['/attachment-types.js', './public/attachment-types.js', 'text/javascript'],
   ['/reference-suggestions.js', './public/reference-suggestions.js', 'text/javascript'],
   ['/task-panels.js', './public/task-panels.js', 'text/javascript'],
@@ -1742,7 +1743,7 @@ async function handleProviderRequest(provider, subPath, request, response, endpo
       response.once('close', () => longStreams.delete(response));
     }
     taskNotifications.watch(provider, threadId);
-    return provider.stream(threadId, response);
+    return provider.stream(threadId, searchParams.get('view') === 'pet' ? petStatusStream(response) : response);
   }
   if (action === 'history' && request.method === 'GET' && fileId === undefined) {
     if (!provider.findThread(threadId)) return json(response, 404, { error: '本机找不到这条会话的历史记录。' });
@@ -2918,6 +2919,7 @@ async function handleRequest(request, response) {
   const endpoint = access.byHost.get(request.headers.host?.toLowerCase());
   if (!endpoint) return json(response, 421, { error: '请使用管理页中已启用的访问地址' });
   const { pathname: rawPathname, searchParams } = new URL(request.url, endpoint.origin);
+  if (rawPathname === '/tts-request.js') response.setHeader('Content-Security-Policy', "default-src 'none'; connect-src https:");
   let pathname = rawPathname;
   let routedAgent = '';
   let agentSubPath = '';
@@ -3027,6 +3029,9 @@ async function handleRequest(request, response) {
     }
     if (request.method === 'GET' && pathname === '/api/ui-preferences') {
       const bucket = searchParams.get('bucket') || 'desktop';
+      if (uiPreferences.updatedAt && searchParams.get('since') === uiPreferences.updatedAt) {
+        return json(response, 200, { unchanged: true });
+      }
       return json(response, 200, viewUiPreferencesForBucket(uiPreferences, bucket));
     }
     if (request.method === 'POST' && pathname === '/api/ui-preferences') {
@@ -3045,7 +3050,8 @@ async function handleRequest(request, response) {
       return json(response, 200, { ok: true, ...output });
     }
     if (request.method === 'GET' && pathname === '/api/pets') {
-      return json(response, 200, { pets: petStore.list() });
+      const id = searchParams.get('id');
+      return json(response, 200, { pets: petStore.list(id) });
     }
     if (request.method === 'POST' && pathname === '/api/pets/save') {
       const body = await readJson(request, 18 * 1024 * 1024);
@@ -3270,7 +3276,7 @@ async function handleRequest(request, response) {
         response.once('close', () => longStreams.delete(response));
       }
       taskNotifications.watch(codexNotificationSource, threadId);
-      return stream(threadId, response);
+      return stream(threadId, searchParams.get('view') === 'pet' ? petStatusStream(response) : response);
     }
     if (threadRoute && fileId === undefined && request.method === 'GET' && action === 'history') {
       const row = findThread(threadId);

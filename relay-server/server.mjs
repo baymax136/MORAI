@@ -747,6 +747,7 @@ export function createRelayServer(options = {}) {
         const isSw = url.pathname === '/sw.js';
         const isHtml = file.type.startsWith('text/html');
         const connectTargets = ["'self'", 'ws:', 'wss:', 'blob:', 'data:', ...peerOrigins, ...peerOrigins.map(o => o.replace(/^http/, 'ws'))];
+        if (url.pathname === '/tts-request.js') connectTargets.push('https:');
         res.setHeader(
           'Content-Security-Policy',
           `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; font-src 'self' data:; connect-src ${connectTargets.join(' ')}; img-src 'self' blob: data:; media-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`

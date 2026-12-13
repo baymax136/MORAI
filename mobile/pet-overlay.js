@@ -1,11 +1,12 @@
 import { BUILTIN_PETS, getLive2dMotionChoices, installFloatingPet } from './pet.js';
 import { createTaskAlertMonitor } from './notifications.js';
-import { connectPetRelay } from './relay-transport.js';
+import { connectPetRelay, installOverlayAssets } from './relay-transport.js';
 
 const builtins = new Set(BUILTIN_PETS.map(pet => pet.id));
 const status = document.getElementById('overlay-status');
 const monitor = createTaskAlertMonitor();
-const connectionFetch = window.fetch.bind(window);
+const connectionFetch = installOverlayAssets();
+window.fetch = connectionFetch;
 const BrowserEventSource = window.EventSource;
 let options = {};
 let pets = [];
@@ -145,7 +146,7 @@ function followSession() {
   const { thread, agent, mode } = options;
   if (!thread || mode === 'chatgpt') { stopStream(); return; }
   const prefix = agent === 'codex' ? '/api' : `/api/agents/${encodeURIComponent(agent)}`;
-  const path = `${prefix}/threads/${encodeURIComponent(thread)}/stream`;
+  const path = `${prefix}/threads/${encodeURIComponent(thread)}/stream?view=pet`;
   if (streamPath !== path) {
     if (streamPath) notice('', '');
     stopStream();
@@ -181,9 +182,8 @@ async function applyOverlaySettings(next) {
   const sequence = ++update;
   clearTimeout(settingsRetry);
   const skin = !next.skin || ['aria', 'mika', 'saki'].includes(next.skin) ? 'slime' : next.skin;
-  const host = next.profile?.hostId || next.directOrigin || '';
+  const host = next.profile ? JSON.stringify(next.profile) : next.directOrigin || '';
   const hostChanged = currentHost !== host;
-  const skinChanged = options.skin !== skin;
   options = { ...next, skin };
   if (hostChanged) {
     notice('', '');
@@ -193,12 +193,14 @@ async function applyOverlaySettings(next) {
     window.fetch = connectionFetch;
     window.EventSource = BrowserEventSource;
     currentHost = '';
-    pets = [];
+    pets = pets.filter(pet => pet.id === skin && pet.kind === 'live2d');
     if (next.profile) {
       try {
         const linked = await connectPetRelay(next.profile, next.identity);
         if (sequence !== update) { linked.close(); return; }
         connection = linked;
+        window.fetch = linked.fetch;
+        window.EventSource = linked.EventSource;
       } catch {
         if (sequence === update) notice('offline', '等待电脑连接');
         return;
@@ -207,17 +209,25 @@ async function applyOverlaySettings(next) {
     currentHost = host;
   }
 
-  if (!builtins.has(options.skin) && (hostChanged || skinChanged || !pets.some(pet => pet.id === options.skin))) {
-    if (!pets.some(pet => pet.id === options.skin)) {
-      renderer?.syncVisibility();
-      notice('resources', '正在加载桌宠…');
-    }
+  if (skin.startsWith('l2d-') && !pets.some(pet => pet.id === skin)) {
     try {
-      const reply = await fetch('/api/pets', { cache: 'no-store' });
+      const saved = JSON.parse(localStorage.getItem('morai:overlay-live2d'));
+      if (saved?.id === skin) pets = [saved];
+    } catch {}
+  }
+  if (!builtins.has(options.skin) && !pets.some(pet => pet.id === options.skin)) {
+    renderer?.syncVisibility();
+    notice('resources', '正在加载桌宠…');
+    try {
+      const reply = await fetch('/api/pets?id=' + encodeURIComponent(skin), { cache: 'no-store' });
       if (!reply.ok) throw new Error('桌宠资源不可用');
       const data = await reply.json();
       if (sequence !== update) return;
       pets = Array.isArray(data.pets) ? data.pets : [];
+      const selected = pets.find(pet => pet.id === skin && pet.kind === 'live2d');
+      if (selected) {
+        try { localStorage.setItem('morai:overlay-live2d', JSON.stringify(selected)); } catch {}
+      }
       renderer?.setCustomPets(pets);
     } catch {
       if (sequence !== update) return;

@@ -176,6 +176,11 @@ final class PetOverlaySource {
     static void returnToConversation(WebView view, Uri target) {
         String current = view.getUrl();
         if (target.toString().equals(current)) return;
+        if (target.getQueryParameter("relayHost") != null && "morai.localhost".equals(target.getHost())) {
+            view.evaluateJavascript("window.__moraiAndroid?.openConversation?.(" + JSONObject.quote(target.toString()) + ")",
+                handled -> { if (!"true".equals(handled)) view.loadUrl(target.toString()); });
+            return;
+        }
         if (current != null && "/settings".equals(Uri.parse(current).getPath())) {
             view.evaluateJavascript("(() => { const link = document.getElementById('config-back'); " +
                 "if (link?.href !== " + JSONObject.quote(target.toString()) + ") return false; " +

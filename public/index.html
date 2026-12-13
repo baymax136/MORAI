@@ -89,6 +89,10 @@
                 <span>显示语音输入</span>
                 <input id="quick-show-voice" type="checkbox">
               </label>
+              <label class="settings-quick-toggle" hidden>
+                <span>本机离线听写（不上传录音）</span>
+                <input id="quick-device-dictation" type="checkbox">
+              </label>
               <div class="settings-quick-row">
                 <span>语音触发</span>
                 <div id="quick-voice-trigger-group" class="quick-segmented" role="group" aria-label="语音触发方式">
@@ -1268,6 +1272,19 @@
               <button id="config-tts-test" type="button" class="action-button">试听当前音色</button>
             </div>
           </form>
+          <div id="device-voice" hidden>
+            <h3>本机直连语音服务</h3>
+            <p class="config-hint" id="device-voice-info"></p>
+            <div class="config-fields">
+              <label>本机专用 Key（不会发给电脑）
+                <input id="device-voice-key" type="password" autocomplete="off" maxlength="1024">
+              </label>
+            </div>
+            <div class="config-actions">
+              <button type="button" class="action-button" id="device-voice-enable">试听并启用直连</button>
+              <button type="button" class="action-button" id="device-voice-clear">清除本机 Key</button>
+            </div>
+          </div>
           <p id="config-tts-status" role="status"></p>
         </section>
         <section id="config-pairing" class="config-panel" data-admin hidden>

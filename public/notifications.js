@@ -129,7 +129,7 @@ export function createTaskAlertMonitor({
       const finished = !active && terminal.has(lastTurn?.status) && (
         (lastTurn.saved && (matchingRun || newlySaved)) ||
         (next.connection === 'live' && matchingRun &&
-          (!next.cdp || lastTurn.saved || reply || lastTurn.status !== 'completed'))
+          (!next.cdp || lastTurn.saved || reply || next.finalReply || lastTurn.status !== 'completed'))
       );
 
       let triggered = null;

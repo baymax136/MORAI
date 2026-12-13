@@ -312,7 +312,70 @@ export async function speakAndroidText(text, speed, { signal, prompt = true } = 
   }
 }
 
+export async function deviceVoice(machine, value) {
+  if (!machine) return null;
+  if (window.__moraiAndroid?.deviceVoice) return window.__moraiAndroid.deviceVoice(machine, value);
+  if (!window.isSecureContext) throw new Error('请通过 HTTPS 打开网页后再启用本机直连。');
+  const name = 'morai:device-voice:' + machine;
+  if (value?.key) sessionStorage.setItem(name, JSON.stringify(value));
+  else if (value) sessionStorage.removeItem(name);
+  return JSON.parse(sessionStorage.getItem(name) || 'null');
+}
+
+export function voiceProfile({ mode, baseUrl, model, voice, azureRegion, azureVoice }, key) {
+  if (!key) throw new Error('请填写本机专用 Key。');
+  if (mode === 'azure') {
+    const region = azureRegion.toLowerCase();
+    if (!/^[a-z0-9-]+$/.test(region)) throw new Error('Azure 区域代码无效。');
+    const domain = region.startsWith('china') ? 'tts.speech.azure.cn' : 'tts.speech.microsoft.com';
+    return { key, mode, url: 'https://' + region + '.' + domain + '/cognitiveservices/v1', voice: azureVoice };
+  }
+  const url = new URL(baseUrl);
+  if (mode !== 'cloud' || !model || url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+    throw new Error('请填写 HTTPS 服务地址和云端模型名称。');
+  }
+  const path = url.pathname.replace(/\/+$/, '') || '/v1';
+  url.pathname = /\/audio\/speech$/i.test(path) ? path : path + '/audio/speech';
+  return { key, mode, url: url.href, model, voice };
+}
+
+export function directSpeech(profile, text, speed, signal) {
+  signal?.throwIfAborted();
+  const { url, mode, key, voice, model } = profile;
+  if (new URL(url).protocol !== 'https:') throw new Error('语音直连仅支持 HTTPS。');
+  const request = { url };
+  if (mode === 'azure') {
+    const escape = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const lang = voice.match(/^([a-z]{2,3}-[A-Z]{2})-/)?.[1] || 'zh-CN';
+    const rate = Math.round((speed - 1) * 100);
+    request.headers = { 'Ocp-Apim-Subscription-Key': key, 'Content-Type': 'application/ssml+xml',
+      'X-Microsoft-OutputFormat': 'audio-24khz-48kbitrate-mono-mp3' };
+    request.body = `<speak version="1.0" xml:lang="${lang}"><voice name="${escape(voice)}"><prosody rate="${rate >= 0 ? '+' : ''}${rate}%">${escape(text)}</prosody></voice></speak>`;
+  } else {
+    request.headers = { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' };
+    request.body = JSON.stringify({ model, input: text, voice: voice || undefined, response_format: 'mp3', speed });
+  }
+  if (window.__moraiAndroid?.requestSpeech) return window.__moraiAndroid.requestSpeech(request);
+  return new Promise((resolve, reject) => {
+    const worker = new Worker('/tts-request.js');
+    const finish = (error, audio) => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+      worker.terminate();
+      if (error) reject(error);
+      else resolve(audio);
+    };
+    const abort = () => finish(signal.reason);
+    const timer = setTimeout(() => finish(new Error('语音服务连接超时。')), 25000);
+    signal?.addEventListener('abort', abort, { once: true });
+    worker.onmessage = ({ data }) => finish(data.error && new Error(data.error), data.audio);
+    worker.onerror = () => finish(new Error('浏览器无法启动语音请求。'));
+    worker.postMessage(request);
+  });
+}
+
 export function createTtsPlayer({
+  getMachineId,
   getMode = () => 'browser',
   getSpeed = () => 1.05,
   getClientId = () => '',
@@ -391,6 +454,18 @@ export function createTtsPlayer({
 
   async function requestChunk(text, speed, signal, { auto = false } = {}) {
     if (fetchAudio) return fetchAudio(text, speed, signal, { auto });
+    const mode = getMode?.();
+    if (getMachineId && (mode === 'cloud' || mode === 'azure')) {
+      const profile = await deviceVoice(getMachineId()).catch(() => null);
+      signal.throwIfAborted();
+      if (profile?.key && profile.mode === mode) {
+        try { return await directSpeech(profile, text, speed, signal); }
+        catch (error) {
+          signal.throwIfAborted();
+          onError?.('本机直连失败，已改由电脑合成。');
+        }
+      }
+    }
     const clientId = getClientId?.() || '';
     let response;
     try {

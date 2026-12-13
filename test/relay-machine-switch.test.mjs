@@ -109,6 +109,22 @@ test('the public computer picker switches between two same-name account hosts on
   await openPicker('主机甲');
   await otherRow.filter({ hasText: second.fingerprint }).waitFor({ timeout: 5000 });
   assert.equal(await otherRow.count(), 1);
+  const pet = await page.locator('.morai-pet').elementHandle();
+  await otherRow.filter({ hasText: second.fingerprint }).click();
+  await openPicker('主机乙');
+  assert.equal(await pet.evaluate(node => node === document.querySelector('.morai-pet')), true);
+  assert.equal(await page.evaluate(async () => (await (await fetch('/api/machine')).json()).id), second.hostId);
+  await otherRow.filter({ hasText: first.fingerprint }).click();
+  await openPicker('主机甲');
+  assert.equal(await pet.evaluate(node => node.isConnected), true);
+  await page.evaluate(([a, b]) => {
+    window.__moraiRelay.switchSavedMachine(b);
+    window.__moraiRelay.switchSavedMachine(a);
+  }, [first.hostId, second.hostId]);
+  await page.locator('#thread-trigger:enabled').waitFor({ state: 'attached', timeout: 5000 });
+  assert.equal(await page.evaluate(async () => (await (await fetch('/api/machine')).json()).id), first.hostId);
+  await openPicker('主机甲');
+  await otherRow.filter({ hasText: second.fingerprint }).waitFor();
   await page.evaluate(() => { delete window.__moraiAndroid; });
 
   const [device] = secondDevices.list();

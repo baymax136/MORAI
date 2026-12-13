@@ -3,12 +3,13 @@ import { localizeError } from './error-text.js';
 import { icon } from './icons.js';
 import { copyText, element } from './message.js';
 import { clearClientTranslationCache } from './translator.js';
+import { deviceVoice, directSpeech, voiceProfile } from './tts-player.js';
 
 const byId = id => document.getElementById(id);
 const modes = { auto: '自动检测', manual: '指定地址', off: '关闭附加监听' };
 const clientTitles = { codex: 'Codex', kimi: 'Kimi Code', antigravity: 'Antigravity' };
 
-export function installConfiguration(api, { onAgentsChanged, transferDestinations = () => [], flushPreferences, onTransferApplied } = {}) {
+export function installConfiguration(api, { getMachineId, onAgentsChanged, transferDestinations = () => [], flushPreferences, onTransferApplied } = {}) {
   const page = byId('configuration');
   const configSide = byId('config-side');
   const configNav = byId('config-nav');
@@ -650,8 +651,55 @@ export function installConfiguration(api, { onAgentsChanged, transferDestination
     if (speech.local?.installing) scheduleLocalSpeechPoll(request);
   }
 
+  const deviceKey = byId('device-voice-key');
+  const enableVoice = byId('device-voice-enable');
+  const clearVoice = byId('device-voice-clear');
+  async function showDeviceVoice() {
+    const machine = getMachineId?.();
+    if (!machine || !deviceKey) return;
+    const saved = await deviceVoice(machine).catch(() => null);
+    if (machine !== getMachineId()) return;
+    const cloud = ['cloud', 'azure'].includes(ttsMode.value);
+    byId('device-voice').hidden = !cloud && !saved?.key;
+    clearVoice.hidden = !saved?.key;
+    enableVoice.disabled = !cloud;
+    const storage = window.__moraiAndroid?.requestSpeech ? '密钥在本机加密保存。' : '密钥仅保留在当前标签页，需要 HTTPS 且服务允许跨域。';
+    const active = saved?.key ? '已保存 ' + new URL(saved.url).host + ' · ' + (saved.voice || saved.model) + '。' : '';
+    byId('device-voice-info').textContent = active + '使用上方的服务地址、模型和音色，仅对当前电脑的同类云端引擎生效。直连失败时由电脑合成。' + storage;
+  }
+  clearVoice?.addEventListener('click', async () => {
+    try {
+      await deviceVoice(getMachineId(), {});
+      deviceKey.value = '';
+      await showDeviceVoice();
+      byId('config-tts-status').textContent = '已清除本机直连配置。';
+    } catch (error) { report('config-tts-status', error); }
+  });
+  enableVoice?.addEventListener('click', async () => {
+    const request = sequence;
+    const machine = getMachineId();
+    const status = byId('config-tts-status');
+    enableVoice.disabled = clearVoice.disabled = true;
+    try {
+      const payload = ttsPayload();
+      if (payload.mode !== view?.tts?.mode) throw new Error('请先保存对应的云端语音引擎。');
+      const profile = voiceProfile(payload, deviceKey.value.trim());
+      status.textContent = '本机正在直连 ' + new URL(profile.url).host + '…';
+      const audio = await directSpeech(profile, '你好，这是本机直连语音试听。', payload.speed);
+      if (!current(request) || machine !== getMachineId()) return;
+      await previewSpeech(audio);
+      if (!current(request) || machine !== getMachineId()) return;
+      await deviceVoice(machine, profile);
+      deviceKey.value = '';
+      status.textContent = '本机直连已启用。';
+      await showDeviceVoice();
+    } catch (error) {
+      if (current(request)) report('config-tts-status', error);
+    } finally { enableVoice.disabled = clearVoice.disabled = false; }
+  });
   function syncTtsModePanels() {
     if (!ttsMode) return;
+    void showDeviceVoice();
     const val = ttsMode.value;
     if (ttsAzureBox) ttsAzureBox.hidden = val !== 'azure';
     if (ttsLocalBox) ttsLocalBox.hidden = val !== 'local';
@@ -758,6 +806,7 @@ export function installConfiguration(api, { onAgentsChanged, transferDestination
       clearStoredTtsKey = false;
       clearStoredAzureKey = false;
       ttsMode.value = tts.mode || 'browser';
+      if (deviceKey) deviceKey.value = '';
       if (ttsAzureRegion) ttsAzureRegion.value = tts.azureRegion || 'eastasia';
       if (ttsAzureKey) ttsAzureKey.value = '';
       if (ttsAzureVoice) ttsAzureVoice.value = tts.azureVoice || 'zh-CN-XiaoxiaoNeural';
@@ -1300,6 +1349,18 @@ export function installConfiguration(api, { onAgentsChanged, transferDestination
       button.disabled = false;
     }
   });
+  async function previewSpeech(blob) {
+    if (previewAudio) {
+      previewAudio.pause();
+      URL.revokeObjectURL(previewAudio.src);
+    }
+    const url = URL.createObjectURL(blob);
+    const audio = new Audio(url);
+    previewAudio = audio;
+    audio.addEventListener('ended', () => URL.revokeObjectURL(url), { once: true });
+    audio.addEventListener('error', () => URL.revokeObjectURL(url), { once: true });
+    await audio.play();
+  }
   byId('config-tts-test')?.addEventListener('click', async () => {
     if (!view) return;
     const payload = ttsPayload();
@@ -1336,13 +1397,7 @@ export function installConfiguration(api, { onAgentsChanged, transferDestination
       }
       const blob = await response.blob();
       if (!current(request)) return;
-      if (previewAudio) { try { previewAudio.pause(); } catch { /* ignore */ } }
-      const url = URL.createObjectURL(blob);
-      const audio = new Audio(url);
-      previewAudio = audio;
-      audio.addEventListener('ended', () => URL.revokeObjectURL(url), { once: true });
-      audio.addEventListener('error', () => URL.revokeObjectURL(url), { once: true });
-      await audio.play();
+      await previewSpeech(blob);
       byId('config-tts-status').textContent = '正在播放试听音频…';
     } catch (error) {
       if (current(request)) report('config-tts-status', error);

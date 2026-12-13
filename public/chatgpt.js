@@ -7,6 +7,7 @@ import { chatgptId, chatgptIdFromUrl, chatgptOrigin } from './chatgpt-page.js';
 import { installPhoneLogin, phoneLoginAvailable } from './chatgpt-login.js';
 import { attachmentType, imageFilename, imageFormat, maxAttachments } from './attachment-types.js';
 import { defaultConversationId } from './conversation-selection.js';
+import { insertTranscript } from './voice.js';
 
 const byId = id => document.getElementById(id);
 const chatPath = '/api/chatgpt/chats';
@@ -46,6 +47,7 @@ function transcriptRows(messages, active) {
 }
 
 export function installChatgpt({
+  useDictation = () => false,
   api,
   request,
   showSheet,
@@ -98,13 +100,15 @@ export function installChatgpt({
   const authorize = byId('chatgpt-authorize');
   const newWelcomeBtn = byId('chatgpt-new');
   const choose = byId('chatgpt-choose');
-  const pendingQueue = new Map(); // chatId -> [{ id, text, attachmentIds, timestamp }]
+  const hostDrafts = new Map();
+  let hostVersion = 0;
+  let pendingQueue = new Map(); // chatId -> [{ id, text, attachmentIds, timestamp }]
   const drainingQueue = new Set();
   const transcript = createTranscript(byId('chatgpt-messages'), undefined, tts, item => promoteQueued(selected, item?.id), onHandoff);
   const latest = byId('chatgpt-latest');
 
-  const drafts = new Map();
-  const pendingFiles = new Map(); // chatId(or undefined) -> [{ id, name, kind, previewUrl }]
+  let drafts = new Map();
+  let pendingFiles = new Map(); // chatId(or undefined) -> [{ id, name, kind, previewUrl }]
   const lists = new Set();
   let visible = false;
   let selected;
@@ -235,7 +239,7 @@ export function installChatgpt({
 
     const caps = getMachineCapabilities?.() || {};
     if (voiceButton) {
-      const voiceSupported = Boolean(navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined' && caps.serverTranscription);
+      const voiceSupported = useDictation() || Boolean(navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined' && caps.serverTranscription);
       voiceButton.hidden = !voiceSupported;
       voiceButton.disabled = !canWrite || transcribingVoice;
       voiceButton.setAttribute('aria-pressed', String(recording));
@@ -295,16 +299,19 @@ export function installChatgpt({
 
   async function refresh(reload = false) {
     if (listRequest) return listRequest;
+    const host = hostVersion;
     listRequest = (async () => {
       try {
         renderLists();
         const previous = state;
         const next = await api(chatPath + (reload ? '?refresh=1' : ''));
+        if (host !== hostVersion) return;
         setList({ source: 'browser', ...next });
         if (state === 'ready' && (previous !== 'ready' || reload)) beginPolling();
       } catch (error) {
-        setList({ state: error.status === 403 ? 'locked' : 'error', chats: [] }, error.message);
+        if (host === hostVersion) setList({ state: error.status === 403 ? 'locked' : 'error', chats: [] }, error.message);
       } finally {
+        if (host !== hostVersion) return;
         listRequest = undefined;
         renderLists();
         checkLogin();
@@ -345,9 +352,11 @@ export function installChatgpt({
   }
 
   async function sendPayloadNow(id, text, attachmentIds, { stopFirst = false } = {}) {
+    const host = hostVersion;
     if (stopFirst) {
       await api(chatPath + '/' + id + '/stop', {}).catch(() => {});
       await new Promise(resolve => setTimeout(resolve, 450));
+      if (host !== hostVersion) throw new Error('电脑已切换，未继续发送。');
     }
     const payload = { text, ...(attachmentIds?.length ? { attachments: attachmentIds } : {}) };
     await api(chatPath + '/' + id + '/send', payload);
@@ -479,6 +488,7 @@ export function installChatgpt({
   }
 
   async function uploadSelectedFiles(fileList) {
+    const host = hostVersion;
     const incoming = [...(fileList || [])].filter(Boolean);
     if (!incoming.length) return;
     const current = currentAttachments();
@@ -516,6 +526,7 @@ export function installChatgpt({
           if (!r.ok) throw new Error(data.error || '上传失败');
           return data;
         }));
+        if (host !== hostVersion) return;
         const res = await uploader('/api/chatgpt/upload', {
           method: 'POST',
           headers: {
@@ -852,7 +863,9 @@ export function installChatgpt({
   }
 
   async function toggleVoice() {
+    const host = hostVersion;
     if (transcribingVoice) return;
+    if (recording && !recorder) return window.__moraiAndroid.stopDictation(false);
     if (recording && recorder) {
       recording = false;
       recorder.stop();
@@ -861,7 +874,24 @@ export function installChatgpt({
     }
     try {
       tts?.stop?.();
+      if (useDictation()) {
+        const current = version;
+        recording = true;
+        render();
+        try {
+          const text = await window.__moraiAndroid.dictate();
+          if (visible && version === current && recording) insertTranscript(input, text);
+        } finally {
+          recording = false;
+          render();
+        }
+        return;
+      }
       recordStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (host !== hostVersion || !visible) {
+        recordStream.getTracks().forEach(track => track.stop());
+        return;
+      }
       const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus'
         : MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm'
         : MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : '';
@@ -873,7 +903,7 @@ export function installChatgpt({
         recordStream = null;
         const blob = new Blob(recordChunks, { type: recorder?.mimeType || 'audio/webm' });
         recorder = null;
-        if (blob.size < 200) { render(); return; }
+        if (host !== hostVersion || blob.size < 200) { render(); return; }
         transcribingVoice = true;
         feedback('正在识别语音…');
         render();
@@ -888,6 +918,7 @@ export function installChatgpt({
             if (!r.ok) throw new Error(data.error || '语音转写失败');
             return data;
           });
+          if (host !== hostVersion) return;
           if (res?.text) {
             const sep = input.value && !/\s$/.test(input.value) ? ' ' : '';
             input.value = (input.value + sep + res.text).slice(0, 6000);
@@ -1087,14 +1118,34 @@ export function installChatgpt({
 
   return {
     get id() { return selected; },
+    refreshVoice: render,
+    resetHost(previous, next) {
+      hostVersion++;
+      if (previous) hostDrafts.set(previous, { drafts, pendingFiles, pendingQueue });
+      const saved = hostDrafts.get(next);
+      drafts = saved?.drafts || new Map();
+      pendingFiles = saved?.pendingFiles || new Map();
+      pendingQueue = saved?.pendingQueue || new Map();
+      listRequest = undefined;
+      returningToCodex = undefined;
+      lastSpokenId = '';
+      chats = [];
+      state = 'checking';
+      listFailure = '';
+      desktopSource = false;
+      selectedModelName = '';
+      select(undefined, { reopenDefault: true });
+    },
     get importing() { return Boolean(importPanel?.isConnected && byId('sheet').open); },
     title,
     select,
     returnToCodex() {
+      const host = hostVersion;
       returningToCodex ??= (async () => {
         await listRequest;
+        if (host !== hostVersion) return;
         await api('/api/chatgpt/return-to-codex', {});
-      })().finally(() => { returningToCodex = undefined; });
+      })().finally(() => { if (host === hostVersion) returningToCodex = undefined; });
       return returningToCodex;
     },
     show(open) {
@@ -1104,6 +1155,10 @@ export function installChatgpt({
         view = undefined;
       }
       if (!open && visible) {
+        if (recording && !recorder) {
+          recording = false;
+          void window.__moraiAndroid.stopDictation(true);
+        }
         feedback('');
         if (recording && recorder) { recording = false; try { recorder.stop(); } catch {} }
       }

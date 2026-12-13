@@ -2,13 +2,29 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import { createNotificationDispatcher, sendWebhookNotification } from '../lib/notifications.mjs';
-import { createDesktopTaskNotifications } from '../lib/task-notifications.mjs';
+import { createDesktopTaskNotifications, petStatusStream } from '../lib/task-notifications.mjs';
 import { createTaskAlertMonitor, requestTaskNotificationPermission } from '../public/notifications.js';
 
 const old = { id: 'old', status: 'completed', saved: true };
 const running = { id: 'current', desktopTurnId: 'native-current', status: 'inProgress' };
 const started = { threadId: 'thread-a', connection: 'live', cdp: true, active: true, turns: [old, running] };
 const context = { threadId: 'thread-a', agentLabel: 'Codex' };
+
+test('pet stream omits content and repeated snapshots while preserving approval and completion events', () => {
+  const monitor = createTaskAlertMonitor();
+  const events = [];
+  const sink = petStatusStream({ write(chunk) {
+    assert.ok(!chunk.includes('private'));
+    events.push(monitor.observe(JSON.parse(chunk.split('data: ')[1]), context)?.event);
+  } });
+  const emit = state => sink.write('event: state\ndata: ' + JSON.stringify(state) + '\n\n');
+  emit(started);
+  emit({ ...started, items: [{ text: 'private' }] });
+  emit({ ...started, approvals: [{ id: 'a', command: 'private' }] });
+  emit({ ...started, active: false, turns: [{ ...running, status: 'completed' }],
+    items: [{ kind: 'agentMessage', phase: 'final_answer', turnId: running.id, text: 'private' }] });
+  assert.deepEqual(events, [undefined, 'approval', 'complete']);
+});
 
 test('Feishu delivery uses the bot result code when HTTP succeeds', async () => {
   const config = { webhookType: 'feishu', webhookUrl: 'https://example.test/hook' };

@@ -10,7 +10,7 @@
 import { computeKeyFingerprint, generateIdentityKeyPair, importIdentityKeyPair } from './tunnel-crypto.mjs';
 import { decodeRelayPairingPayload } from './tunnel-mux.mjs';
 import { createRelayClient } from './relay-client.mjs';
-import { canonicalRelayOrigin, uniqueRelayOrigins } from './relay-origins.mjs';
+import { BUILTIN_RELAY_ORIGINS, canonicalRelayOrigin, uniqueRelayOrigins } from './relay-origins.mjs';
 
 const IDENTITY_STORAGE_KEY = 'morai:relay:client-identity:v1';
 const PROFILES_STORAGE_KEY = 'morai:relay:profiles:v1';
@@ -390,7 +390,7 @@ function createTunnelWebSocketClass(getClient) {
 }
 
 // Intercept detached `new Image()` (used by Live2D textures & sprite sheets) AND DOM `<img src="/api/...">`
-function installEncryptedImageInterception(tunnelFetch) {
+function installEncryptedImageInterception(tunnelFetch, scope = () => '') {
   const blobUrls = new Map();
   const pendingLoads = new Map();
 
@@ -409,9 +409,10 @@ function installEncryptedImageInterception(tunnelFetch) {
   }
 
   function fetchBlobUrl(apiPath) {
-    const cached = blobUrls.get(apiPath);
+    const key = scope() + ':' + apiPath;
+    const cached = blobUrls.get(key);
     if (cached) return Promise.resolve(cached);
-    let inflight = pendingLoads.get(apiPath);
+    let inflight = pendingLoads.get(key);
     if (!inflight) {
       inflight = (async () => {
         const res = await tunnelFetch(apiPath);
@@ -423,12 +424,12 @@ function installEncryptedImageInterception(tunnelFetch) {
           URL.revokeObjectURL(blobUrls.get(oldestKey));
           blobUrls.delete(oldestKey);
         }
-        blobUrls.set(apiPath, objUrl);
+        blobUrls.set(key, objUrl);
         return objUrl;
       })().finally(() => {
-        pendingLoads.delete(apiPath);
+        pendingLoads.delete(key);
       });
-      pendingLoads.set(apiPath, inflight);
+      pendingLoads.set(key, inflight);
     }
     return inflight;
   }
@@ -436,8 +437,22 @@ function installEncryptedImageInterception(tunnelFetch) {
   const srcDescriptor = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
   const nativeSetAttribute = Element.prototype.setAttribute;
 
+  const lazy = typeof IntersectionObserver === 'function' && new IntersectionObserver(entries => {
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting) continue;
+      lazy.unobserve(target);
+      if (target.__moraiApiSrc && target.__moraiScope === scope()) loadImage(target, target.__moraiApiSrc);
+    }
+  }, { rootMargin: '400px' });
+
   function assignEncryptedSrc(img, apiPath) {
     img.__moraiApiSrc = apiPath;
+    img.__moraiScope = scope();
+    if (lazy && img.loading === 'lazy') return lazy.observe(img);
+    loadImage(img, apiPath);
+  }
+
+  function loadImage(img, apiPath) {
     void fetchBlobUrl(apiPath).then(objUrl => {
       if (img.__moraiApiSrc !== apiPath) return;
       if (srcDescriptor?.set) srcDescriptor.set.call(img, objUrl);
@@ -507,6 +522,10 @@ function installEncryptedImageInterception(tunnelFetch) {
   };
   if (document.body) attach();
   else document.addEventListener('DOMContentLoaded', attach, { once: true });
+  return url => {
+    const path = resolveApiPath(url);
+    return path && blobUrls.get(scope() + ':' + path);
+  };
 }
 
 // Intercept XMLHttpRequest for same-origin /api/... calls (e.g. Live2D Cubism 2 model/motion loaders)
@@ -759,6 +778,13 @@ export function installRelayStatusUi(controller) {
   const hide = make('button', '', '隐藏角标');
   const unbind = make('button', 'danger', '解绑此电脑');
   actions.append(reconnect, reset, hide, unbind);
+  const test = make('button', '', '测试延迟');
+  const auto = make('button');
+  if (window.__moraiAndroid?.measureRelay) {
+    actions.prepend(test, auto);
+    test.addEventListener('click', () => void controller.testLatency());
+    auto.addEventListener('click', () => controller.setAutomatic(!controller.automatic));
+  }
   panel.append(heading, errorMessage, kv, nodes, actions);
   document.body.append(panel);
 
@@ -945,6 +971,10 @@ export function installRelayStatusUi(controller) {
       ? 'WebRTC TURN 中继 (AES-256-GCM)' : 'WSS 加密中继 (AES-256-GCM)';
     values[2].textContent = status.activeRelayOrigin || '连接中…';
     const relays = new Set(status.relays || []);
+    test.disabled = controller.testing;
+    test.textContent = controller.testing ? '测速中…' : '测试延迟';
+    auto.textContent = controller.automatic ? '自动选站 · 开' : '自动选站 · 关';
+    auto.setAttribute('aria-pressed', String(controller.automatic));
     for (const [origin, button] of nodeButtons) {
       if (relays.has(origin)) continue;
       button.remove();
@@ -961,7 +991,13 @@ export function installRelayStatusUi(controller) {
       }
       const active = origin === status.activeRelayOrigin;
       button.dataset.active = String(active);
-      button.lastElementChild.textContent = active ? '当前' : '切换';
+      const index = BUILTIN_RELAY_ORIGINS.indexOf(origin);
+      if (index >= 0 && window.__moraiAndroid?.measureRelay) {
+        button.firstElementChild.textContent = (index ? '副站 · ' : '主站 · ') + new URL(origin).host;
+      }
+      const ms = controller.latencies?.get(origin);
+      const latency = ms === undefined ? '' : ms === null ? '不可达 · ' : ms + ' ms · ';
+      button.lastElementChild.textContent = latency + (active ? '当前' : '切换');
     }
     nodes.hidden = !relays.size;
     reset.hidden = !placement || !shell;
@@ -969,6 +1005,31 @@ export function installRelayStatusUi(controller) {
   }
 
   return { render, syncVisibility };
+}
+
+// Live2D imports get immutable, randomly generated model IDs. Never cache session APIs.
+function withModelCache(fetchRemote) {
+  return async (input, init) => {
+    const url = new URL(input?.url || input, location.origin);
+    if (url.origin !== location.origin || !/^\/api\/pets\/assets\/l2d-[0-9a-f]+\/model\//.test(url.pathname) ||
+        (init?.method || input?.method || 'GET').toUpperCase() !== 'GET' || !window.caches) {
+      return fetchRemote(input, init);
+    }
+    const cache = await caches.open('morai-live2d-v1').catch(() => null);
+    const hit = await cache?.match(url.href).catch(() => null);
+    if (hit) return hit;
+    const response = await fetchRemote(input, init);
+    if (cache && response.status === 200) void cache.put(url.href, response.clone()).catch(() => {});
+    return response;
+  };
+}
+
+export function installOverlayAssets() {
+  // Install once. The overlay changes transport without replacing its document.
+  const fetchAsset = (...args) => window.fetch(...args);
+  installEncryptedImageInterception(fetchAsset);
+  installEncryptedXhrInterception(fetchAsset);
+  return withModelCache(origFetch);
 }
 
 export async function connectPetRelay(profile, storedIdentity) {
@@ -990,14 +1051,14 @@ export async function connectPetRelay(profile, storedIdentity) {
     if ((init?.method || input?.method || 'GET').toUpperCase() !== 'GET') return Promise.resolve(new Response(null, { status: 405 }));
     return client.fetch(url.pathname + url.search, init);
   };
-  window.fetch = tunnelFetch;
-  window.EventSource = createTunnelEventSourceClass(() => client);
-  installEncryptedImageInterception(tunnelFetch);
-  installEncryptedXhrInterception(tunnelFetch);
-  return { close: () => client.close() };
+  return {
+    fetch: withModelCache(tunnelFetch),
+    EventSource: createTunnelEventSourceClass(() => client),
+    close: () => client.close()
+  };
 }
 
-export async function initRelayTransport({ autoConnect = true } = {}) {
+export async function initRelayTransport({ autoConnect = true, onHostChange, onTransportReady } = {}) {
   const android = window.__moraiAndroid;
   const currentRelayOrigin = canonicalRelayOrigin(android?.relayOrigin || location.origin);
   const probe = android ? async () => {
@@ -1033,7 +1094,15 @@ export async function initRelayTransport({ autoConnect = true } = {}) {
   if (!hashProfile) {
     const matchesSavedOrigin = Array.isArray(savedProfile?.relays) &&
       savedProfile.relays.some(origin => canonicalRelayOrigin(origin) === currentRelayOrigin);
-    serverInfo = await probe();
+    if (android && savedProfile && autoConnect) {
+      void probe().then(info => {
+        if (!info) return;
+        serverInfo = info;
+        if (profile?.hostId !== savedHost || !info.peers?.length) return;
+        const relays = uniqueRelayOrigins([...profile.relays, ...info.peers]);
+        if (relays.length !== profile.relays.length) profile = saveProfile({ ...profile, relays });
+      });
+    } else serverInfo = await probe();
     if (!android && !serverInfo && !matchesSavedOrigin) {
       // Running directly against local MORAI server (LAN/localhost) -> do not intercept anything
       window.__moraiRelay = { active: false };
@@ -1062,6 +1131,57 @@ export async function initRelayTransport({ autoConnect = true } = {}) {
   let client = null;
   let lastAuthError = null;
   let ui = null;
+  const autoKey = 'morai:relay:auto-select';
+  let automatic = Boolean(android?.measureRelay) && readJsonStorage(autoKey, true) !== false;
+  let lastProbe = 0;
+  let lastSwitch = 0;
+  let testing = false;
+  const latencies = new Map();
+
+  async function testLatency() {
+    const target = client;
+    if (!android?.measureRelay || !target || testing) return;
+    const origins = BUILTIN_RELAY_ORIGINS.filter(origin => target.status().relays.includes(origin));
+    if (!origins.length) return;
+    testing = true;
+    lastProbe = Date.now();
+    ui?.render(target.status());
+    try {
+      await Promise.all(origins.map(async origin => {
+        const samples = [];
+        for (let i = 0; i < 3 && client === target; i++) {
+          try { samples.push(await android.measureRelay(origin)); } catch { break; }
+        }
+        samples.sort((a, b) => a - b);
+        latencies.set(origin, samples.length >= 2 ? samples[1] : null);
+      }));
+      const status = target.status();
+      if (!automatic || target !== client || document.hidden || status.state !== 'connected' ||
+          status.transport !== 'relay' || Date.now() - lastSwitch < 120000) return;
+      const current = latencies.get(status.activeRelayOrigin);
+      const best = origins.find(origin => origin !== status.activeRelayOrigin &&
+        Number.isFinite(latencies.get(origin)) && (current === null || current - latencies.get(origin) >= 15));
+      if (best) {
+        if (target.busy()) {
+          lastProbe = Date.now() - 90000;
+          return;
+        }
+        lastSwitch = Date.now();
+        await target.switchRelay(best).catch(() => {});
+        if (target === client && target.status().state === 'connected' && target.status().activeRelayOrigin === best) {
+          writeJsonStorage('morai:relay:preferred', best);
+        }
+      }
+    } finally {
+      testing = false;
+      ui?.render(controller.getStatus());
+    }
+  }
+
+  function maybeTestLatency() {
+    if (automatic && !document.hidden && Date.now() - lastProbe >= 120000 &&
+        client?.status().state === 'connected') void testLatency();
+  }
 
   async function relayJsonFetch(path, options = {}) {
     if (android) return android.relayRequest(path, options);
@@ -1098,9 +1218,19 @@ export async function initRelayTransport({ autoConnect = true } = {}) {
 
   const controller = {
     active: true,
+    latencies,
+    testLatency,
+    get testing() { return testing; },
+    get automatic() { return automatic; },
+    setAutomatic(enabled) {
+      automatic = enabled;
+      writeJsonStorage(autoKey, enabled);
+      ui?.render(controller.getStatus());
+      if (enabled) void testLatency();
+    },
     hasSavedProfile: Boolean(savedProfile),
     get hasProfile() { return Boolean(profile); },
-    serverInfo,
+    get serverInfo() { return serverInfo; },
     getActiveProfile: () => (profile ? { ...profile } : null),
     savedMachines: () => Object.values(loadProfiles()).map(({ hostId, machineName }) => ({ hostId, machineName })),
     async applyConfiguration(hostId, document, { backup = false } = {}) {
@@ -1124,10 +1254,17 @@ export async function initRelayTransport({ autoConnect = true } = {}) {
         connection.close();
       }
     },
-    switchSavedMachine(hostId) {
-      const url = new URL('/', location.origin);
+    switchSavedMachine(hostId, url = new URL('/', location.origin)) {
       url.searchParams.set('relayHost', hostId);
-      location.assign(url.href);
+      if (!window.__moraiAndroid || !onHostChange) return location.assign(url.href);
+      const profiles = loadProfiles();
+      if (!Object.hasOwn(profiles, hostId)) throw new Error('请先配对目标电脑。');
+      const previousId = profile?.hostId;
+      profile = saveProfile(profiles[hostId]);
+      lastAuthError = null;
+      history.replaceState(null, '', url.href);
+      startClient();
+      void onHostChange(hostId, previousId);
     },
     getLastAuthError: () => lastAuthError,
     isBadgeVisible: () => badgeVisible,
@@ -1152,6 +1289,7 @@ export async function initRelayTransport({ autoConnect = true } = {}) {
     getIceServers: () => client?.status()?.iceServers || [],
     async switchRelay(origin) {
       if (!client) return;
+      if (automatic) controller.setAutomatic(false);
       await client.switchRelay(origin).catch(() => {});
     },
     async reconnect() {
@@ -1177,11 +1315,8 @@ export async function initRelayTransport({ autoConnect = true } = {}) {
       return relayJsonFetch('/api/account/logout', { method: 'POST', body: '{}' });
     },
     switchAccountHost(host) {
-      // Start the new tunnel in a fresh page so pending requests stay on the old host.
       saveProfile(accountHostProfile(host), { activate: false });
-      const url = new URL('/', location.origin);
-      url.searchParams.set('relayHost', host.hostId);
-      location.assign(url.href);
+      controller.switchSavedMachine(host.hostId);
     },
     async connectAccountHost({ pairingCode = '', ...host }) {
       profile = saveProfile(accountHostProfile(host));
@@ -1226,10 +1361,16 @@ export async function initRelayTransport({ autoConnect = true } = {}) {
   };
 
   function pairedClient(target, options) {
+    const relays = target.relays?.length ? [...target.relays] : [currentRelayOrigin];
+    if (automatic && relays.length > 1) {
+      const preferred = readJsonStorage('morai:relay:preferred');
+      const index = relays.indexOf(preferred);
+      if (index > 0) relays.unshift(...relays.splice(index, 1));
+    }
     return createRelayClient({
       hostId: target.hostId,
       hostPublicKey: target.hostPublicKey,
-      relays: target.relays?.length ? target.relays : [currentRelayOrigin],
+      relays,
       clientKeyPair: identity.keyPair,
       deviceName: identity.deviceName,
       platform: android ? 'android' : /iPhone|iPad/i.test(navigator.userAgent) ? 'ios-web' : /Android/i.test(navigator.userAgent) ? 'android-web' : 'desktop-web',
@@ -1240,26 +1381,37 @@ export async function initRelayTransport({ autoConnect = true } = {}) {
   }
 
   function startClient(pairingCode = '') {
-    client?.close();
+    const previous = client;
+    client = null;
+    previous?.close();
     if (!profile) return;
-    client = pairedClient(profile, {
+    const next = pairedClient(profile, {
       pairingCode,
       enableP2p: true,
       onStatusChange: status => {
+        if (client !== next) return;
         ui?.render(status);
         window.dispatchEvent(new CustomEvent('morai:relay-status', { detail: status }));
       },
       onAuthError: err => {
+        if (client !== next) return;
         lastAuthError = err;
         ui?.render(controller.getStatus());
       }
     });
+    client = next;
     void computeKeyFingerprint(profile.hostPublicKey).then(() => ui?.render(controller.getStatus())).catch(() => {});
   }
 
   ui = installRelayStatusUi(controller);
+  if (android?.measureRelay) {
+    window.addEventListener('morai:relay-status', maybeTestLatency);
+    document.addEventListener('visibilitychange', maybeTestLatency);
+    setInterval(maybeTestLatency, 30000);
+  }
 
   const tunnelFetch = async (input, init) => {
+    const owner = client;
     const rawUrl = typeof input === 'string'
       ? input
       : (input instanceof URL ? input.href : input?.url || '');
@@ -1336,8 +1488,12 @@ export async function initRelayTransport({ autoConnect = true } = {}) {
     }
 
     try {
-      return await client.fetch(resolved.pathname + resolved.search, reqInit);
+      if (owner !== client) throw new DOMException('电脑已切换', 'AbortError');
+      const response = await owner.fetch(resolved.pathname + resolved.search, reqInit);
+      if (owner !== client) throw new DOMException('电脑已切换', 'AbortError');
+      return response;
     } catch (err) {
+      if (owner !== client) throw err;
       if (err?.terminal || err?.code === 'AUTH_REQUIRED' || err?.code === 'DEVICE_REVOKED' || err?.code === 'PEER_IDENTITY_MISMATCH') {
         lastAuthError = err;
         return new Response(JSON.stringify({ error: err.message, code: err.code }), {
@@ -1349,15 +1505,16 @@ export async function initRelayTransport({ autoConnect = true } = {}) {
     }
   };
 
-  window.fetch = tunnelFetch;
+  window.fetch = android ? withModelCache(tunnelFetch) : tunnelFetch;
   window.EventSource = createTunnelEventSourceClass(() => client);
   window.WebSocket = createTunnelWebSocketClass(() => client);
-  installEncryptedImageInterception(tunnelFetch);
-  installEncryptedXhrInterception(tunnelFetch);
+  controller.cachedImage = installEncryptedImageInterception(window.fetch, () => profile?.hostId || '');
+  installEncryptedXhrInterception(window.fetch);
   window.__moraiRelay = controller;
 
   if (profile) {
     startClient(initialPairingCode);
+    onTransportReady?.();
     ui.render(controller.getStatus());
     // Initiate E2EE handshake immediately before app.js loads /api/threads
     try {

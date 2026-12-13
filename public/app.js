@@ -139,6 +139,8 @@ writerReconnect.addEventListener('click', async () => {
 const speeds = { default: '标准', priority: '快速', fast: '快速', ultrafast: '极速', flex: '灵活' };
 let state;
 let machine;
+let hostGeneration = 0;
+const cachedHosts = new Map();
 let selected;
 let stream;
 let streamRetry;
@@ -170,7 +172,7 @@ function agentBase(id = activeAgent) {
   return id === 'codex' ? '/api' : '/api/agents/' + id;
 }
 function draftKey(id) {
-  return activeAgent + ':' + id;
+  return JSON.stringify([machine?.id, activeAgent, id]);
 }
 function lastThreadKey() {
   return activeAgent === 'codex' ? 'last-thread' : 'last-thread:' + activeAgent;
@@ -199,6 +201,8 @@ const BUCKET_UI_PREF_KEYS = new Set([
   'remote-fps', 'remote-mode', 'remote-button-transparency', 'remote-fps-indicator',
   'remote-offscreen', 'remote-swipe-amplitude', 'remote-swipe-inertia'
 ]);
+// Android keeps its selected model even when the desktop has a different library.
+if (window.__moraiAndroid) SHARED_UI_PREF_KEYS.delete('pet-skin');
 let uiPrefsBucket = 'desktop';
 let applyingRemoteUiPrefs = false;
 let lastSyncedUiPrefsAt = null;
@@ -311,6 +315,7 @@ async function api(path, body, { signal } = {}) {
 }
 
 async function request(path, options) {
+  const generation = hostGeneration;
   let response;
   try {
     response = await fetch(path, options);
@@ -318,6 +323,7 @@ async function request(path, options) {
     throw Object.assign(new Error(localizeError(error, '网络连接失败，请检查网络或确认服务正在运行。')), { cause: error });
   }
   const data = await response.json().catch(() => ({}));
+  if (generation !== hostGeneration) throw new DOMException('电脑已切换', 'AbortError');
   if (response.status === 413) throw new Error('上传内容超过服务器大小限制，请减少单个文件的大小。');
   if (!response.ok) {
     throw Object.assign(new Error(localizeErrorMessage(data.error, '操作失败，请稍后重试。')), {
@@ -407,7 +413,11 @@ function claimTtsClient(force = false) {
   }).catch(() => {});
 }
 
+function voiceMachineId() {
+  return window.__moraiRelay?.getActiveProfile?.()?.hostId || machine?.id;
+}
 const ttsPlayer = createTtsPlayer({
+  getMachineId: voiceMachineId,
   getMode: () => machine?.capabilities?.ttsMode || 'browser',
   getSpeed: () => machine?.capabilities?.ttsSpeed ?? 1.05,
   getClientId: () => ttsClientId,
@@ -1142,6 +1152,30 @@ const polishSpeechText = (text, signal, opts) => request('/api/transcribe/polish
   signal: signal || AbortSignal.timeout?.(16_000)
 });
 
+const dictationToggle = byId('quick-device-dictation');
+const useDictation = () => Boolean(dictationToggle?.checked && window.__moraiAndroid?.dictate);
+function syncVoiceAvailability() {
+  byId('voice').disabled = state?.connection !== 'live' || (!useDictation() && machine?.capabilities?.serverTranscription === false);
+  chatgpt.refreshVoice();
+}
+if (dictationToggle && window.__moraiAndroid?.dictationAvailable) {
+  void window.__moraiAndroid.dictationAvailable().then(available => {
+    if (!available) return;
+    dictationToggle.parentElement.hidden = false;
+    dictationToggle.checked = preference('device-dictation') === 'true';
+    syncVoiceAvailability();
+  }).catch(() => {});
+  dictationToggle.addEventListener('change', async () => {
+    voice.cancel({ releaseMic: true });
+    if (dictationToggle.checked && !await window.__moraiAndroid.allowDictation().catch(() => false)) {
+      dictationToggle.checked = false;
+      showFeedback('请允许麦克风权限后再开启离线听写。', true);
+    }
+    savePreference('device-dictation', dictationToggle.checked);
+    syncVoiceAvailability();
+  });
+}
+
 const voice = installVoice(byId('voice'), input, (text, error, persistent) => showFeedback(text, error, persistent, 'voice'),
   (audio, format, signal, { live = false, refine = false } = {}) => request('/api/transcribe', {
   method: 'POST', headers: {
@@ -1153,6 +1187,7 @@ const voice = installVoice(byId('voice'), input, (text, error, persistent) => sh
   body: audio, signal
 }), {
   canStream: () => Boolean(machine?.capabilities?.streamingTranscription),
+  useDictation,
   canCloudRefine: () => Boolean(machine?.capabilities?.cloudTranscriptionReady),
   getTriggerMode: () => preference('voice-trigger', 'toggle'),
   getDeliveryMode: () => preference('voice-delivery', 'hybrid'),
@@ -1797,10 +1832,33 @@ const taskAlertMonitor = createTaskAlertMonitor({
 });
 
 let customPets = [];
+function restoreLocalPet() {
+  if (!window.__moraiAndroid) return;
+  try {
+    const pet = JSON.parse(preference('android-live2d', 'null'));
+    if (pet?.kind === 'live2d' && pet.id === savedPetSkin()) {
+      customPets = [pet];
+      floatingPet.setCustomPets(customPets);
+    }
+  } catch {}
+}
+
+function rememberLocalPet(skin) {
+  if (!window.__moraiAndroid) return;
+  const pet = customPets.find(item => item.id === skin && item.kind === 'live2d');
+  if (pet) savePreference('android-live2d', JSON.stringify(pet));
+}
+
+let loadedPetHost;
 async function loadCustomPets() {
   try {
     const res = await api('/api/pets');
+    loadedPetHost = machine?.id;
+    const skin = floatingPet.getSkin();
+    const local = window.__moraiAndroid && customPets.find(item => item.id === skin && item.kind === 'live2d');
     customPets = Array.isArray(res?.pets) ? res.pets : [];
+    if (local && !customPets.some(item => item.id === skin)) customPets.unshift(local);
+    rememberLocalPet(skin);
     floatingPet.setCustomPets(customPets);
   } catch {}
 }
@@ -1890,7 +1948,12 @@ function openLive2dPanel(pet, initialTab = 'expr') {
   });
 }
 
-function openPetStudio() {
+async function openPetStudio() {
+  if (window.__moraiAndroid && loadedPetHost !== machine?.id) {
+    const generation = hostGeneration;
+    await loadCustomPets();
+    if (generation !== hostGeneration) return;
+  }
   openPetStudioSheet({
     showSheet,
     api,
@@ -1939,6 +2002,7 @@ floatingPet = installFloatingPet({
   getBehavior: () => savedPetBehavior(),
   getCustomPets: () => customPets,
   onSkinChange: skin => {
+    rememberLocalPet(skin);
     savePreference('pet-skin', skin);
     renderSettingsMenu();
   },
@@ -3221,6 +3285,7 @@ function setting(label, key, entries, fallback) {
 
 const configPage = byId('configuration');
 const configuration = installConfiguration(api, {
+  getMachineId: voiceMachineId,
   flushPreferences: flushUiPreferencesToHost,
   onTransferApplied() {
     void syncUiPreferencesFromHost();
@@ -3290,6 +3355,7 @@ resetScale.disabled = pageScaleControl.value === String(defaultPagePercent) && t
 resetScale.addEventListener('click', () => { resetPageScale(); resetTextScale(); });
 
 const chatgpt = installChatgpt({
+  useDictation,
   api,
   request,
   showSheet,
@@ -3717,30 +3783,32 @@ function openFullConfiguration(hash = '') {
   }
 }
 
+function resetSession(nextAgent) {
+  if (selected) drafts.set(draftKey(selected), { text: input.value, attachments, references });
+  referenceSuggestions.close();
+  resetActivation();
+  voice.cancel();
+  clearTimeout(streamRetry);
+  stream?.close();
+  stream = undefined;
+  referenceCatalog = undefined;
+  selected = undefined;
+  state = undefined;
+  lastQuotaResult = undefined;
+  byId('quota').hidden = true;
+  resetHistory();
+  replies.clear();
+  input.value = '';
+  attachments = [];
+  references = [];
+  renderDraftItems();
+  activeAgent = nextAgent;
+}
+
 async function switchAgent(nextAgent, requestedThread) {
   if (nextAgent === activeAgent && conversationMode === 'codex' && !requestedThread) return;
   const switched = nextAgent !== activeAgent;
-  if (switched) {
-    if (selected) drafts.set(draftKey(selected), { text: input.value, attachments, references });
-    referenceSuggestions.close();
-    resetActivation();
-    voice.cancel();
-    clearTimeout(streamRetry);
-    stream?.close();
-    stream = undefined;
-    referenceCatalog = undefined;
-    selected = undefined;
-    state = undefined;
-    lastQuotaResult = undefined;
-    byId('quota').hidden = true;
-    resetHistory();
-    replies.clear();
-    input.value = '';
-    attachments = [];
-    references = [];
-    renderDraftItems();
-    activeAgent = nextAgent;
-  }
+  if (switched) resetSession(nextAgent);
   changeMode('codex');
   if (!switched && !requestedThread && selected) return;
   notice.hidden = false;
@@ -3799,14 +3867,16 @@ function changeMode(mode, chatId) {
     activation.modeChecked = false;
     notice.hidden = false;
     notice.textContent = '正在切回桌面 Codex…';
+    const generation = hostGeneration;
     desktopModeSync = chatgpt.returnToCodex();
-    void desktopModeSync.finally(() => { desktopModeSync = undefined; }).then(() => {
+    void desktopModeSync.finally(() => { if (generation === hostGeneration) desktopModeSync = undefined; }).then(() => {
+      if (generation !== hostGeneration) return;
       if (conversationMode !== 'codex' || activeAgent !== 'codex') return;
       resetActivation();
       if (selected) openThreadStream(selected);
       else showEmptyThreads();
     }).catch(error => {
-      if (conversationMode === 'codex' && activeAgent === 'codex') {
+      if (generation === hostGeneration && conversationMode === 'codex' && activeAgent === 'codex') {
         notice.hidden = false;
         notice.textContent = error.message;
         updateActivation();
@@ -3855,7 +3925,7 @@ function syncConfigRoute() {
         if (!next) return;
         machine = next;
         const live = state?.connection === 'live' && state?.canSend !== false;
-        byId('voice').disabled = !live || machine?.capabilities?.serverTranscription === false;
+        byId('voice').disabled = !live || (!useDictation() && machine?.capabilities?.serverTranscription === false);
         updateSend();
       }).catch(() => {});
     }
@@ -5059,7 +5129,7 @@ function render(next) {
       if (retryBtn) retryBtn.hidden = Boolean(activation.pending);
     }
   }
-  byId('voice').disabled = !live || machine?.capabilities?.serverTranscription === false;
+  byId('voice').disabled = !live || (!useDictation() && machine?.capabilities?.serverTranscription === false);
   if (!live) voice.cancel();
   byId('activity').hidden = !live || !next.active;
   byId('activity-label').textContent = next.approvals?.length ? '等待审批' : next.questions?.length ? '等待回答' : `${agentLabel()} 正在运行`;
@@ -5798,8 +5868,10 @@ function applySyncedUiPreferences() {
 async function syncUiPreferencesFromHost({ seedIfEmpty = false } = {}) {
   if (!paired || !uiPrefEndpointSupported) return;
   try {
-    const res = await api('/api/ui-preferences?bucket=' + encodeURIComponent(uiPrefsBucket));
-    if (!res || typeof res !== 'object') return;
+    const query = new URLSearchParams({ bucket: uiPrefsBucket });
+    if (lastSyncedUiPrefsAt) query.set('since', lastSyncedUiPrefsAt);
+    const res = await api('/api/ui-preferences?' + query);
+    if (!res || typeof res !== 'object' || res.unchanged) return;
     const remoteShared = res.shared && typeof res.shared === 'object' ? res.shared : {};
     const remoteBucket = res.bucketValues && typeof res.bucketValues === 'object' ? res.bucketValues : {};
 
@@ -5842,6 +5914,7 @@ async function syncUiPreferencesFromHost({ seedIfEmpty = false } = {}) {
         try { localStorage.setItem('morai:' + k, v); } catch {}
       }
       for (const prevKey of lastKnownSharedKeys) {
+        if (!SHARED_UI_PREF_KEYS.has(prevKey)) continue;
         if (!Object.prototype.hasOwnProperty.call(remoteShared, prevKey)) {
           try { localStorage.removeItem('morai:' + prevKey); } catch {}
         }
@@ -5870,16 +5943,69 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden && paired) void syncUiPreferencesFromHost();
 });
 
+async function switchAndroidHost(hostId, previousId) {
+  const generation = ++hostGeneration;
+  if (sheet.open) sheet.close();
+  if (machine && paired && previousId) cachedHosts.set(previousId, { machine, threads, workspaces, activeAgent, seenResults });
+  paired = false;
+  threadTrigger.disabled = true;
+  clearInterval(quotaRefreshTimer);
+  clearTimeout(uiPrefSyncTimer);
+  pendingSharedPatch = {};
+  pendingBucketPatch = {};
+  lastKnownSharedKeys.clear();
+  lastKnownBucketKeys.clear();
+  lastSyncedUiPrefsAt = null;
+  uiPrefEndpointSupported = true;
+  agentQuotas.clear();
+  allQuotasRefresh++;
+  queuedSendRows = [];
+  const cached = cachedHosts.get(hostId);
+  resetSession(cached?.activeAgent || 'codex');
+  loadedPetHost = undefined;
+  customPets = customPets.filter(pet => pet.id === floatingPet.getSkin() && pet.kind === 'live2d');
+  floatingPet.setCustomPets(customPets);
+  machine = cached?.machine;
+  threads = cached?.threads || [];
+  workspaces = cached?.workspaces || [];
+  seenResults = cached?.seenResults || new Map();
+  threadsReadAt = 0;
+  changeMode('codex');
+  desktopModeSync = undefined;
+  chatgpt.resetHost(previousId, hostId);
+  if (!configPage.hidden) syncConfigRoute();
+  pairing.hide();
+  const target = window.__moraiRelay.getActiveProfile();
+  machines.remember(machine || { name: target.machineName });
+  updateSession();
+  sidebarBrowser?.update();
+  notice.hidden = false;
+  notice.textContent = '正在连接 ' + target.machineName + '…';
+  try {
+    await enterApp();
+  } catch (error) {
+    if (generation !== hostGeneration) return;
+    if (error.status === 401) requirePairing(error.message);
+    else {
+      notice.hidden = false;
+      notice.textContent = error.message;
+    }
+  }
+}
+
 async function enterApp() {
+  const generation = hostGeneration;
   const params = new URLSearchParams(location.search);
   const requestedAgent = params.get('agent');
   const inChatgpt = params.get('mode') === 'chatgpt';
   const explicitLink = !history.state?.moraiDefaultSelection;
   if (requestedAgent && /^[a-z][a-z0-9_-]{1,31}$/i.test(requestedAgent)) activeAgent = requestedAgent.toLowerCase();
   let desktopId = await loadThreads({ includeDesktopSelection: true });
+  if (generation !== hostGeneration) return;
   if (machine?.agents?.length && !machine.agents.some(entry => entry.id === activeAgent)) {
     activeAgent = machine.defaultAgent || machine.agents[0].id;
     desktopId = await loadThreads({ includeDesktopSelection: true });
+    if (generation !== hostGeneration) return;
   }
   if (params.get('view') === 'home') {
     params.delete('view');
@@ -5891,7 +6017,9 @@ async function enterApp() {
   paired = true;
   threadTrigger.disabled = false;
   floatingPet?.syncVisibility?.();
-  void loadCustomPets();
+  if (!window.__moraiAndroid || !customPets.some(pet => pet.id === floatingPet.getSkin() && pet.kind === 'live2d')) {
+    void loadCustomPets();
+  }
   void syncUiPreferencesFromHost({ seedIfEmpty: true });
   void refreshQuota();
   clearInterval(quotaRefreshTimer);
@@ -5991,8 +6119,29 @@ const machines = installMachines({ trigger: byId('machine-trigger'), openSheet: 
 byId('pairing-machine-list')?.addEventListener('click', () => byId('machine-trigger').click());
 const pairing = installPairing(authenticate, enterApp, link => machines.connect(link), syncThemeColor);
 const showHome = location.pathname === '/' && new URLSearchParams(location.search).get('view') === 'home';
-const relay = await initRelayTransport({ autoConnect: !showHome });
+const relay = await initRelayTransport({
+  autoConnect: !showHome,
+  onHostChange: switchAndroidHost,
+  onTransportReady: restoreLocalPet
+});
 if (location.pathname === '/settings') syncConfigRoute();
+if (window.__moraiAndroid) {
+  window.__moraiAndroid.openConversation = href => {
+    const target = new URL(href);
+    if (target.origin !== location.origin || target.pathname !== '/') return false;
+    const host = target.searchParams.get('relayHost');
+    if (!host || !relay.savedMachines().some(row => row.hostId === host)) return false;
+    if (host !== relay.getActiveProfile()?.hostId) relay.switchSavedMachine(host, target);
+    else {
+      history.replaceState(null, '', target.href);
+      if (!configPage.hidden) syncConfigRoute();
+      const params = target.searchParams;
+      if (params.get('mode') === 'chatgpt') changeMode('chatgpt', params.get('chat') || undefined);
+      else void switchAgent(params.get('agent') || 'codex', params.get('thread') || undefined);
+    }
+    return true;
+  };
+}
 if (showHome) {
   notice.hidden = true;
   byId('pairing-resume').hidden = relay.active && !relay.hasSavedProfile;

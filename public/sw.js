@@ -2,7 +2,7 @@
 // Caches static UI shell assets so that even if Primary Server A goes offline,
 // opening the PWA from the home screen still boots the UI and fails over to Standby Server B.
 
-const CACHE_NAME = 'morai-shell-v23';
+const CACHE_NAME = 'morai-shell-v24';
 const workspaceDownloads = new Map();
 const workspaceDownloadPath = /^\/__morai-download\/([a-f0-9-]{36})$/;
 
@@ -13,7 +13,7 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k)));
+    await Promise.all(keys.filter(k => k.startsWith('morai-shell-') && k !== CACHE_NAME).map(k => caches.delete(k)));
     await self.clients.claim();
   })());
 });

@@ -1304,6 +1304,7 @@ export function installFloatingPet({
       });
       instance.on?.('loaded', () => {
         didLoad = true;
+        ctrl.failed = false;
         if (!destroyed) {
           loadingBadge.remove();
           detachNativePointerListeners();
@@ -1325,10 +1326,14 @@ export function installFloatingPet({
       if (!destroyed && seq === renderSeq) {
         detachNativePointerListeners();
         if (didLoad) loadingBadge.remove();
-        else loadingBadge.textContent = 'Live2D 模型解析失败';
+        else {
+          ctrl.failed = true;
+          loadingBadge.textContent = 'Live2D 模型解析失败';
+        }
       }
     } catch (err) {
       if (!destroyed && seq === renderSeq) {
+        ctrl.failed = true;
         loadingBadge.textContent = err?.message ? `Live2D：${err.message.slice(0, 18)}` : 'Live2D 加载失败';
       }
     }
@@ -2530,7 +2535,7 @@ export function installFloatingPet({
     setCustomPets(list) {
       customPets = Array.isArray(list) ? list : [];
       const cur = findCustomPet(currentSkin);
-      if (cur && cur.kind === 'live2d' && live2dController?.petId === cur.id && live2dController?.entry === cur.live2dEntry && live2dController?.scale === (cur.scale || 1)) {
+      if (cur && cur.kind === 'live2d' && live2dController?.petId === cur.id && !live2dController.failed && live2dController.entry === cur.live2dEntry && live2dController.scale === (cur.scale || 1)) {
         return;
       }
       renderAvatar();
@@ -2567,7 +2572,7 @@ export function installFloatingPet({
       return live2dController?.getRuntimeCatalog?.() || null;
     },
     setSkin(nextSkin) {
-      if (!nextSkin) return;
+      if (!nextSkin || (nextSkin === currentSkin && live2dController && !live2dController.failed)) return;
       currentSkin = nextSkin;
       renderAvatar();
       onSkinChange?.(nextSkin);

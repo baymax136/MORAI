@@ -43,6 +43,7 @@ final class PetOverlayWebView extends WebView {
         this.onReminder = onReminder;
         setBackgroundColor(Color.TRANSPARENT);
         getSettings().setJavaScriptEnabled(true);
+        getSettings().setDomStorageEnabled(true);
         getSettings().setAllowFileAccess(false);
         getSettings().setAllowContentAccess(false);
         getSettings().setUseWideViewPort(false);
@@ -100,10 +101,11 @@ final class PetOverlayWebView extends WebView {
         String key = directOrigin + (profile == null ? "" : profile.toString());
         if (!key.equals(sourceKey)) {
             onReminder.accept("clear");
-            ready = false;
+            boolean first = sourceKey == null;
             sourceKey = key;
             closeReads();
-            loadUrl(VIEWER);
+            if (first) loadUrl(VIEWER);
+            else applySettings();
         } else applySettings();
     }
 

@@ -159,6 +159,7 @@ export function createSendQueue({ api, upload, machine, agent = () => 'codex', c
     }
     if (row.status === 'uncertain') return;
     for (const [index, entry] of row.files.entries()) {
+      if (machine() !== row.machineId) return;
       if (entry.id) continue;
       progress(row, `正在上传附件 ${index + 1}/${row.files.length}…`);
       const { id } = await upload(row.threadId, entry.file, rowAgent(row));
@@ -166,12 +167,14 @@ export function createSendQueue({ api, upload, machine, agent = () => 'codex', c
       delete entry.file;
       await save(row);
     }
+    if (machine() !== row.machineId) return;
     if (!canSend(row.threadId, rowAgent(row))) return waitForSession(row);
     if (!row.attempted) {
       row.attempted = true;
       await save(row);
       progress(row, '正在发送，等待桌面确认…');
     }
+    if (machine() !== row.machineId) return;
     const result = await api(route(row), { requestId: row.id, text: row.text,
       attachments: row.files.map(file => file.id), references: row.references,
       ...(row.delivery ? { delivery: row.delivery } : {}) });

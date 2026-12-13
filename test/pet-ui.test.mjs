@@ -75,5 +75,31 @@ test('robot selection and task feedback work in the gallery and Android overlay'
     assert.ok(await robot.isVisible());
     assert.equal(await robot.getAttribute('data-crest'), crest);
   }
+  await page.route('**/vendor/l2d.js', route => route.fulfill({
+    contentType: 'text/javascript',
+    body: `export function init() {
+      let loaded;
+      return {
+        on(name, fn) { if (name === 'loaded') loaded = fn; },
+        load() { window.loads++; loaded(); }
+      };
+    }`
+  }));
+  await page.evaluate(() => {
+    window.Live2D = {};
+    window.loads = 0;
+    window.overlay = { skin: 'l2d-aabbccdd', opacity: 1, directOrigin: 'https://desktop-a.test' };
+    localStorage.setItem('morai:overlay-live2d', JSON.stringify({
+      id: overlay.skin, kind: 'live2d', live2dEntry: '/api/pets/assets/l2d-aabbccdd/model/test.model3.json'
+    }));
+    window.moraiSetOverlaySettings(overlay);
+  });
+  await page.waitForFunction(() => window.loads === 1, undefined, { timeout: 5000 });
+  const canvas = await page.locator('.pet-live2d-canvas').elementHandle();
+  await page.evaluate(() => {
+    window.moraiSetOverlaySettings({ ...overlay, directOrigin: 'https://desktop-b.test' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  assert.ok(await canvas.evaluate(node => node.isConnected && window.loads === 1));
   assert.deepEqual(errors, []);
 });

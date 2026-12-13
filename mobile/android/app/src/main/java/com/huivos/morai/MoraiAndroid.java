@@ -56,12 +56,14 @@ final class MoraiAndroid {
         HttpURLConnection connection = (HttpURLConnection) new URI(origin + path).toURL().openConnection();
         try {
             connection.setInstanceFollowRedirects(false);
-            connection.setConnectTimeout(4000);
-            connection.setReadTimeout(6000);
+            boolean probe = "/health".equals(path);
+            connection.setUseCaches(false);
+            connection.setConnectTimeout(probe ? 2000 : 4000);
+            connection.setReadTimeout(probe ? 2000 : 6000);
             connection.setRequestMethod(method);
             connection.setRequestProperty("Accept", "application/json");
             CookieManager cookies = CookieManager.getInstance();
-            String cookie = cookies.getCookie(origin + path);
+            String cookie = probe ? null : cookies.getCookie(origin + path);
             if (cookie != null) connection.setRequestProperty("Cookie", cookie);
             if (body != null) {
                 connection.setDoOutput(true);
@@ -73,7 +75,7 @@ final class MoraiAndroid {
             }
             int status = connection.getResponseCode();
             for (var header : connection.getHeaderFields().entrySet()) {
-                if ("set-cookie".equalsIgnoreCase(header.getKey())) {
+                if (!probe && "set-cookie".equalsIgnoreCase(header.getKey())) {
                     for (String entry : header.getValue()) cookies.setCookie(origin + path, entry);
                     cookies.flush();
                 }
@@ -105,7 +107,11 @@ final class MoraiAndroid {
     }
 
     static synchronized JSONObject readIdentity(Context context) throws Exception {
-        String value = preferences(context).getString(IDENTITY_KEY, "");
+        return readSecret(context, IDENTITY_KEY);
+    }
+
+    static synchronized JSONObject readSecret(Context context, String name) throws Exception {
+        String value = preferences(context).getString(name, "");
         if (value.isEmpty()) return null;
         String[] data = value.split(":", 2);
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
@@ -114,11 +120,15 @@ final class MoraiAndroid {
     }
 
     static synchronized void writeIdentity(Context context, JSONObject value) throws Exception {
+        writeSecret(context, IDENTITY_KEY, value);
+    }
+
+    static synchronized void writeSecret(Context context, String name, JSONObject value) throws Exception {
         if (value == null || value.toString().length() > 4096) throw new IllegalArgumentException();
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, identityKey());
         String data = Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP) + ":" +
             Base64.encodeToString(cipher.doFinal(value.toString().getBytes(StandardCharsets.UTF_8)), Base64.NO_WRAP);
-        if (!preferences(context).edit().putString(IDENTITY_KEY, data).commit()) throw new IllegalStateException();
+        if (!preferences(context).edit().putString(name, data).commit()) throw new IllegalStateException();
     }
 }
