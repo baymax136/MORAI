@@ -1318,8 +1318,22 @@ test('CDP synchronizes selected and background running state from turn events', 
   assert.equal((await desktop.snapshot(id)).active, false);
   await emit('turn/started', 'new');
   assert.equal((await desktop.snapshot(id)).active, true);
+  const error = (turnId, willRetry) => page.evaluate(({ threadId, turnId, willRetry }) => {
+    window.postMessage({ hostId: 'local', type: 'mcp-notification', message: {
+      method: 'error', params: { threadId, turnId, willRetry, error: { codexErrorInfo: 'usageLimitExceeded' } }
+    } }, '*');
+  }, { threadId: id, turnId, willRetry });
+  await error('old', false);
+  await error('new', true);
+  assert.equal((await desktop.snapshot(id)).active, true);
+  await error('new', false);
+  const failed = await desktop.snapshot(id);
+  assert.equal(failed.active, false);
+  assert.equal(failed.turns.at(-1).id, 'new');
+  assert.match(failed.turns.at(-1).error, /额度已用完/);
   await emit('turn/completed', 'new');
   assert.equal((await desktop.snapshot(id)).active, false);
+  assert.match((await desktop.snapshot(id)).turns.at(-1).error, /额度已用完/);
   await page.evaluate(() => {
     document.querySelector('[data-above-composer-conversation-id]')
       .setAttribute('data-above-composer-conversation-id', '0195f850-dd81-7292-a814-d06f58eeab06');

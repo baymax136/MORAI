@@ -1,7 +1,58 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createManagedThreads } from '../lib/managed-threads.mjs';
-import { threadSettings } from '../lib/transcript.mjs';
+import { threadSettings, transcript } from '../lib/transcript.mjs';
+
+for (const shared of [true, false]) {
+  test(`Codex ${shared ? 'shared' : 'isolated'} turns keep terminal quota errors across stale reads and release the next send`, async t => {
+    const id = 'quota-test';
+    const turn = { id: 'first', status: 'inProgress', items: [] };
+    const error = { message: 'Request rejected', codexErrorInfo: 'usageLimitExceeded' };
+    let rows = [turn];
+    let emit;
+    const sends = [];
+    const manager = createManagedThreads((work, notify) => {
+      emit = (method, params) => notify({ method, params: { threadId: id, ...params } });
+      return work(async method => {
+        if (method === 'thread/resume') return { thread: { id } };
+        if (method === 'thread/turns/list') return { data: rows };
+        if (method.startsWith('turn/')) {
+          sends.push(method);
+          return { turn: { id: 'second', status: 'inProgress' } };
+        }
+      }, async () => {}, new Promise(() => {}));
+    }, () => {}, () => true, shared);
+    t.after(() => manager.close());
+    await manager.resume(id);
+    const view = () => transcript(manager.state(id));
+    emit('turn/started', { turn });
+    emit('error', { turnId: turn.id, willRetry: true, error: { message: '429 Too Many Requests' } });
+    assert.equal(view().active, true);
+    emit('error', { turnId: turn.id, willRetry: false, error });
+    assert.equal(view().active, false);
+    assert.equal(view().turns.at(-1).status, 'failed');
+    assert.match(view().turns.at(-1).error, /额度已用完/);
+    emit('thread/status/changed', { status: { type: 'idle' } });
+    await new Promise(resolve => setTimeout(resolve, 550));
+    assert.equal(view().active, false);
+    assert.match(view().turns.at(-1).error, /额度已用完/);
+    await manager.send(id, 'retry', [], []);
+    assert.deepEqual(sends, ['turn/start']);
+    emit('turn/error', { turnId: 'first', error });
+    assert.equal(manager.state(id).managedTurnId, 'second');
+    rows = [{ id: 'second', status: 'failed', error }, turn];
+    emit('thread/status/changed', { status: { type: 'idle' } });
+    await new Promise(resolve => setTimeout(resolve, 550));
+    assert.equal(view().active, false);
+    assert.equal(view().turns.length, 2);
+    assert.match(view().turns.at(-1).error, /额度已用完/);
+    emit('turn/started', { turn: { id: 'third' } });
+    emit('turn/completed', { turn: { id: 'third', status: 'failed', error } });
+    assert.equal(view().active, false);
+    assert.equal(view().turns.at(-1).id, 'third');
+    assert.match(view().turns.at(-1).error, /额度已用完/);
+  });
+}
 
 test('shared threads replay pending approvals and show the result confirmed by Codex', async () => {
   const id = 'same-thread';

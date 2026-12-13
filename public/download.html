@@ -7,6 +7,39 @@
   <meta name="description" content="下载 MORAI，支持 Windows 10 / 11（x64）、Android 和 Mac（Apple 芯片、Intel）。">
   <link rel="icon" type="image/svg+xml" href="/morai-icon.svg">
   <link rel="stylesheet" href="/landing.css?v=desktop-downloads-1">
+  <!-- 下载页可独立发布，安装提示的样式随页面一起更新。 -->
+  <style>
+    .download-packages .download-resources { gap: 10px 14px; }
+    .mac-install { margin-top: 24px; }
+    .mac-install h3 { margin: 20px 0 8px; font-size: 18px; scroll-margin-top: 16px; }
+    .mac-install p,
+    .mac-install ol { margin: 8px 0 14px; }
+    .mac-install details { border-top: 1px solid var(--site-border); }
+    .mac-install summary {
+      padding: 12px 0;
+      color: var(--site-link);
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .mac-install code { color: var(--site-text); font-size: .94em; }
+    .mac-install .mac-command {
+      display: block;
+      padding: 12px 16px;
+      background: var(--site-panel);
+      border: 1px solid var(--site-border);
+      border-radius: 9px;
+      overflow-wrap: anywhere;
+      -webkit-user-select: all;
+      user-select: all;
+    }
+    .mac-install .mac-warning {
+      margin: 16px 0;
+      padding-left: 12px;
+      border-left: 3px solid #f4c780;
+      font-size: 14px;
+    }
+    .mac-warning strong { color: #f4c780; }
+  </style>
   <title>下载 MORAI</title>
 </head>
 <body class="site-guide site-download-page">
@@ -22,72 +55,103 @@
   <main>
     <h1>下载 MORAI</h1>
     <p class="site-lead">在电脑上启动 MORAI，再用手机扫描配对二维码，接续桌面上的 AI 会话。</p>
-    <p>桌面版 0.1.16 与安卓客户端已发布。旧版请先下载安装，支持在线更新的客户端可直接检查更新。</p>
+    <p>桌面版 0.1.17 与安卓客户端已发布。旧版请先下载安装，支持在线更新的客户端可直接检查更新。</p>
     <p>安装包通过阿里云 OSS 提供下载。桌面版和安卓新版在线更新时会从官网获取校验值，验证安装包后再安装。</p>
+    <nav class="download-resources" aria-label="按平台选择下载">
+      <a class="site-text-link" href="#download-windows">Windows <span aria-hidden="true">↓</span></a>
+      <a class="site-text-link" href="#download-android">Android <span aria-hidden="true">↓</span></a>
+      <a class="site-text-link" href="#download-macos">Mac 下载与安装 <span aria-hidden="true">↓</span></a>
+    </nav>
     <section aria-labelledby="download-windows">
       <h2 id="download-windows">Windows</h2>
       <p class="download-version">
-        <span>Windows 10 / 11（x64） · v0.1.16</span>
+        <span>Windows 10 / 11（x64） · v0.1.17</span>
         <time datetime="2026-12-13">2026 年 12 月 13 日</time>
       </p>
       <div class="download-packages">
         <article>
           <h3>安装版</h3>
           <p>通过安装向导选择安装目录，并创建桌面和开始菜单快捷方式。</p>
-          <a class="site-button" href="https://oss.xwksj.com/morai/downloads/windows/0.1.16-20261213/MORAI-Windows-x64-Setup.exe" download>下载安装版 <span aria-hidden="true">↓</span></a>
+          <a class="site-button" href="https://oss.xwksj.com/morai/downloads/windows/0.1.17-20261213/MORAI-Windows-x64-Setup.exe" download>下载安装版 <span aria-hidden="true">↓</span></a>
         </article>
         <article>
           <h3>便携版</h3>
           <p>下载后直接运行，适合需要免安装使用的电脑。</p>
-          <a class="site-button" href="https://oss.xwksj.com/morai/downloads/windows/0.1.16-20261213/MORAI-Windows-x64-Portable.exe" download>下载便携版 <span aria-hidden="true">↓</span></a>
+          <a class="site-button" href="https://oss.xwksj.com/morai/downloads/windows/0.1.17-20261213/MORAI-Windows-x64-Portable.exe" download>下载便携版 <span aria-hidden="true">↓</span></a>
         </article>
       </div>
       <div class="download-resources">
-        <a class="site-text-link" href="https://oss.xwksj.com/morai/downloads/windows/0.1.16-20261213/SHA256SUMS.txt">SHA-256 校验值 <span aria-hidden="true">→</span></a>
+        <a class="site-text-link" href="https://oss.xwksj.com/morai/downloads/windows/0.1.17-20261213/SHA256SUMS.txt">SHA-256 校验值 <span aria-hidden="true">→</span></a>
         <a class="site-text-link" href="/guide.html#quick-start">安装后如何配对 <span aria-hidden="true">→</span></a>
       </div>
     </section>
     <section aria-labelledby="download-android">
       <h2 id="download-android">Android</h2>
       <p class="download-version">
-        <span>Android 8.0 及以上 · v0.1.16</span>
+        <span>Android 8.0 及以上 · v0.1.17</span>
         <time datetime="2026-12-13">2026 年 12 月 13 日</time>
       </p>
       <p>本版支持 Live2D 本地缓存、主副站测速与自动选站。支持系统离线识别的 Android 12 及以上设备可开启本机听写。使用 0.1.10 或更早版本的用户，请下载下方 APK 覆盖安装一次，无需卸载。0.1.11 起，应用启动或回到前台时会自动检查更新，也可在配对页或配置中心点「检查更新」。</p>
       <div class="download-resources">
-        <a class="site-button" href="https://oss.xwksj.com/morai/downloads/android/0.1.16-20261213/MORAI-Android-0.1.16-Debug.apk" download>下载公测 APK <span aria-hidden="true">↓</span></a>
-        <a class="site-text-link" href="https://oss.xwksj.com/morai/downloads/android/0.1.16-20261213/SHA256SUMS.txt">SHA-256 校验值 <span aria-hidden="true">→</span></a>
+        <a class="site-button" href="https://oss.xwksj.com/morai/downloads/android/0.1.17-20261213/MORAI-Android-0.1.17-Debug.apk" download>下载公测 APK <span aria-hidden="true">↓</span></a>
+        <a class="site-text-link" href="https://oss.xwksj.com/morai/downloads/android/0.1.17-20261213/SHA256SUMS.txt">SHA-256 校验值 <span aria-hidden="true">→</span></a>
       </div>
     </section>
     <section aria-labelledby="download-macos">
       <h2 id="download-macos">macOS</h2>
       <p class="download-version">
-        <span>Apple 芯片与 Intel · v0.1.16</span>
+        <span>Apple 芯片与 Intel · v0.1.17</span>
         <time datetime="2026-12-13">2026 年 12 月 13 日</time>
       </p>
-      <p>在苹果菜单中打开「关于本机」查看芯片或处理器。打开 DMG 后，将 MORAI 拖入「应用程序」。</p>
+      <p>点苹果菜单 → <strong>关于本机</strong>，查看芯片或处理器。推荐下载 <strong>DMG</strong>，两种格式任选一种。</p>
       <div class="download-packages">
         <article>
           <h3>Apple 芯片（arm64）</h3>
-          <p>适用于 M 系列芯片的 Mac。</p>
+          <p>「芯片」显示 Apple M1、M2 等型号。</p>
           <div class="download-resources">
-            <a class="site-button" href="https://oss.xwksj.com/morai/downloads/macos/0.1.16-20261213/MORAI-Mac-arm64.dmg" download aria-label="下载 Apple 芯片 版 DMG">下载 DMG <span aria-hidden="true">↓</span></a>
-            <a class="site-button" href="https://oss.xwksj.com/morai/downloads/macos/0.1.16-20261213/MORAI-Mac-arm64.zip" download aria-label="下载 Apple 芯片 版 ZIP">下载 ZIP <span aria-hidden="true">↓</span></a>
+            <a class="site-button" href="https://oss.xwksj.com/morai/downloads/macos/0.1.17-20261213/MORAI-Mac-arm64.dmg" download aria-label="下载 Apple 芯片 版 DMG">下载 DMG <span aria-hidden="true">↓</span></a>
+            <a class="site-button" href="https://oss.xwksj.com/morai/downloads/macos/0.1.17-20261213/MORAI-Mac-arm64.zip" download aria-label="下载 Apple 芯片 版 ZIP">下载 ZIP <span aria-hidden="true">↓</span></a>
           </div>
         </article>
         <article>
           <h3>Intel（x64）</h3>
-          <p>适用于配备 Intel 处理器的 Mac。</p>
+          <p>「处理器」显示 Intel Core i5、i7 等型号。</p>
           <div class="download-resources">
-            <a class="site-button" href="https://oss.xwksj.com/morai/downloads/macos/0.1.16-20261213/MORAI-Mac-x64.dmg" download aria-label="下载 Intel 版 DMG">下载 DMG <span aria-hidden="true">↓</span></a>
-            <a class="site-button" href="https://oss.xwksj.com/morai/downloads/macos/0.1.16-20261213/MORAI-Mac-x64.zip" download aria-label="下载 Intel 版 ZIP">下载 ZIP <span aria-hidden="true">↓</span></a>
+            <a class="site-button" href="https://oss.xwksj.com/morai/downloads/macos/0.1.17-20261213/MORAI-Mac-x64.dmg" download aria-label="下载 Intel 版 DMG">下载 DMG <span aria-hidden="true">↓</span></a>
+            <a class="site-button" href="https://oss.xwksj.com/morai/downloads/macos/0.1.17-20261213/MORAI-Mac-x64.zip" download aria-label="下载 Intel 版 ZIP">下载 ZIP <span aria-hidden="true">↓</span></a>
           </div>
         </article>
-        <article>
-          <h3>公测版首次打开</h3>
-          <p>此公测版尚未经过 Apple 公证。请从官网下载并核对 SHA-256。若首次打开时被 macOS 拦截，请前往「系统设置 → 隐私与安全性」，点按「仍要打开」。</p>
-          <a class="site-text-link" href="https://oss.xwksj.com/morai/downloads/macos/0.1.16-20261213/SHA256SUMS.txt">SHA-256 校验值 <span aria-hidden="true">→</span></a>
-        </article>
+      </div>
+      <div class="mac-install">
+        <h3>下载后怎么安装？</h3>
+        <ol>
+          <li>双击打开 <strong>DMG</strong>，把 MORAI 拖到「应用程序」文件夹。如果下载的是 <strong>ZIP</strong>，先双击解压再拖入。</li>
+          <li>打开「访达 → 应用程序」，双击 <strong>MORAI</strong>。如果系统询问是否打开从互联网下载的应用，确认来源后点「打开」。</li>
+        </ol>
+        <h3 id="mac-first-open">首次打开提示「Apple 无法验证」怎么办？</h3>
+        <p>当前公测版尚未经过 Apple 公证。请先确认安装包来自本页，并核对 <a href="https://oss.xwksj.com/morai/downloads/macos/0.1.17-20261213/SHA256SUMS.txt" target="_blank" rel="noopener">SHA-256 校验值</a>。</p>
+        <ol>
+          <li>关闭提示，打开苹果菜单 → <strong>系统设置 → 隐私与安全性</strong>。</li>
+          <li>向下滚动，找到 MORAI，点<strong>「仍要打开」</strong>，按提示确认。若没有这个按钮，先从「应用程序」再打开一次 MORAI，然后返回设置查看。</li>
+        </ol>
+        <p class="mac-warning"><strong>提示「已损坏」或校验值不符时，请重新下载。</strong>若仍提示损坏，或系统提示「将损坏你的电脑」，请停止安装，<a href="https://support.apple.com/zh-cn/102445">查看 Apple 安全提示</a>或<a href="/community.html">联系我们</a>。</p>
+        <details>
+          <summary>如何核对安装包的 SHA-256 校验值？</summary>
+          <ol>
+            <li>按 <strong>⌘ + 空格</strong>，搜索并打开「终端」。输入 <code>shasum -a 256</code>，再按一次空格键。</li>
+            <li>把下载的 DMG 或 ZIP 原文件拖进终端窗口，按回车。将结果与上方校验值列表中同名文件的 64 个字符逐一比对，完全一致才继续。</li>
+          </ol>
+        </details>
+        <details>
+          <summary>找不到「仍要打开」？查看终端备用方法</summary>
+          <p>仅在已核对安装包、信任来源且已将 MORAI 拖入「应用程序」后使用。此命令会移除 MORAI 的下载隔离标记，跳过相应的系统安全检查。</p>
+          <p>按 <strong>⌘ + 空格</strong>，搜索并打开「终端」。选中下面整行，按 <strong>⌘ + C</strong> 复制，在终端按 <strong>⌘ + V</strong> 粘贴，然后按回车。</p>
+          <code class="mac-command">xattr -dr com.apple.quarantine /Applications/MORAI.app</code>
+          <p>执行完毕后，回到「应用程序」双击 MORAI。若终端报错，请保留提示并<a href="/community.html">反馈问题</a>。</p>
+        </details>
+      </div>
+      <div class="download-resources">
+        <a class="site-text-link" href="/guide.html#quick-start">安装后如何配对 <span aria-hidden="true">→</span></a>
       </div>
     </section>
   </main>
@@ -96,16 +160,16 @@
     <nav aria-label="项目资源"><a href="/?view=home">返回首页</a><a href="/community.html">微信交流群</a></nav>
   </footer>
   <template id="legacy-updates">
-    <a href="/downloads/windows/0.1.16-20261213/MORAI-Windows-x64-Setup.exe"></a>
-    <a href="/downloads/windows/0.1.16-20261213/MORAI-Windows-x64-Portable.exe"></a>
-    <a href="/downloads/windows/0.1.16-20261213/SHA256SUMS.txt"></a>
-    <a href="/downloads/macos/0.1.16-20261213/MORAI-Mac-arm64.dmg"></a>
-    <a href="/downloads/macos/0.1.16-20261213/MORAI-Mac-arm64.zip"></a>
-    <a href="/downloads/macos/0.1.16-20261213/MORAI-Mac-x64.dmg"></a>
-    <a href="/downloads/macos/0.1.16-20261213/MORAI-Mac-x64.zip"></a>
-    <a href="/downloads/macos/0.1.16-20261213/SHA256SUMS.txt"></a>
-    <a href="/downloads/android/0.1.16-20261213/MORAI-Android-0.1.16-Debug.apk"></a>
-    <a href="/downloads/android/0.1.16-20261213/SHA256SUMS.txt"></a>
+    <a href="/downloads/windows/0.1.17-20261213/MORAI-Windows-x64-Setup.exe"></a>
+    <a href="/downloads/windows/0.1.17-20261213/MORAI-Windows-x64-Portable.exe"></a>
+    <a href="/downloads/windows/0.1.17-20261213/SHA256SUMS.txt"></a>
+    <a href="/downloads/macos/0.1.17-20261213/MORAI-Mac-arm64.dmg"></a>
+    <a href="/downloads/macos/0.1.17-20261213/MORAI-Mac-arm64.zip"></a>
+    <a href="/downloads/macos/0.1.17-20261213/MORAI-Mac-x64.dmg"></a>
+    <a href="/downloads/macos/0.1.17-20261213/MORAI-Mac-x64.zip"></a>
+    <a href="/downloads/macos/0.1.17-20261213/SHA256SUMS.txt"></a>
+    <a href="/downloads/android/0.1.17-20261213/MORAI-Android-0.1.17-Debug.apk"></a>
+    <a href="/downloads/android/0.1.17-20261213/SHA256SUMS.txt"></a>
   </template>
 </body>
 </html>

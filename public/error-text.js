@@ -42,9 +42,13 @@ const errorRules = [
   [/\bWebSocket\b/i, '实时连接已断开，请稍后重试。'],
 
   // Upstream AI / HTTP / Auth / Quota APIs
-  [/\b(?:balance is insufficient|insufficient_quota|insufficient balance|Payment Required)\b/i, '账户余额不足或额度已用尽（HTTP 402），请充值或切换免费模型。'],
+  [/\b5[- ]?hour(?:ly)? (?:usage limit|quota)\b/i, '5 小时额度已用完，请等额度重置后重试，或切换账号。'],
+  [/\b(?:weekly(?: \(7-day\))?|7-day) (?:usage limit|quota)\b/i, '本周额度已用完，请等额度重置后重试，或切换账号。'],
+  [/\bmonthly (?:usage limit|quota)\b/i, '本月额度已用完，请等额度重置后重试，或切换账号。'],
+  [/\b(?:APIProviderQuotaExhaustedError|exceeded_current_quota_error|insufficient_quota|quota_exceeded|usage_limit_reached|usageLimitExceeded|(?:hit|reached|exceeded) (?:your |the )?usage limit|quota (?:is )?exhausted)\b/i, '当前账号额度已用完，请等额度恢复后重试，或切换账号。'],
+  [/\b(?:balance is insufficient|insufficient balance|Payment Required)\b/i, '账户余额不足或额度已用尽（HTTP 402），请充值或切换免费模型。'],
   [/\b(?:invalid_api_key|Incorrect API key|Invalid API key|Invalid authentication|Authentication failed|Unauthorized)\b/i, 'API Key 无效或已过期，请检查密钥配置。'],
-  [/\b(?:rate_limit|rate limit|Too Many Requests)\b/i, '请求过于频繁，已触发限流，请稍后再试。'],
+  [/\b(?:rate_limit(?:_exceeded|_reached_error|_error)?|APIProviderRateLimitError|rate limit|Too Many Requests)\b/i, '请求过于频繁，已触发限流，请稍后再试。'],
   [/\b(?:model_not_found|Model not found|model .* does not exist)\b/i, '指定的模型不存在或当前账号无权访问，请检查模型名称。'],
   [/\b(?:context_length_exceeded|maximum context length)\b/i, '内容超出模型上下文长度限制，请精简后重试。'],
   [/\bForbidden\b/i, '没有访问权限（HTTP 403），请检查账号或密钥权限。'],
@@ -136,4 +140,30 @@ export function localizeError(error, fallback = '操作失败，请稍后重试�
     if (matched) return matched;
   }
   return localizeErrorMessage(rawMessage, fallback);
+}
+
+// Only use provider errors here. A bare 429 can be a temporary rate limit,
+// and a browser QuotaExceededError refers to local storage.
+export function exhaustedQuotaMessage(error) {
+  const info = error?.codexErrorInfo ?? error?.codex_error_info;
+  const code = typeof info === 'string' ? info : info?.type ?? Object.keys(info ?? {})[0] ?? error?.code;
+  const message = typeof error === 'string' ? error : error?.message ?? error?.error?.message ?? error?.error;
+  const text = [code, message].filter(value => typeof value === 'string').join(' ');
+  const quotaCode = /\b(?:usage[_ -]?limit[_ -]?(?:exceeded|reached)|insufficient_quota|quota[_ -]?(?:exceeded|exhausted)|exceeded_current_quota_error)\b/i;
+  const quotaText = /\b(?:(?:exhausted|exceeded|reached|hit) (?:the |your |this model's )?(?:model )?(?:usage limit|quota)|out of credits)\b/i;
+  const chineseQuota = /(?:额度|配额|用量)(?:已经|已)?(?:用完|用尽|耗尽|不足|超限|达到上限)|(?:超过|达到|已达)(?:了)?(?:当前)?(?:模型|账号)?(?:使用)?限额/;
+  if (quotaCode.test(text) || quotaText.test(text) || chineseQuota.test(text)) {
+    return /\bmodel\b|模型/i.test(text)
+      ? '当前模型额度已用完，请等额度恢复后重试，或切换模型。'
+      : '当前账号额度已用完，请等额度恢复后重试，或切换账号。';
+  }
+  return '';
+}
+
+export function localizeTurnError(error, fallback = '这一轮执行失败，请重试。') {
+  const quota = exhaustedQuotaMessage(error);
+  if (quota) return quota;
+  const detail = error?.error ?? error;
+  if (/\bRESOURCE_EXHAUSTED\b/i.test(detail?.message ?? detail)) return '服务额度不足或请求过于频繁，请检查额度后重试。';
+  return localizeError(detail, fallback);
 }

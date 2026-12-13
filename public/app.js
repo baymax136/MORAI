@@ -589,7 +589,7 @@ function drawHistory(next, { allowAutoSpeak = false } = {}) {
     const retained = retainProgress(feed.previous?.get(id), incoming);
     const row = provisional ? adoptLiveTurn(provisional, retained) : retained;
     current.set(id, row);
-    if (row.turn.saved || feed.cursor !== undefined && !next.cdp && ['completed', 'failed', 'interrupted'].includes(row.turn.status)) {
+    if (row.turn.saved || feed.cursor !== undefined && !row.turn.provisional && !next.cdp && ['completed', 'failed', 'interrupted'].includes(row.turn.status)) {
       feed.recent.set(id, row);
     }
   }
@@ -2479,13 +2479,21 @@ function threadRow(row, onSelect, back, pinnedShortcut = false) {
       handoff: () => void openThreadMenuHandoff(row, back),
       pinAction: {
         label: row.pinned ? '取消置顶' : '置顶',
-        run: async () => {
+        run: async event => {
+          const action = event.currentTarget;
+          const agent = activeAgent;
+          action.disabled = true;
           try {
-            await api(agentBase() + '/threads/' + row.id + '/pin', { pinned: !row.pinned });
-            await loadThreads();
-            if (sheet.open) openThreads();
-            else sidebarBrowser?.update();
-          } catch (error) { showFeedback(error.message, true); }
+            const result = await api(agentBase(agent) + '/threads/' + row.id + '/pin', { pinned: !row.pinned });
+            if (agent !== activeAgent) return;
+            applyThreadList(result);
+            if (!action.isConnected || !sheet.open) return;
+            if (wideLayout.matches) sheet.close();
+            else back();
+          } catch (error) {
+            action.disabled = false;
+            showFeedback(error.message, true);
+          }
         }
       },
       deleteAction: { label: '删除对话', run: () => confirmDeleteThread(row, back) }
@@ -3301,6 +3309,11 @@ const configuration = installConfiguration(api, {
           apply: (profile, options) => relay.applyConfiguration(entry.hostId, profile, options) }))
     ];
   },
+  onAccountLogin(id) {
+    allQuotasRefresh++;
+    agentQuotas.delete(id);
+    if (id === activeAgent) void refreshQuota(true);
+  },
   onAgentsChanged(nextAgents) {
     if (!machine || !Array.isArray(nextAgents)) return;
     machine.agents = nextAgents;
@@ -3608,9 +3621,17 @@ function closeSettingsMenu() {
   byId('settings-trigger')?.setAttribute('aria-expanded', 'false');
 }
 
+function quotaNotice(result) {
+  if (result?.reason === 'login_required') return '需登录';
+  if (result?.reason === 'unavailable') return '额度暂不可用';
+  return '';
+}
+
 function buildMiniQuotaRings(result) {
   if (!result) return null;
-  const exhausted = exhaustedQuotaInfo(result);
+  const notice = quotaNotice(result);
+  if (notice) return element('span', notice, 'settings-client-countdown');
+  const exhausted = !result.stale && exhaustedQuotaInfo(result);
   if (exhausted) {
     const pill = element('span', exhausted.text, 'settings-client-countdown');
     pill.title = exhausted.title;
@@ -3624,6 +3645,7 @@ function buildMiniQuotaRings(result) {
   const windows = Array.isArray(result.windows) ? result.windows.filter(win => Number.isFinite(win?.percent)) : [];
   if (windows.length) {
     const wrap = element('span', '', 'settings-client-quota');
+    if (result.stale) wrap.append(element('span', '缓存', 'quota-tag'));
     for (const win of windows) {
       const slot = element('span', '', 'quota-slot');
       const short = win.shortLabel || (win.id === '5h' ? '5h' : win.id === 'weekly' ? '周' : '');
@@ -4223,17 +4245,23 @@ let lastQuotaResult;
 const agentQuotas = new Map();
 let allQuotasRefresh = 0;
 
+function rememberQuota(id, data) {
+  if (quotaNotice(data) || data?.windows?.length || Number.isFinite(data?.percent)) {
+    agentQuotas.set(id, data);
+  } else if (agentInfo(id)?.client === 'kimi' || id.startsWith('kimi')) {
+    data = { percent: null, reason: 'unavailable' };
+    agentQuotas.set(id, data);
+  }
+  return data;
+}
+
 async function refreshAllAgentQuotas(force = false) {
   if (!byId('pairing').hidden) return;
   const req = ++allQuotasRefresh;
   try {
     const res = await api('/api/quotas' + (force ? '?refresh=1' : ''));
     if (req !== allQuotasRefresh || !res?.quotas) return;
-    for (const [id, data] of Object.entries(res.quotas)) {
-      if (data && (Array.isArray(data.windows) && data.windows.length || Number.isFinite(data.percent))) {
-        agentQuotas.set(id, data);
-      }
-    }
+    for (const [id, data] of Object.entries(res.quotas)) rememberQuota(id, data);
     const menu = byId('settings-menu');
     if (menu && !menu.hidden) renderSettingsMenu();
   } catch {}
@@ -4266,6 +4294,14 @@ function renderQuotaIndicator(result) {
     quota.hidden = true;
     return;
   }
+  const notice = quotaNotice(result);
+  if (notice) {
+    quota.hidden = false;
+    quota.title = `${agentLabel()} 额度 · ${notice}`;
+    quota.setAttribute('aria-label', quota.title);
+    quota.replaceChildren(element('span', notice, 'settings-client-countdown'));
+    return;
+  }
   const windows = Array.isArray(result.windows) ? result.windows.filter(win => Number.isFinite(win?.percent)) : [];
   if (windows.length) {
     const parts = windows.map(win => {
@@ -4273,7 +4309,7 @@ function renderQuotaIndicator(result) {
       return `${win.label || win.shortLabel} ${win.percent}%${reset ? `（${reset}）` : ''}`;
     });
     const prefix = result.group ? `${agentLabel()} · ${result.group}` : agentLabel();
-    const summary = `${prefix}：${parts.join(' / ')}`;
+    const summary = `${prefix}：${parts.join(' / ')}${result.stale ? '（缓存）' : ''}`;
     quota.hidden = false;
     quota.title = summary;
     quota.setAttribute('aria-label', summary);
@@ -4286,6 +4322,7 @@ function renderQuotaIndicator(result) {
       slot.append(createUsageCircle(win.percent, winTitle, { remaining: true }));
       return slot;
     }));
+    if (result.stale) quota.append(element('span', '缓存', 'quota-tag'));
     return;
   }
   if (!Number.isFinite(result.percent)) {
@@ -4310,6 +4347,19 @@ function openQuotaSheet() {
   status.setAttribute('role', 'status');
   function fill(data) {
     body.replaceChildren();
+    status.textContent = '';
+    if (data?.reason === 'login_required') {
+      body.append(element('p', 'Kimi 授权已失效或尚未登录。请在多账号管理中为该账号选择「设备码登录」。', 'subtext'),
+        sheetAction('shield', '前往账号管理', () => {
+          sheet.close();
+          openFullConfiguration('#config-accounts');
+        }));
+      return;
+    }
+    if (data?.reason === 'unavailable') {
+      body.append(element('p', '暂时无法获取额度，请稍后点击「刷新额度」重试。', 'subtext'));
+      return;
+    }
     const groups = Array.isArray(data?.groups) && data.groups.length
       ? data.groups
       : Array.isArray(data?.windows) && data.windows.length
@@ -4344,7 +4394,7 @@ function openQuotaSheet() {
       body.append(card);
     }
     if (Number.isFinite(data?.updatedAt)) {
-      status.textContent = '更新于 ' + new Date(data.updatedAt).toLocaleTimeString('zh-CN');
+      status.textContent = (data.stale ? '刷新失败，上次更新于 ' : '更新于 ') + new Date(data.updatedAt).toLocaleTimeString('zh-CN');
     } else {
       status.textContent = '';
     }
@@ -4373,20 +4423,13 @@ async function refreshQuota(force = false) {
     quota.hidden = true;
     return null;
   }
-  try {
-    const endpoint = agentBase(requestedAgent) + '/rate-limits' + (force ? '?refresh=1' : '');
-    const result = await api(endpoint);
-    if (request !== quotaRefresh || requestedAgent !== activeAgent) return null;
-    lastQuotaResult = { agent: requestedAgent, data: result };
-    if (result && (Array.isArray(result.windows) && result.windows.length || Number.isFinite(result.percent))) {
-      agentQuotas.set(requestedAgent, result);
-    }
-    renderQuotaIndicator(result);
-    return result;
-  } catch {
-    if (request === quotaRefresh) quota.hidden = true;
-    return null;
-  }
+  const endpoint = agentBase(requestedAgent) + '/rate-limits' + (force ? '?refresh=1' : '');
+  const response = await api(endpoint).catch(() => null);
+  if (request !== quotaRefresh || requestedAgent !== activeAgent) return null;
+  const result = rememberQuota(requestedAgent, response);
+  lastQuotaResult = { agent: requestedAgent, data: result };
+  renderQuotaIndicator(result);
+  return result;
 }
 
 function showEmptyThreads() {
@@ -5613,6 +5656,11 @@ async function loadThreads({ includeDesktopSelection = false } = {}) {
   const agent = activeAgent;
   const result = await api(agentBase(agent) + '/threads' + (includeDesktopSelection ? '?selection=1' : ''));
   if (agent !== activeAgent) return;
+  applyThreadList(result);
+  return result.desktopThreadId;
+}
+
+function applyThreadList(result) {
   if (result.machine) {
     machine = result.machine;
     machines.remember(machine);
@@ -5630,7 +5678,6 @@ async function loadThreads({ includeDesktopSelection = false } = {}) {
   if (initialized) savePreference('seen-results', JSON.stringify(Object.fromEntries(seenResults)));
   threadsReadAt = Date.now();
   if (!sidebar.hidden) sidebarBrowser?.update();
-  return result.desktopThreadId;
 }
 
 input.addEventListener('input', () => {

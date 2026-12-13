@@ -25,6 +25,33 @@ test('an incomplete read-only turn shows as running until its stop event is reco
   ]);
 });
 
+test('Codex quota errors survive saved history, desktop merging and a stale start marker', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'morai-quota-turn-'));
+  const file = join(directory, 'rollout.jsonl');
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const event = payload => JSON.stringify({ type: 'event_msg', timestamp: new Date().toISOString(), payload }) + '\n';
+  const start = turn_id => event({ type: 'task_started', turn_id });
+  const quota = { type: 'error', codex_error_info: 'usage_limit_exceeded' };
+  await writeFile(file, start('first') + event({ ...quota, will_retry: true }));
+  const stale = threadActivity(file);
+  assert.equal(stale.running, true);
+  const saved = projectTurns([{ id: 'first', status: 'inProgress', items: [] }]);
+  await appendFile(file, event(quota));
+  const activity = threadActivity(file);
+  assert.equal(activity.running, false);
+  const [failed] = recordedTurnStatuses(saved.turns, activity);
+  assert.equal(failed.status, 'failed');
+  assert.match(failed.error, /额度已用完/);
+  assert.deepEqual(recordedTurnStatuses([failed], stale), [failed]);
+  const merged = appendDesktopMessages(saved, { turns: [failed], items: [], active: false });
+  assert.deepEqual(merged.turns, [failed]);
+  assert.equal(saved.turns[0].status, 'inProgress');
+  const next = { ...failed, id: 'next' };
+  assert.deepEqual(appendDesktopMessages(merged, { turns: [next], items: [] }).turns, [failed, next]);
+  await appendFile(file, start('next') + event({ ...quota, turn_id: 'first' }));
+  assert.equal(threadActivity(file).running, true);
+});
+
 test('read-only rollout token usage supplies the context percentage', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'morai-token-usage-'));
   const file = join(directory, 'rollout.jsonl');

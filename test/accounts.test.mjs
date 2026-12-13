@@ -90,6 +90,9 @@ test('checkAccountAuthStatus detects login state across Codex, Kimi, and Antigra
     assert.equal(checkAccountAuthStatus({ client: 'kimi', homeDir: kimiDir }).loggedIn, false);
     writeFileSync(join(kimiDir, 'credentials', 'kimi-code.json'), '{"access_token":"ok"}', 'utf8');
     assert.equal(checkAccountAuthStatus({ client: 'kimi', homeDir: kimiDir }).loggedIn, true);
+    assert.equal(checkAccountAuthStatus({ client: 'kimi', homeDir: kimiDir, quotaRequiresLogin: true }).loggedIn, false);
+    writeFileSync(join(kimiDir, 'credentials', 'kimi-code.json'), '{"access_token":"","refresh_token":""}', 'utf8');
+    assert.equal(checkAccountAuthStatus({ client: 'kimi', homeDir: kimiDir }).loggedIn, false);
 
     assert.equal(checkAccountAuthStatus({ client: 'antigravity', userDataDir: agyUser, cdpConnected: false }).loggedIn, false);
     assert.equal(checkAccountAuthStatus({ client: 'antigravity', userDataDir: agyUser, cdpPort: 19222, cdpConnected: true }).loggedIn, true);

@@ -62,7 +62,7 @@ test('conversation names and opening message previews stay distinct', () => {
   ], [], [], {});
   assert.deepEqual(threads.map(row => [row.title, row.preview]), [
     ['执行过程排版', '读取工作区 并检查设置'],
-    ['未命名会话', '打开工作区'],
+    ['打开工作区', ''],
     ['旧会话标题', '']
   ]);
 });

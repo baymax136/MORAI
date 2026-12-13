@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { EventEmitter } from 'node:events';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -225,6 +226,21 @@ test('Antigravity index store parses workspaces, annotations, pins, and running 
   }
 });
 
+test('Antigravity explicit unpin overrides annotations and live-only desktop pins', async t => {
+  const home = makeTempAntigravityHome();
+  const liveId = '44444444-4444-4444-8444-444444444444';
+  const provider = createAntigravityProvider({
+    home, moraiData: home, autoDiscoverCdp: false,
+    cdpDesktop: { index: async () => ({ threads: [{ id: liveId, title: 'Live', pinned: true }] }), close() {} }
+  });
+  t.after(async () => { await provider.close(); rmSync(home, { recursive: true, force: true }); });
+  const { threads } = await provider.listThreads();
+  assert.equal(threads.filter(row => row.pinned).length, 2);
+  for (const row of threads) await provider.setPin(row.id, false);
+  assert.equal((await provider.listThreads()).threads.some(row => row.pinned), false);
+  assert.equal((await provider.setPin(liveId, true)).threads[0].id, liveId);
+});
+
 test('Antigravity transcript store maps turns, tools, diffs, progress, tokens, and full output', async () => {
   const home = makeTempAntigravityHome();
   try {
@@ -290,6 +306,65 @@ test('Provider registry exposes Codex and Antigravity summaries cleanly', async 
     await agy.close();
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test('Antigravity distinguishes a provider failure from a retry, user text, or tool error', () => {
+  const user = { type: 'USER_INPUT', source: 'USER_EXPLICIT', step_index: 1, content: 'quota exceeded' };
+  const error = { type: 'ERROR_MESSAGE', status: 'DONE', error: { message: 'You have exhausted your quota on this model.' } };
+  const failed = parseAntigravityTranscript([user, error], { running: true }).turns[0];
+  assert.equal(failed.status, 'failed');
+  assert.match(failed.error, /模型额度已用完/);
+  assert.equal(failed.items[0].text, user.content);
+  const retry = parseAntigravityTranscript([user, { ...error, willRetry: true },
+    { type: 'GENERIC', status: 'ERROR', error: 'quota exceeded' }], { running: true });
+  assert.equal(retry.turns[0].status, 'inProgress');
+  assert.equal(retry.turns[0].error, '');
+  const limited = parseAntigravityTranscript([user, { ...error, error: '429 Too Many Requests' }]);
+  assert.match(limited.turns[0].error, /限流/);
+});
+
+test('Antigravity quota errors release a stuck desktop turn and permit a new send', async t => {
+  const home = makeTempAntigravityHome();
+  const id = '11111111-1111-4111-8111-111111111111';
+  const path = join(home, 'brain', id, '.system_generated', 'logs', 'transcript.jsonl');
+  const append = row => appendFileSync(path, JSON.stringify(row) + '\n');
+  append({ type: 'ERROR_MESSAGE', status: 'DONE', step_index: 10, error: 'RESOURCE_EXHAUSTED: quota exceeded for model.' });
+  const sent = [];
+  const provider = createAntigravityProvider({ home, autoDiscoverCdp: false, cdpDesktop: {
+    index: async () => ({ threads: [{ id, running: true }] }),
+    snapshot: async () => ({ active: true, canSend: true }),
+    send: async (_id, body) => {
+      sent.push(body.text);
+      append({ type: 'USER_INPUT', source: 'USER_EXPLICIT', content: body.text, step_index: 11 });
+    },
+    close: async () => {}
+  } });
+  const response = new EventEmitter();
+  t.after(async () => {
+    response.emit('close');
+    await provider.close();
+    rmSync(home, { recursive: true, force: true });
+  });
+  let view;
+  response.writeHead = () => {};
+  response.write = chunk => {
+    if (chunk.startsWith('event: state')) view = JSON.parse(chunk.split('data: ')[1]);
+  };
+  const waitFor = async predicate => {
+    for (let i = 0; i < 100 && !predicate(); i++) await new Promise(resolve => setTimeout(resolve, 20));
+    assert.ok(predicate());
+  };
+  assert.equal((await provider.listThreads()).threads.find(row => row.id === id).running, false);
+  provider.stream(id, response);
+  await waitFor(() => view.turns.at(-1)?.status === 'failed');
+  assert.equal(view.active, false);
+  assert.equal(view.canSend, true);
+  assert.match(view.turns.at(-1).error, /额度已用完/);
+  await provider.send(id, { text: '重试', delivery: 'queue' });
+  assert.deepEqual(sent, ['重试']);
+  await waitFor(() => view.active && view.turns.at(-1)?.status === 'inProgress');
+  assert.equal(view.turns.at(-1).error, '');
+  assert.equal(view.turns.filter(row => row.status === 'failed').length, 1);
 });
 
 test('Antigravity provider displays queued follow-up messages while a turn is running and deduplicates once persisted', async () => {

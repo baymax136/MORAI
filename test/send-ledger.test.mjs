@@ -7,6 +7,25 @@ import test from 'node:test';
 import { openSendLedger } from '../lib/send-ledger.mjs';
 import { cdpSendUnconfirmed, savedSendFingerprint, savedSendRecorded, sha256 } from '../lib/saved-send.mjs';
 
+test('quota rejection before a turn starts is a failed send, not a pending desktop confirmation', t => {
+  const ledger = openSendLedger(':memory:');
+  t.after(() => ledger.close());
+  for (const [id, error] of [
+    ['codex', { data: { codexErrorInfo: 'usageLimitExceeded' } }],
+    ['antigravity', new Error('You have reached the quota limit for this model.')],
+    ['localized', new Error('本模型的额度已用尽。')]
+  ]) {
+    ledger.begin('thread', id, 'request');
+    ledger.finishError('thread', id, error);
+    const receipt = ledger.lookup('thread', id);
+    assert.equal(receipt.status, 'failed');
+    assert.match(receipt.message, /额度已用完/);
+  }
+  ledger.begin('thread', 'timeout', 'request');
+  ledger.finishError('thread', 'timeout', new Error('Request timed out'));
+  assert.equal(ledger.lookup('thread', 'timeout').status, 'uncertain');
+});
+
 test('a send receipt belongs to one thread and survives reopening the service', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'morai-send-ledger-'));
   const file = join(directory, 'queue.sqlite');

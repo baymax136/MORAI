@@ -9,7 +9,7 @@ const byId = id => document.getElementById(id);
 const modes = { auto: '自动检测', manual: '指定地址', off: '关闭附加监听' };
 const clientTitles = { codex: 'Codex', kimi: 'Kimi Code', antigravity: 'Antigravity' };
 
-export function installConfiguration(api, { getMachineId, onAgentsChanged, transferDestinations = () => [], flushPreferences, onTransferApplied } = {}) {
+export function installConfiguration(api, { getMachineId, onAgentsChanged, onAccountLogin, transferDestinations = () => [], flushPreferences, onTransferApplied } = {}) {
   const page = byId('configuration');
   const configSide = byId('config-side');
   const configNav = byId('config-nav');
@@ -1479,6 +1479,7 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, trans
           if (result.login.status === 'pending') {
             scheduleAccountLoginPoll(accountId);
           } else if (result.login.status === 'succeeded') {
+            onAccountLogin?.(accountId);
             byId('config-accounts-status').textContent = result.login.message || '账号登录成功。';
           }
         }
@@ -1521,7 +1522,7 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, trans
         else title.append(element('span', acc.workspaceMode === 'shared' ? '共用工作区' : '独立工作区', 'account-pill'));
         if (acc.region === 'global') title.append(element('span', '国际版', 'account-pill'));
         else if (acc.region === 'mainland-cn') title.append(element('span', '国内版', 'account-pill'));
-        const badge = element('span', acc.auth?.loggedIn ? (acc.mode || '已就绪') : (acc.mode || '未登录'), 'account-pill');
+        const badge = element('span', acc.auth?.loggedIn ? (acc.mode || '已就绪') : (client === 'kimi' ? '需登录' : acc.mode || '未登录'), 'account-pill');
         badge.dataset.ready = String(Boolean(acc.auth?.loggedIn));
         top.append(title, badge);
 
@@ -1627,6 +1628,7 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, trans
           if (res.login.status === 'pending') {
             scheduleAccountLoginPoll(acc.id);
           } else {
+            if (res.login.status === 'succeeded') onAccountLogin?.(acc.id);
             byId('config-accounts-status').textContent = res.login.message || '登录已完成。';
           }
         }

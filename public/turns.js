@@ -1,4 +1,4 @@
-import { localizeError, localizeErrorMessage } from './error-text.js';
+import { localizeError } from './error-text.js';
 import { icon, iconButton } from './icons.js';
 import { copyText, createMessage, element, formatStatus, renderMarkdown } from './message.js';
 import { handoffButton } from './thread-handoff.js';
@@ -563,8 +563,9 @@ function turnBlocks(turn) {
     blocks.push({ key: 'files', kind: 'files', files: list,
       added: list.reduce((sum, file) => sum + file.added, 0), removed: list.reduce((sum, file) => sum + file.removed, 0) });
   }
-  if (turn.error && !turn.items.some(item => item.kind === 'event' && item.text === turn.error)) {
-    blocks.push({ key: 'turn-error', kind: 'event', status: 'failed', text: localizeErrorMessage(turn.error, '这一轮执行失败，请重试。') });
+  if ((turn.error || turn.status === 'failed') && !turn.items.some(item =>
+    item.kind === 'event' && (turn.error ? item.text === turn.error : item.status === 'failed'))) {
+    blocks.push({ key: 'turn-error', kind: 'event', status: 'failed', text: localizeError(turn.error, '这一轮执行失败，请重试。') });
   } else if (turn.status === 'interrupted' && turn.interruptionConfirmed) {
     blocks.push({ key: 'turn-status', kind: 'event', text: '这一轮已停止' });
   }
@@ -702,7 +703,7 @@ export function createTranscript(container, request, tts, onPromote, onHandoff) 
       thread = threadId;
       const rows = new Map(turns.map(turn => [turn.id, { ...turn, key: turn.id, items: [] }]));
       for (const item of items) rows.get(item.turnId)?.items.push(item);
-      const active = [...rows.values()].filter(turn => turn.items.length || turn.error);
+      const active = [...rows.values()].filter(turn => turn.items.length || turn.error || turn.status === 'failed');
       reconcile(container, active, views, () => {
         const node = element('section', '', 'reply-turn');
         node.setAttribute('aria-label', '会话轮次');

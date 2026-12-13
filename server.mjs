@@ -22,7 +22,8 @@ import { listenerHosts, matchingIpv6, normalizeHost } from './lib/listen-address
 import { changeLongPairing, loadLongPairing, longPairingPath, longPairingSummary, moraiData, readLongPairing } from './lib/long-pairing.mjs';
 import { availableSettings, createSettingsCatalog, validateThreadSettings } from './lib/settings-catalog.mjs';
 import { buildThreadIndex, desktopSidebar, mergeThreadIndex, pathKey, resolveWorkspace } from './lib/thread-index.mjs';
-import { loadPinnedThreads, setPinnedThread } from './lib/thread-pins.mjs';
+import { applyThreadPins, setPinnedThread, setThreadPinOverride } from './lib/thread-pins.mjs';
+import { codexThreadTitle, createCodexThreadNaming, createThreadAutoNamer } from './lib/thread-titles.mjs';
 import { threadActivity } from './lib/thread-activity.mjs';
 import { openDesktopChat, readCodexTurnPage, readCodexTurns, sharedCodexEndpoint, usingCodexServer, usingSharedCodexServer, workspaceDirectory, workspaceFolders } from './lib/create-native.mjs';
 import { loadCustomWorkspaces, saveCustomWorkspace } from './lib/custom-workspaces.mjs';
@@ -248,6 +249,8 @@ if (!kimi) void kimiCandidate.close();
 const codexProviderDescriptor = {
   id: 'codex',
   client: 'codex',
+  createThread: createChat,
+  ...createCodexThreadNaming({ findThread: id => findThread(id), getTrack: id => tracks.get(id), connect: createOnHost, push }),
   label: 'Codex',
   accountLabel: '默认',
   isDefaultAccount: true,
@@ -375,7 +378,7 @@ function threadCatalog() {
     `);
     const listProjects = db.prepare('SELECT id, name, updated_at_ms FROM projects');
     const listProjectRoots = db.prepare('SELECT project_id, path FROM project_roots ORDER BY position');
-    const findThread = db.prepare('SELECT id, name, title, cwd, rollout_path FROM threads WHERE id = ? AND archived = 0');
+    const findThread = db.prepare('SELECT id, name, title, first_user_message, cwd, rollout_path FROM threads WHERE id = ? AND archived = 0');
     let listSubagents = null;
     try {
       listSubagents = db.prepare(`
@@ -399,28 +402,31 @@ const tracks = new Map();
 const deferredCodexSends = new Map();
 const drainingDeferredCodex = new Set();
 const creations = new Map();
+const autoNames = createThreadAutoNamer();
 const activations = new Map();
 let historyQueue = Promise.resolve();
 const observing = track => Boolean(track?.clients.size || track?.sendHolds);
-const managed = createManagedThreads(appServer, updateManaged, id => observing(tracks.get(id)), Boolean(shared));
+const managed = createManagedThreads(appServer, updateManaged, id => observing(tracks.get(id)), Boolean(shared),
+  id => threadActivity(findThread(id)?.rollout_path));
 
 const threadPinsPath = join(moraiData, 'thread-pins.json');
 const codexSharedWorkspacesPath = join(moraiData, 'workspaces-codex-shared.json');
 
-function threadIndex(includeActivity = true) {
+function threadIndex(includeActivity = true, live) {
   const sidebar = desktopSidebar(join(codexHome, '.codex-global-state.json'));
   const index = threadCatalog();
   const rows = index?.listThreads.all() ?? [];
   if (includeActivity) {
+    const liveTitles = live && new Map(live.threads.map(row => [row.id, row.title]));
     for (const row of rows) {
       const track = tracks.get(row.id);
+      row.liveTitle = liveTitles?.get(row.id) || track?.cdpView?.title;
       const state = track?.managed || track?.owner ? track.state : undefined;
       const activity = threadActivity(row.rollout_path);
       row.running = state ? threadRunning(state) : activity.running;
       row.resultAt = activity.resultAt;
     }
   }
-  const pinned = new Set(loadPinnedThreads(threadPinsPath));
   const result = buildThreadIndex(rows, index?.listProjects.all() ?? [], index?.listProjectRoots.all() ?? [], sidebar);
   const existingKeys = new Set(result.workspaces.map(ws => pathKey(ws.path)).filter(Boolean));
   const extraWorkspaces = [];
@@ -431,23 +437,19 @@ function threadIndex(includeActivity = true) {
     extraWorkspaces.push({ id: ws.id, name: ws.name, path: ws.path, count: 0 });
   }
   if (extraWorkspaces.length) result.workspaces = [...extraWorkspaces, ...result.workspaces];
-  for (const row of result.threads) row.pinned ||= pinned.has(row.id);
   return result;
 }
 
 async function availableThreads({ includeDesktopSelection = false } = {}) {
-  const index = threadIndex();
-  if (!cdp) {
-    if (includeDesktopSelection && remoteDesktop) {
-      const id = await remoteDesktop.activeThreadId().catch(() => undefined);
-      if (index.threads.some(row => row.id === id)) index.desktopThreadId = id;
-    }
-    return index;
+  let desktopError;
+  const live = cdp && await cdp.index().catch(error => { desktopError = error; });
+  const index = threadIndex(true, live);
+  if (desktopError && !catalog && !index.workspaces.length) throw desktopError;
+  if (!cdp && includeDesktopSelection && remoteDesktop) {
+    const id = await remoteDesktop.activeThreadId().catch(() => undefined);
+    if (index.threads.some(row => row.id === id)) index.desktopThreadId = id;
   }
-  const live = await cdp.index().catch(error => {
-    if (!catalog && !index.workspaces.length) throw error;
-  });
-  return live ? mergeThreadIndex(index, live) : index;
+  return applyThreadPins(live ? mergeThreadIndex(index, live) : index, threadPinsPath);
 }
 
 function createOnce(kind, body, operation) {
@@ -480,6 +482,15 @@ function conversationTitle(value) {
     throw Object.assign(new Error('请填写 1 至 80 字的对话名称。'), { status: 400 });
   }
   return title;
+}
+
+function createConversation(provider, body) {
+  return createOnce(provider.id + '/threads', body, async entry => {
+    const name = typeof body.name === 'string' && body.name.trim() ? conversationTitle(body.name) : '';
+    const result = await provider.createThread({ ...body, name }, entry);
+    if (!name) autoNames.created(provider, result.threadId);
+    return result;
+  });
 }
 
 async function createWorkspace(body) {
@@ -515,8 +526,6 @@ async function createChat(body, creation) {
     const key = 'project:' + project.id;
     return workspace?.id === key || workspace?.aliases?.includes(key);
   })?.id;
-  const name = typeof body.name === 'string' ? body.name.trim() : '';
-  if (name.length > 80 || /\p{Cc}/u.test(name)) throw new Error('会话名称最多 80 字。');
   const codexDefaults = getClientDefaults('codex');
   const id = await createOnHost(async request => {
     if (!creation.threadId) {
@@ -525,7 +534,8 @@ async function createChat(body, creation) {
       const { thread } = await request('thread/start', startParams);
       creation.threadId = thread.id;
     }
-    await request('thread/name/set', { threadId: creation.threadId, name: name || '新会话' });
+    // Empty threads are not persisted by Codex until a name is set.
+    await request('thread/name/set', { threadId: creation.threadId, name: body.name || '新会话' });
     return creation.threadId;
   });
   if (mayOpenDesktop) {
@@ -797,7 +807,11 @@ async function serveWorkspaceFileRoute(cwd, searchParams, request, response) {
 
 function isCodexTrackActive(track) {
   if (!track) return false;
-  if (cdp || track.writerDesktop) return Boolean(track.cdpView?.active);
+  if (cdp || track.writerDesktop) {
+    const snapshot = track.cdpView;
+    return Boolean(snapshot?.active && !track.savedHistory?.view.turns.some(turn =>
+      turn.id === snapshot.turnId && turn.status === 'failed'));
+  }
   return Boolean(track.managed && track.state?.managedTurnId);
 }
 
@@ -830,11 +844,13 @@ function appendDeferredCodex(result, threadId) {
 function view(track) {
   const row = findThread(track.id);
   const next = { ...baseView(track, row), ...(row?.cwd ? { cwd: row.cwd } : {}) };
-  return appendDeferredCodex(row?.name ? { ...next, title: row.name } : next, track.id);
+  next.title = codexThreadTitle(row, track.cdpView?.title || next.title);
+  return appendDeferredCodex(next, track.id);
 }
 
 function baseView(track, row) {
   const saved = track.savedHistory;
+  const savedActive = saved?.activity.running && saved.view.turns.at(-1)?.status !== 'failed';
   const activity = threadActivity(row?.rollout_path);
   const history = saved ? { historyCursor: saved.cursor } : {};
   if (cdp || track.writerDesktop) {
@@ -852,13 +868,14 @@ function baseView(track, row) {
     const questions = (live?.questions ?? []).concat(pendingQuestions({ id: track.id }, saved?.turns ?? [], false))
       .filter(group => !track.answered.has(group.key));
     return { threadId: track.id, cdp: true, shared: Boolean(shared), connection: 'connecting', ...live,
+      active: isCodexTrackActive(track),
       tokenUsage: live?.tokenUsage ?? activity.tokenUsage, ...history, questions,
       mcpServers: readCodexMcpServers(), mcpSource: 'client',
       subagentCount: listCodexSubagents(track.id).length,
       goalEditable: live?.connection === 'live' && live.goal !== undefined,
       ...(feed ? { turns: feed.turns, items } : {}),
       ...(saved ? { title: saved.title || live?.title,
-        ...(live?.connection !== 'live' ? { connection: 'history', active: saved.activity.running } : {}) } : {}) };
+        ...(live?.connection !== 'live' ? { connection: 'history', active: savedActive } : {}) } : {}) };
   }
   const subscription = shared ? {
     shared: true, reconnecting: !track.managed, error: track.error, writerReconnect: Boolean(track.writerConflict)
@@ -870,7 +887,7 @@ function baseView(track, row) {
     return { connection: saved ? 'history' : track.waiting, threadId: track.id, error: track.error, activation,
       mcpServers: readCodexMcpServers(), mcpSource: 'client',
       subagentCount: listCodexSubagents(track.id).length,
-      ...(saved ? { ...saved.view, title: saved.title, active: saved.activity.running } : {}), ...subscription, ...history };
+      ...(saved ? { ...saved.view, title: saved.title, active: savedActive } : {}), ...subscription, ...history };
   }
   const live = Boolean(track.managed && !track.state.readOnly);
   const data = transcript(track.state, content => uploads.publicUserInput(track.id, content), track.managed, track.managed);
@@ -1386,6 +1403,7 @@ async function queueSend(request, response, threadId, endpoint) {
     if (!cdp && !findThread(threadId)) return json(response, 404, { error: '找不到该会话。' });
     taskNotifications.watch(codexNotificationSource, threadId);
     await sendMessage(threadId, body);
+    autoNames.sent(codexProviderDescriptor, threadId, body?.text);
     logEvent(endpoint, `已发送消息 · 会话 ${threadId.slice(0, 8)}`);
     return json(response, 200, { ok: true, threadId });
   }
@@ -1411,11 +1429,11 @@ async function queueSend(request, response, threadId, endpoint) {
   sendingThreads.add(threadId);
   track.sendHolds = (track.sendHolds ?? 0) + 1;
   void sendMessage(threadId, content, id).then(() => {
+    autoNames.sent(codexProviderDescriptor, threadId, content.text);
     sends.finish(threadId, id, 'confirmed');
     logEvent(endpoint, `已发送队列消息 · 会话 ${threadId.slice(0, 8)}`);
   }, error => {
-    const status = error.beforeSend || error.status === 400 ? 'failed' : 'uncertain';
-    sends.finish(threadId, id, status, localizeError(error, '发送结果尚未确认。').slice(0, 350));
+    sends.finishError(threadId, id, error);
   }).catch(error => console.warn('无法保存手机发送状态。', error.message)).finally(() => {
     sendingThreads.delete(threadId);
     track.sendHolds--;
@@ -1458,7 +1476,7 @@ function accountsView() {
       isDefault: true,
       homeDir: options['kimi-home'],
       mode: kimi.modeLabel(),
-      auth: checkAccountAuthStatus({ client: 'kimi', homeDir: options['kimi-home'] }),
+      auth: checkAccountAuthStatus({ client: 'kimi', homeDir: options['kimi-home'], quotaRequiresLogin: kimi.quotaRequiresLogin() }),
       activeLogin: accountAuth.getStatus('kimi')
     }] : []),
     ...(antigravity ? [{
@@ -1489,7 +1507,7 @@ function accountsView() {
       workspaceMode: account.workspaceMode || 'isolated',
       cdpPort: account.cdpPort,
       mode: provider ? provider.modeLabel() : '未加载',
-      auth: checkAccountAuthStatus({ ...account, cdpConnected }),
+      auth: checkAccountAuthStatus({ ...account, cdpConnected, quotaRequiresLogin: provider?.quotaRequiresLogin?.() }),
       activeLogin: accountAuth.getStatus(account.id)
     };
   });
@@ -1705,7 +1723,7 @@ async function handleProviderRequest(provider, subPath, request, response, endpo
   }
   if (request.method === 'POST' && subPath === '/threads') {
     const body = await readJson(request);
-    return json(response, 201, await createOnce(`${provider.id}/threads`, body, () => provider.createThread(body)));
+    return json(response, 201, await createConversation(provider, body));
   }
   const [, resource, threadId, action, fileId, ...extra] = subPath.split('/');
   const threadRoute = resource === 'threads' && providerThreadIdPattern.test(threadId ?? '') && !extra.length;
@@ -1722,6 +1740,7 @@ async function handleProviderRequest(provider, subPath, request, response, endpo
       return json(response, 405, { error: `${provider.label} 暂不支持重命名会话。` });
     }
     const title = conversationTitle((await readJson(request, 1024))?.title);
+    autoNames.cancel(provider, threadId);
     await provider.renameThread(threadId, title);
     return json(response, 200, { id: threadId, title });
   }
@@ -1730,6 +1749,7 @@ async function handleProviderRequest(provider, subPath, request, response, endpo
     if (typeof provider.deleteThread !== 'function') {
       return json(response, 405, { error: `${provider.label} 暂不支持删除会话。` });
     }
+    autoNames.cancel(provider, threadId);
     const updated = await provider.deleteThread(threadId);
     logEvent(endpoint, `已删除 ${provider.label} 会话 ${threadId.slice(0, 8)}`);
     return json(response, 200, { ...updated, ok: true, deleted: threadId });
@@ -1841,6 +1861,7 @@ async function handleProviderRequest(provider, subPath, request, response, endpo
       if (body?.requestId === undefined) {
         taskNotifications.watch(provider, threadId);
         await provider.send(threadId, body);
+        autoNames.sent(provider, threadId, body?.text);
         logEvent(endpoint, `已发送 ${provider.label} 消息 · 会话 ${threadId.slice(0, 8)}`);
         return json(response, 200, { ok: true, threadId });
       }
@@ -1858,11 +1879,11 @@ async function handleProviderRequest(provider, subPath, request, response, endpo
       if (!accepted) return json(response, 200, result);
       taskNotifications.watch(provider, threadId);
       void provider.send(threadId, { ...content, requestId: id }).then(() => {
+        autoNames.sent(provider, threadId, content.text);
         sends.finish(ledgerKey, id, 'confirmed');
         logEvent(endpoint, `已发送 ${provider.label} 队列消息 · 会话 ${threadId.slice(0, 8)}`);
       }, error => {
-        const status = error.beforeSend || error.status === 400 ? 'failed' : 'uncertain';
-        sends.finish(ledgerKey, id, status, localizeError(error, '发送结果尚未确认。').slice(0, 350));
+        sends.finishError(ledgerKey, id, error);
       }).catch(() => {});
       return json(response, 202, result);
     }
@@ -2994,9 +3015,10 @@ async function handleRequest(request, response) {
         const task = provider.id === 'codex'
           ? readQuota()
           : (typeof provider.readQuota === 'function' ? provider.readQuota({ force }) : Promise.resolve({}));
+        const unavailable = provider.client === 'kimi' ? { percent: null, reason: 'unavailable' } : {};
         const data = await Promise.race([
-          Promise.resolve(task).catch(() => ({})),
-          delay(5000).then(() => ({}))
+          Promise.resolve(task).catch(() => unavailable),
+          delay(5000).then(() => unavailable)
         ]);
         return [provider.id, data && typeof data === 'object' ? data : {}];
       }));
@@ -3138,27 +3160,24 @@ async function handleRequest(request, response) {
       return stream.pipe(response);
     }
     if (threadRoute && action === 'pin' && request.method === 'POST') {
-      if (!findThread(threadId)) return json(response, 404, { error: '找不到这条会话。' });
+      if (!findThread(threadId) && !(cdp && (await cdp.index()).threads.some(row => row.id === threadId))) {
+        return json(response, 404, { error: '找不到这条会话。' });
+      }
       const body = await readJson(request);
       if (typeof body?.pinned !== 'boolean') throw new Error('请选择置顶或取消置顶。');
-      setPinnedThread(threadPinsPath, threadId, body.pinned);
+      setThreadPinOverride(threadPinsPath, threadId, body.pinned);
       return json(response, 200, { ...await availableThreads(), ok: true, pinned: body.pinned });
     }
     if (threadRoute && action === 'rename' && fileId === undefined && request.method === 'POST') {
-      if (!findThread(threadId)) return json(response, 404, { error: '找不到这条会话。' });
       const title = conversationTitle((await readJson(request, 1024))?.title);
-      await createOnHost(rpc => rpc('thread/name/set', { threadId, name: title }));
-      const track = tracks.get(threadId);
-      if (track) {
-        if (track.savedHistory) track.savedHistory = { ...track.savedHistory, title };
-        track.historyPages?.delete('');
-        push(track);
-      }
+      autoNames.cancel(codexProviderDescriptor, threadId);
+      await codexProviderDescriptor.renameThread(threadId, title);
       return json(response, 200, { id: threadId, title });
     }
     if (threadRoute && ((action === 'delete' && request.method === 'POST' && fileId === undefined) ||
         (action === undefined && request.method === 'DELETE' && fileId === undefined))) {
       if (!findThread(threadId)) return json(response, 404, { error: '找不到这条会话。' });
+      autoNames.cancel(codexProviderDescriptor, threadId);
       await managed.release(threadId).catch(() => {});
       const track = tracks.get(threadId);
       if (track) {
@@ -3306,8 +3325,9 @@ async function handleRequest(request, response) {
     }
     if (request.method === 'POST' && (pathname === '/api/workspaces' || pathname === '/api/threads')) {
       const body = await readJson(request);
-      const operation = pathname === '/api/workspaces' ? createWorkspace : createChat;
-      return json(response, 201, await createOnce(pathname, body, entry => operation(body, entry)));
+      const result = pathname === '/api/workspaces' ? await createOnce(pathname, body, () => createWorkspace(body))
+        : await createConversation(codexProviderDescriptor, body);
+      return json(response, 201, result);
     }
     if (request.method === 'POST' && pathname === '/api/transcribe') {
       if (speechConfig.mode === 'disabled') return json(response, 409, { error: '请先在配置中心启用语音转写。' });

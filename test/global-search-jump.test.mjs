@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { chromium } from 'playwright-core';
+import { createKimiProvider } from '../lib/providers/kimi/index.mjs';
 import { searchThreadTranscripts } from '../lib/thread-search.mjs';
 
 const chrome = [chromium.executablePath(),
@@ -98,6 +99,168 @@ test('opening the app chooses a conversation without opening the picker', { skip
   await page.evaluate(() => localStorage.removeItem('morai:last-chatgpt:fixture'));
   await page.reload();
   await expectConversation('chat', chats[0].id);
+});
+
+test('desktop unpin closes the menu in place and mobile pin returns to its picker', { skip: !chrome }, async t => {
+  const threads = [{ id: 'current', title: '当前会话' }, { id: 'older', title: '较早会话', pinned: true }];
+  const changes = [];
+  const server = createServer(async (req, res) => {
+    const { pathname } = new URL(req.url, 'http://127.0.0.1');
+    const data = value => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+    if (pathname === '/api/threads') return data({ threads, workspaces: [], machine: { id: 'fixture', capabilities: {} } });
+    if (pathname === '/api/threads/older/pin' && req.method === 'POST') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const { pinned } = JSON.parse(body);
+      changes.push(pinned);
+      threads[1].pinned = pinned;
+      return data({ ok: true, pinned, threads, workspaces: [] });
+    }
+    if (pathname.endsWith('/stream')) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.write('event: state\ndata: {"connection":"live","items":[],"turns":[]}\n\n');
+      return;
+    }
+    if (pathname.startsWith('/api/')) return data({});
+    return serveFrontend(pathname, res);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  page.setDefaultTimeout(6000);
+  await page.goto(`http://127.0.0.1:${server.address().port}/?thread=current`);
+  await page.locator('#sidebar-tab-recent').click();
+  const query = page.locator('#sidebar-content input[type=search]');
+  await query.fill('较早');
+  const menu = page.getByRole('button', { name: '较早会话 的选项' });
+  await menu.click();
+  await page.getByRole('button', { name: '取消置顶', exact: true }).click();
+  await page.locator('#sheet').waitFor({ state: 'hidden' });
+  await page.locator('#sidebar-results [data-nav-key="thread-older"]').waitFor();
+  assert.equal(await page.locator('#sidebar-results .sidebar-section-label').count(), 0);
+  assert.equal(await query.inputValue(), '较早');
+  assert.equal(new URL(page.url()).searchParams.get('thread'), 'current');
+  await page.setViewportSize({ width: 390, height: 710 });
+  await page.locator('#thread-trigger').click();
+  await menu.click();
+  await page.getByRole('button', { name: '置顶', exact: true }).click();
+  await page.locator('#sheet .thread-pin').waitFor();
+  assert.deepEqual(changes, [false, true]);
+});
+
+test('Kimi quota offers login and refresh instead of hiding when authorization expires', { skip: !chrome }, async t => {
+  const machine = { id: 'fixture', name: 'Fixture', agents: [
+    { id: 'kimi', client: 'kimi', label: 'Kimi Code', capabilities: { quota: true } }
+  ] };
+  let quota = { percent: null, reason: 'login_required' };
+  const account = { ...machine.agents[0], isDefault: true, auth: { loggedIn: false } };
+  let forcedReads = 0;
+  const server = createServer(async (req, res) => {
+    const { pathname, searchParams } = new URL(req.url, 'http://127.0.0.1');
+    const data = value => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+    if (pathname === '/api/machine') return data(machine);
+    if (pathname === '/api/agents/kimi/threads') return data({ threads: [], workspaces: [], machine });
+    if (pathname === '/api/agents/kimi/rate-limits') {
+      if (account.auth.loggedIn && searchParams.get('refresh') === '1') {
+        const percent = ++forcedReads === 1 ? 75 : 62;
+        quota = { percent, windows: [{ label: '月额度', shortLabel: '月', percent }] };
+      }
+      return data(quota);
+    }
+    if (pathname === '/api/configuration') return data({
+      machine: machine.name, config: { origins: [], ipv6Mode: 'off' }, listenHosts: [], endpoints: [], accounts: [account]
+    });
+    if (pathname === '/api/configuration/accounts/login') return data({ login: { accountId: 'kimi', status: 'pending' } });
+    if (pathname === '/api/configuration/accounts/login/status') {
+      account.auth.loggedIn = true;
+      return data({ login: { accountId: 'kimi', status: 'succeeded' }, accounts: [account] });
+    }
+    if (pathname === '/api/quotas') return data({ quotas: { kimi: quota } });
+    if (pathname.startsWith('/api/')) return data({});
+    return serveFrontend(pathname, res);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 710 } });
+  page.setDefaultTimeout(6000);
+  await page.goto(`http://127.0.0.1:${server.address().port}/?agent=kimi`);
+  await page.locator('#quota').filter({ hasText: '需登录' }).waitFor();
+  await page.locator('#settings-trigger').click();
+  await page.locator('#settings-client-list').getByText('需登录').waitFor();
+  await page.locator('#settings-trigger').click();
+  await page.locator('#quota').click();
+  await page.getByRole('button', { name: '前往账号管理' }).click();
+  await page.locator('#config-accounts-list').getByText('需登录').waitFor();
+  await page.locator('#config-accounts-list').getByRole('button', { name: '设备码登录' }).click();
+  await page.locator('#config-accounts-list [data-ready="true"]').waitFor();
+  await page.locator('#config-back').click();
+  await page.locator('#quota .usage-circle').filter({ hasText: '75%' }).waitFor();
+  await page.locator('#quota').click();
+  await page.getByRole('button', { name: '刷新额度' }).click();
+  await page.locator('#sheet .quota-detail-pct').filter({ hasText: '62%' }).waitFor();
+  await page.locator('#sheet-close').click();
+  await page.locator('#quota .usage-circle').filter({ hasText: '62%' }).waitFor();
+  await page.locator('#settings-trigger').click();
+  await page.locator('#settings-client-list .usage-circle').filter({ hasText: '62%' }).waitFor();
+});
+
+test('Kimi quota exhaustion stops the activity indicator and shows one error before the next turn', { skip: !chrome }, async t => {
+  const home = await mkdtemp(join(tmpdir(), 'morai-kimi-quota-'));
+  const id = 'quota-session';
+  const dir = join(home, 'sessions', 'test', id);
+  const wire = join(dir, 'wire.jsonl');
+  const append = (...rows) => appendFile(wire, rows.map(row => JSON.stringify(row)).join('\n') + '\n');
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await mkdir(dir, { recursive: true });
+  await append({ type: 'turn.prompt', turnId: 1, promptId: 'first', input: [{ type: 'text', text: '检查进度' }] });
+  const prompts = { active: { prompt_id: 'first', status: 'running' }, queued: [] };
+  const provider = createKimiProvider({ home, acpClient: { close: async () => {} }, kapClient: {
+    available: () => true, close: async () => {},
+    findSession: async () => ({ session: { id, activity: 'turn' }, prompts })
+  } });
+  t.after(() => provider.close());
+  const machine = { id: 'fixture', agents: [{ id: 'kimi', client: 'kimi', label: 'Kimi Code', capabilities: { sendMessages: true } }] };
+  const server = createServer(async (req, res) => {
+    const { pathname } = new URL(req.url, 'http://127.0.0.1');
+    const data = value => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+    if (pathname === '/api/machine') return data(machine);
+    if (pathname === '/api/agents/kimi/threads') return data({ ...await provider.listThreads(), machine });
+    if (pathname.endsWith('/stream')) return provider.stream(id, res);
+    if (pathname.startsWith('/api/')) return data({});
+    return serveFrontend(pathname, res);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(6000);
+  await page.goto(`http://127.0.0.1:${server.address().port}/?agent=kimi&thread=${id}`);
+  await page.locator('#activity').waitFor();
+  await append(
+    { type: 'turn.ended', turnId: 1, reason: 'failed', error: {
+      name: 'APIProviderQuotaExhaustedError', message: 'You have reached your 5-hour usage limit.', details: { statusCode: 429 }
+    } },
+    { type: 'prompt.completed', promptId: 'first', reason: 'failed' }
+  );
+  const errors = page.locator('.turn-event[data-status="failed"]');
+  await errors.filter({ hasText: '5 小时额度已用完' }).waitFor();
+  await page.locator('#activity').waitFor({ state: 'hidden' });
+  await page.locator('#input').fill('继续');
+  assert.equal(await page.locator('#send').isEnabled(), true);
+  prompts.queued.push({ prompt_id: 'first', status: 'failed' });
+  prompts.active = { prompt_id: 'second', status: 'running' };
+  await append({ type: 'turn.prompt', turnId: 2, promptId: 'second', input: [{ type: 'text', text: '继续' }] });
+  await page.locator('#activity').waitFor();
+  await page.locator('.reply-turn').nth(1).getByText('继续', { exact: true }).waitFor();
+  assert.equal(await errors.count(), 1);
 });
 
 test('search opens the matching line and navigates repeated hits across messages and older pages', { skip: !chrome }, async t => {

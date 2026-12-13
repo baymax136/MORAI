@@ -102,7 +102,7 @@ function makeTempKimiHome() {
   return { root, workDir, sessionId, sessionDir };
 }
 
-function createFakeAcpSpawn() {
+function createFakeAcpSpawn({ promptError } = {}) {
   const received = [];
   const spawnProcess = () => {
     const proc = new EventEmitter();
@@ -177,6 +177,10 @@ function createFakeAcpSpawn() {
         } else if (msg.method === 'session/set_mode') {
           writeOut({ jsonrpc: '2.0', id: msg.id, result: {} });
         } else if (msg.method === 'session/prompt') {
+          if (promptError) {
+            writeOut({ jsonrpc: '2.0', id: msg.id, error: promptError });
+            continue;
+          }
           const sid = msg.params.sessionId;
           writeOut({
             jsonrpc: '2.0',
@@ -406,6 +410,65 @@ test('parseKimiWire marks last turn inProgress when running is true', () => {
   assert.equal(parsed.turns[0].status, 'inProgress');
 });
 
+test('Kimi wire preserves structured and legacy quota errors after completion and a stale running flag', () => {
+  for (const [error, pattern] of [
+    [{ name: 'APIProviderQuotaExhaustedError', message: "You've reached your 5-hour usage limit." }, /5 小时额度已用完/],
+    [{ name: 'APIProviderQuotaExhaustedError', message: "You've reached your weekly (7-day) usage limit." }, /周额度已用完/],
+    [{ name: 'APIProviderQuotaExhaustedError', details: { statusCode: 429, traceId: 'private' } }, /账号额度已用完/],
+    ['Monthly usage limit reached', /月额度已用完/],
+    ['insufficient_quota', /额度已用完/],
+    [{ name: 'APIProviderRateLimitError', message: 'Too many requests' }, /限流/],
+    [undefined, /本轮执行失败/]
+  ]) {
+    const rows = [
+      { type: 'turn.prompt', turnId: 1, input: [{ type: 'text', text: '继续' }] },
+      { type: 'turn.ended', turnId: 1, reason: 'failed', error },
+      { type: 'prompt.completed', promptId: 'old', reason: 'failed' }
+    ];
+    const [failed] = parseKimiWire(rows, { running: true }).turns;
+    assert.equal(failed.status, 'failed');
+    assert.match(failed.error, pattern);
+    assert.doesNotMatch(failed.error, /private|\[object Object\]/);
+    const next = parseKimiWire([...rows, { type: 'turn.prompt', turnId: 2, input: '重试' }], { running: true });
+    assert.deepEqual(next.turns.map(t => t.status), ['failed', 'inProgress']);
+    assert.equal(next.turns[1].error, '');
+  }
+});
+
+test('an ACP rejection before the wire is written remains visible after a Kimi stream reconnect', async t => {
+  const { root: home, sessionId } = makeTempKimiHome();
+  const fake = createFakeAcpSpawn({ promptError: { code: -32000, message: 'Internal error',
+    data: { details: { name: 'APIProviderQuotaExhaustedError', message: 'Weekly (7-day) usage limit reached' } } } });
+  const acpClient = createKimiAcpClient({
+    home, cliSpec: { command: 'fake-kimi', argsPrefix: [] }, spawnProcess: fake.spawnProcess
+  });
+  const provider = createKimiProvider({ home, acpClient });
+  t.after(async () => { await provider.close(); rmSync(home, { recursive: true, force: true }); });
+  await provider.send(sessionId, { text: '测试请求' });
+  for (let i = 0; i < 2; i++) {
+    const response = new EventEmitter();
+    const result = Promise.withResolvers();
+    response.writeHead = () => {};
+    response.write = chunk => {
+      if (!chunk.startsWith('event: state')) return;
+      const view = JSON.parse(chunk.split('data: ')[1]);
+      if (view.turns.at(-1)?.status === 'failed') result.resolve(view);
+    };
+    const timer = setTimeout(() => result.reject(new Error('missing failed Kimi turn')), 3000);
+    try {
+      provider.stream(sessionId, response);
+      const view = await result.promise;
+      assert.equal(view.active, false);
+      assert.match(view.turns.at(-1).error, /周额度已用完/);
+      assert.equal(view.items.at(-1).text, '测试请求');
+    } finally {
+      clearTimeout(timer);
+      response.emit('close');
+    }
+  }
+  assert.equal(fake.received.filter(m => m.method === 'session/prompt').length, 1);
+});
+
 test('Kimi ACP translates in-use lock errors cleanly into 409 disabledReason', async () => {
   const fixture = makeTempKimiHome();
   const spawnProcess = () => {
@@ -592,6 +655,99 @@ test('createKimiQuotaReader auto-refreshes expired OAuth access_token and saves 
   } finally {
     rmSync(fixture.root, { recursive: true, force: true });
   }
+});
+
+test('Kimi quota asks the running KAP instance and understands monthly limits without double counting Code', async t => {
+  const { root: home } = makeTempKimiHome();
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const calls = [];
+  const kap = { servers: async options => {
+    assert.equal(options?.start, undefined);
+    return [{ request: async path => {
+      calls.push(path);
+      return { kind: 'ok', quota: { usages: {
+        limit5h: { usedRatio: 0.23 }, limit7d: { usedRatio: 0.68 },
+        monthTotal: { usedRatio: 0.8, resetAt: '2026-12-31T00:00:00Z' }, monthCode: { usedRatio: 0.3 }
+      } } };
+    } }];
+  } };
+  const reader = createKimiQuotaReader({ home, kap });
+  const data = await reader.read();
+  assert.deepEqual(calls, ['/api/v1/oauth/usage']);
+  assert.deepEqual(data.windows.map(w => [w.id, w.percent]), [['5h', 77], ['weekly', 32], ['monthly', 20]]);
+  assert.equal(data.percent, 20);
+  assert.equal(data.resetsAt, Date.parse('2026-12-31T00:00:00Z') / 1000);
+  assert.equal(parseKimiQuotaPayload({ usages: { limit_month_total: { used_ratio: 0 } } }).percent, 100);
+});
+
+test('a rejected Kimi grant requires login once and a new credential restores quota immediately', async t => {
+  const { root: home } = makeTempKimiHome();
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  mkdirSync(join(home, 'credentials'));
+  const path = join(home, 'credentials', 'kimi-code.json');
+  writeFileSync(path, JSON.stringify({ access_token: 'old', refresh_token: 'expired', expires_at: 1 }));
+  const requests = [];
+  const reader = createKimiQuotaReader({ home, fetchImpl: async (url, init) => {
+    requests.push(new URL(url).pathname);
+    if (url.endsWith('/token')) return Response.json({ error: 'invalid_grant', error_description: 'private' }, { status: 400 });
+    assert.equal(init.headers.Authorization, 'Bearer new');
+    return Response.json({ usages: { limit_5h: { used_ratio: 0.4 } } });
+  } });
+  const results = await Promise.all([reader.read(), reader.read({ force: true })]);
+  for (const data of results) assert.deepEqual(data, { percent: null, reason: 'login_required' });
+  assert.equal(reader.requiresLogin(), true);
+  assert.equal((await reader.read()).reason, 'login_required');
+  assert.deepEqual(requests, ['/api/oauth/token']);
+  writeFileSync(path, JSON.stringify({ access_token: 'new' }));
+  assert.equal(reader.requiresLogin(), false);
+  assert.equal((await reader.read()).percent, 60);
+  assert.deepEqual(requests, ['/api/oauth/token', '/coding/v1/usages']);
+});
+
+test('Kimi quota rechecks credentials after an in-flight response and ignores the old account', async t => {
+  const { root: home } = makeTempKimiHome();
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  mkdirSync(join(home, 'credentials'));
+  const path = join(home, 'credentials', 'kimi-code.json');
+  writeFileSync(path, JSON.stringify({ access_token: 'previous' }));
+  const tokens = [];
+  const reader = createKimiQuotaReader({ home, fetchImpl: async (url, init) => {
+    tokens.push(init.headers.Authorization);
+    if (tokens.length === 1) {
+      writeFileSync(path, JSON.stringify({ access_token: 'current' }));
+      return Response.json({ usages: { limit_5h: { used_ratio: 0.9 } } });
+    }
+    return Response.json({ usages: { limit_5h: { used_ratio: 0.1 } } });
+  } });
+  assert.equal((await reader.read()).percent, 90);
+  assert.equal((await reader.read()).percent, 90);
+  assert.deepEqual(tokens, ['Bearer previous', 'Bearer current']);
+});
+
+test('Kimi quota uses a bounded stale result on network errors and never reuses a previous account quota', async t => {
+  const { root: home } = makeTempKimiHome();
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  mkdirSync(join(home, 'credentials'));
+  const path = join(home, 'credentials', 'kimi-code.json');
+  writeFileSync(path, JSON.stringify({ access_token: 'first' }));
+  let now = 1000;
+  let offline = false;
+  const reader = createKimiQuotaReader({ home, now: () => now, fetchImpl: async () => {
+    if (offline) throw new Error('network error');
+    return Response.json({ usages: { limit_7d: { used_ratio: 0.75 } } });
+  } });
+  assert.equal((await reader.read()).percent, 25);
+  offline = true;
+  now += 61_000;
+  assert.equal((await reader.read()).stale, true);
+  now += 240_000;
+  assert.deepEqual(await reader.read(), { percent: null, reason: 'unavailable' });
+  offline = false;
+  assert.equal((await reader.read()).percent, 25);
+  offline = true;
+  writeFileSync(path, JSON.stringify({ access_token: 'second' }));
+  assert.deepEqual(await reader.read(), { percent: null, reason: 'unavailable' });
+  assert.equal(reader.requiresLogin(), false);
 });
 
 test('Kimi provider does not duplicate liveTurn user message on sessions with 8+ turns', async () => {
