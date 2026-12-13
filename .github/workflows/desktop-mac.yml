@@ -26,23 +26,25 @@ jobs:
           node-version: 24
       - run: npm ci --replace-registry-host=always --registry=https://registry.npmjs.org --no-audit --no-fund
       - run: node --test test/desktop-updates.test.mjs test/desktop-launcher.test.mjs
-      - run: npx --no-install electron-builder --mac --${{ matrix.arch }} --publish never
+      - run: npx --no-install electron-builder --mac dmg zip --${{ matrix.arch }} --publish never
       - name: 检查应用与镜像
         run: |
-          app=$(find release -name MORAI.app -maxdepth 2 -print -quit)
+          arch=${{ matrix.arch }}
+          app=release/mac/MORAI.app
+          if [[ "$arch" == arm64 ]]; then app=release/mac-arm64/MORAI.app; fi
           test -f "$app/Contents/Resources/app/desktop/updates.mjs"
           test "$(defaults read "$PWD/$app/Contents/Info.plist" CFBundleShortVersionString)" = "$(node -p "require('./package.json').version")"
           file "$app/Contents/MacOS/MORAI"
           cd release
-          hdiutil verify MORAI-Mac-*.dmg
-          unzip -tq MORAI-Mac-*.zip
-          shasum -a 256 MORAI-Mac-*.*mg MORAI-Mac-*.zip > SHA256SUMS-${{ matrix.arch }}.txt
+          hdiutil verify MORAI-Mac-${{ matrix.arch }}.dmg
+          unzip -tq MORAI-Mac-${{ matrix.arch }}.zip
+          shasum -a 256 MORAI-Mac-${{ matrix.arch }}.dmg MORAI-Mac-${{ matrix.arch }}.zip > SHA256SUMS-${{ matrix.arch }}.txt
       - uses: actions/upload-artifact@v4
         with:
           name: mac-${{ matrix.arch }}
           compression-level: 0
           retention-days: 3
           path: |
-            release/MORAI-Mac-*.dmg
-            release/MORAI-Mac-*.zip
+            release/MORAI-Mac-${{ matrix.arch }}.dmg
+            release/MORAI-Mac-${{ matrix.arch }}.zip
             release/SHA256SUMS-*.txt
