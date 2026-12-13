@@ -122,8 +122,8 @@ final class AppUpdates {
         }
     }
 
-    private static HttpURLConnection connect(String path) throws IOException {
-        HttpURLConnection connection = (HttpURLConnection) new URL(AndroidRelease.SITE + path).openConnection();
+    private static HttpURLConnection connect(String origin, String path) throws IOException {
+        HttpURLConnection connection = (HttpURLConnection) new URL(origin + path).openConnection();
         connection.setInstanceFollowRedirects(false);
         connection.setConnectTimeout(8000);
         connection.setReadTimeout(20000);
@@ -133,7 +133,7 @@ final class AppUpdates {
     }
 
     private static String text(String path) throws IOException {
-        HttpURLConnection connection = connect(path);
+        HttpURLConnection connection = connect(AndroidRelease.SITE, path);
         try {
             if (connection.getResponseCode() != 200) throw new IOException();
             try (InputStream input = connection.getInputStream(); ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
@@ -171,14 +171,20 @@ final class AppUpdates {
                     }
                 }
                 if (!apk.isFile()) {
-                    HttpURLConnection connection = connect(release.path());
-                    try {
-                        if (connection.getResponseCode() != 200) throw new IOException();
-                        try (InputStream input = connection.getInputStream(); FileOutputStream out = new FileOutputStream(apk)) {
-                            AndroidRelease.copyVerified(input, out, connection.getContentLengthLong(), hash,
-                                percent -> bar.post(() -> { bar.setIndeterminate(false); bar.setProgress(percent); }));
-                        }
-                    } finally { connection.disconnect(); }
+                    String[] origins = release.oss() ? new String[]{AndroidRelease.OSS, AndroidRelease.SITE} : new String[]{AndroidRelease.SITE};
+                    for (String origin : origins) {
+                        HttpURLConnection connection = connect(origin, release.path());
+                        try {
+                            if (connection.getResponseCode() != 200) throw new IOException();
+                            try (InputStream input = connection.getInputStream(); FileOutputStream out = new FileOutputStream(apk)) {
+                                AndroidRelease.copyVerified(input, out, connection.getContentLengthLong(), hash,
+                                    percent -> bar.post(() -> { bar.setIndeterminate(false); bar.setProgress(percent); }));
+                            }
+                            break;
+                        } catch (IOException error) {
+                            if (origin.equals(AndroidRelease.SITE) || Thread.currentThread().isInterrupted()) throw error;
+                        } finally { connection.disconnect(); }
+                    }
                 }
                 if (!matches(apk, release)) throw new IOException();
                 activity.runOnUiThread(() -> finishDownload(progress, apk));

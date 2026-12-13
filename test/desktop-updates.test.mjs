@@ -42,6 +42,26 @@ test('主站不可用时检查副站，两站不同步时选高版本', async t 
   assert.equal((await checkRelease(setup)).version, '0.2.1');
 });
 
+test('优先走 OSS，校验值从官网独立读取，OSS 文件损坏时回退官网', async t=>{
+  const base = 'https://oss.xwksj.com/morai';
+  const oss = html.replaceAll('/downloads/',base+'/downloads/');
+  assert.throws(()=>latest(oss.replaceAll(base,base+'.bad'),setup));
+  const dir = await mkdtemp(join(tmpdir(),'morai-oss-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file = join(dir,setup.file);
+  const trace = [];
+  t.mock.method(globalThis,'fetch',async url=>{
+    trace.push(url);
+    return new Response(url.endsWith('.txt') ? sums : url.startsWith(base) ? 'bad' : 'installer');
+  });
+  const update = latest(html+oss,setup);
+  assert.equal(latest(oss+html,setup).oss,true);
+  await downloadRelease(update,file,()=>{});
+  assert.deepEqual(trace,['https://morai.huivos.com'+update.path+'SHA256SUMS.txt',
+    base+update.path+setup.file,'https://morai.huivos.com'+update.path+setup.file]);
+  assert.equal(await readFile(file,'utf8'),'installer');
+});
+
 for (const valid of [false, true]) {
   test(valid ? '主站损坏时从副站取得相同摘要的安装包' : '两站校验失败时不保留可执行文件及临时文件', async t => {
     const dir = await mkdtemp(join(tmpdir(), 'morai-update-'));

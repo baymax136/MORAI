@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { run, sha } from './local.mjs';
 import { files } from './version.mjs';
-import { checksum } from '../../desktop/updates.mjs';
+import { checksum,ossBase } from '../../desktop/updates.mjs';
 
 const repo='baymax136/MORAI';
 const api='https://api.github.com/repos/'+repo;
@@ -60,7 +60,8 @@ export function github() {
     const name='MORAI '+version+' 公测版';
     const notes=process.env.MORAI_RELEASE_NOTES?.trim();
     const body='## '+name+'\n\n'+(notes ? notes+'\n\n' : '')+'Windows、macOS 和 Android 客户端同步更新。支持在线更新的用户可直接检查更新。\n\n[主站下载](https://morai.huivos.com/download.html) · [副站下载](https://morai2.huivos.com/download.html)\n\nWindows 未签名，macOS 未经 Apple 公证，Android 沿用公测签名。请核对 SHA256SUMS.txt。';
-    const metadata={tag_name:tag,target_commitish:state.github,name,body,prerelease:true};
+    const links=entries.map(e=>' - ['+e.name+']('+ossBase+'/downloads/'+(e.folder||'releases')+'/'+version+'-'+state.date.replaceAll('-','')+'/'+e.name+')');
+    const metadata={tag_name:tag,target_commitish:state.github,name,body:body+'\n\n### OSS 直链下载\n\n'+links.join('\n'),prerelease:true};
     if (!state.release) {
       const existing=(await call('/releases?per_page=100')).find(r=>r.tag_name===tag||r.name===name);
       if(existing && (!existing.draft||existing.target_commitish!==state.github)) throw Error('GitHub 版本已存在，停止覆盖');

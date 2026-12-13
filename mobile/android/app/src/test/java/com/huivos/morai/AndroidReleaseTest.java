@@ -25,6 +25,18 @@ public class AndroidReleaseTest {
         assertThrows(IOException.class, () -> AndroidRelease.latest(link.replace("0.1.11-20261213", "..")));
     }
 
+    @Test public void prefersOssButKeepsChecksumOnOfficialSite() throws Exception {
+        String legacy = "<a href=\"" + PATH + "\"></a>";
+        String oss = legacy.replace(PATH, AndroidRelease.OSS + PATH);
+        for (String page : new String[]{oss, legacy + oss, oss + legacy}) {
+            AndroidRelease release = AndroidRelease.latest(page);
+            assertTrue(release.oss());
+            assertEquals(PATH, release.path());
+            assertEquals("/downloads/android/0.1.11-20261213/SHA256SUMS.txt", release.checksumPath());
+        }
+        assertThrows(IOException.class, () -> AndroidRelease.latest(oss.replace("xwksj.com", "xwksj.com.example")));
+    }
+
     @Test public void verifiesTheFullDownloadAndRejectsTruncationAndChanges() throws Exception {
         byte[] bytes = "abc".getBytes(StandardCharsets.UTF_8);
         ByteArrayOutputStream output = new ByteArrayOutputStream();

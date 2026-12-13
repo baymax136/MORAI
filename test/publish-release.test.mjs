@@ -10,6 +10,7 @@ import { latest,targetFor } from '../desktop/updates.mjs';
 import { switchSites } from '../tools/release/sites.mjs';
 import { github } from '../tools/release/github.mjs';
 import { sha } from '../tools/release/local.mjs';
+import { objects,publishOss } from '../tools/release/oss.mjs';
 
 test('同步版本号、官网链接、发布日期及安卓升级序号，重复执行不再递增',()=>{
   const previous='versionCode 14\nversionName "0.1.13"';
@@ -25,12 +26,51 @@ test('同步版本号、官网链接、发布日期及安卓升级序号，重�
     if(pkg.packages) assert.equal(pkg.packages[''].version,pkg.version);
   }
   const page=changes.get('public/download.html');
+  assert.equal((page.match(/href="https:\/\/oss\.xwksj\.com\/morai\/downloads\//g)||[]).length,10);
+  assert.equal((page.match(/href="\/downloads\//g)||[]).length,10);
+  assert.ok(changes.get('public/community.html').includes('https://oss.xwksj.com/morai/downloads/community/99.1.15-20270102/'));
   for(const target of [targetFor('win32','x64'),targetFor('win32','x64',true),targetFor('darwin','arm64'),targetFor('darwin','x64')]) {
     assert.equal(latest(page,target).version,'99.1.15');
+    assert.ok(latest(page,target).oss);
   }
   assert.ok(page.includes('/downloads/android/99.1.15-20270102/'+files('99.1.15').android[0]));
   assert.equal(downloadPage(page,'99.1.15','2027-01-02'),page);
   assert.throws(()=>downloadPage(page.replace('MORAI-Mac-arm64.dmg','missing'),'99.1.15','2027-01-02'));
+});
+
+test('OSS 按版本分目录，重试跳过已验证对象，拒绝同名覆盖，签名不发给下载域名',async t=>{
+  const id='0.1.16-20261213';
+  const data=Buffer.from('abc');
+  const entry={folder:'windows',name:'test.exe',bytes:data.length,data,hash:'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'};
+  const auth={id:'demo',secret:'offline'};
+  const list=objects(id,[entry]);
+  assert.equal(list[1].data.toString(),entry.hash+'  test.exe\n');
+  assert.throws(()=>objects(id,[{...entry,name:'../outside'}]));
+  const stored=new Map();
+  let writes=0;
+  t.mock.method(globalThis,'fetch',async (url,opts)=>{
+    const {hostname,pathname}=new URL(url);
+    assert.equal(opts.redirect,'error');
+    if(hostname==='oss.xwksj.com') {
+      assert.equal(opts.headers,undefined);
+      return new Response(stored.get(pathname).data);
+    }
+    assert.equal(hostname,'swksj.oss-cn-heyuan.aliyuncs.com');
+    assert.match(opts.headers.authorization,/^OSS4-HMAC-SHA256 Credential=demo\//);
+    if(opts.method==='PUT') {
+      assert.equal(opts.headers['x-oss-forbid-overwrite'],'true');
+      stored.set(pathname,{data:opts.body,headers:opts.headers});
+      writes++;
+      return new Response();
+    }
+    assert.equal(opts.method,'HEAD');
+    return stored.has(pathname) ? new Response(null,{headers:stored.get(pathname).headers}) : new Response(null,{status:404});
+  });
+  await publishOss(auth,id,[entry]);
+  await publishOss(auth,id,[entry]);
+  assert.equal(writes,list.length);
+  stored.get(list[0].key).headers['x-oss-meta-sha256']='bad';
+  await assert.rejects(publishOss(auth,id,[entry]),/拒绝覆盖/);
 });
 
 test('副站切换失败会恢复主站，已上线的相同版本无需再次切换',async()=>{
@@ -51,7 +91,7 @@ test('GitHub 草稿校验附件后才允许发布，重试复用附件且核对�
   t.after(()=>{ if(token===undefined) delete process.env.GH_TOKEN; else process.env.GH_TOKEN=token; });
   const path='public/download.html';
   const entry={path,name:'test.html',hash:sha(path)};
-  const state={version:'0.1.15',github:'a'.repeat(40)};
+  const state={version:'0.1.15',date:'2026-12-13',github:'a'.repeat(40)};
   const assets=[];
   let release;
   t.mock.method(globalThis,'fetch',async (url,options)=>{
@@ -76,6 +116,7 @@ test('GitHub 草稿校验附件后才允许发布，重试复用附件且核对�
   const gh=github();
   await gh.draft(state,[entry],()=>{});
   assert.equal(state.release,33);
+  assert.ok(release.body.includes('https://oss.xwksj.com/morai/downloads/releases/0.1.15-20261213/test.html'));
   assert.equal(release.draft,true);
   await assert.rejects(gh.draft(state,[{...entry,hash:'bad'}],()=>{}),/摘要不符/);
   const publish=await gh.draft(state,[entry],()=>{});

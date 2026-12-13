@@ -4,7 +4,7 @@ import { openSync,closeSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { hosts } from './version.mjs';
 import { run,json } from './local.mjs';
-import { checksum,latest,targetFor } from '../../desktop/updates.mjs';
+import { checksum,latest,targetFor,ossBase } from '../../desktop/updates.mjs';
 
 export function sites() {
   const dir=join(homedir(),'.ssh','morai-release');
@@ -50,13 +50,17 @@ export function sites() {
       const sums=new Map();
       for(const e of entries.filter(e=>e.folder)) {
         const base='/downloads/'+e.folder+'/'+id+'/';
-        if(!sums.has(base)) sums.set(base,await (await get(base+'SHA256SUMS.txt')).text());
+        if(!sums.has(base)) {
+          if(live && !html.includes('href="'+ossBase+base+'SHA256SUMS.txt"')) throw Error('缺少 OSS 校验链接 '+base);
+          sums.set(base,await (await get(base+'SHA256SUMS.txt')).text());
+        }
         if(checksum(sums.get(base),e.name)!==e.hash || Number((await get(base+e.name,'HEAD')).headers.get('content-length'))!==e.bytes ||
-          (live && !html.includes(base+e.name))) throw Error('公网校验失败 '+origin+' '+e.name);
+          (live && !html.includes('href="'+ossBase+base+e.name+'"'))) throw Error('公网校验失败 '+origin+' '+e.name);
       }
       if(live) {
         for(const target of [targetFor('win32','x64'),targetFor('win32','x64',true),targetFor('darwin','arm64'),targetFor('darwin','x64')]) {
-          if(latest(html,target).version!==id.split('-')[0]) throw Error('更新检测结果不符 '+origin);
+          const update=latest(html,target);
+          if(!update.oss || update.version!==id.split('-')[0]) throw Error('更新检测结果不符 '+origin);
         }
         await get('/index.html');
         await get('/app.js');

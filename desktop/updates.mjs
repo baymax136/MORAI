@@ -4,6 +4,7 @@ import { rm, rename } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 
 const sites = ['https://morai.huivos.com', 'https://morai2.huivos.com'];
+export const ossBase = 'https://oss.xwksj.com/morai';
 const maxBytes = 1024 ** 3;
 
 export function targetFor(platform, arch, portable) {
@@ -27,10 +28,11 @@ export function newer(a, b) {
 
 export function latest(html, target) {
   let best;
-  for (const [, folder, dir, version, file] of html.matchAll(/\shref\s*=\s*["'](?:https:\/\/morai2?\.huivos\.com)?\/downloads\/(windows|macos)\/((\d{1,6}\.\d{1,6}\.\d{1,6})-\d{8})\/([^"'\/]+)["']/gi)) {
+  for (const [, origin, folder, dir, version, file] of html.matchAll(/\shref\s*=\s*["'](https:\/\/[^"']+?)?\/downloads\/(windows|macos)\/((\d{1,6}\.\d{1,6}\.\d{1,6})-\d{8})\/([^"'\/]+)["']/gi)) {
+    if (origin && origin!==ossBase && !sites.includes(origin)) continue;
     if (folder !== target.folder || file !== target.file) continue;
-    if (!best || newer(version, best.version)) {
-      best = { ...target, version, path: `/downloads/${folder}/${dir}/` };
+    if (!best || newer(version, best.version) || (version===best.version && origin===ossBase)) {
+      best = { ...target, version, oss: origin===ossBase, path: `/downloads/${folder}/${dir}/` };
     }
   }
   if (!best) throw new Error('官网未提供匹配当前系统的安装包');
@@ -94,10 +96,17 @@ export async function downloadRelease(release, destination, progress) {
   const temp = destination + '.part';
   let expected;
   let failure;
+  // 校验值始终取自官网，OSS 无法单独替换安装包和摘要。
   for (const site of sites) {
     try {
+      expected = checksum(await readText(site + release.path + 'SHA256SUMS.txt'), release.file);
+      break;
+    } catch (error) { failure = error; }
+  }
+  if (!expected) throw failure;
+  for (const site of release.oss ? [ossBase,...sites] : sites) {
+    try {
       const base = site + release.path;
-      expected ??= checksum(await readText(base + 'SHA256SUMS.txt'), release.file);
       const actual = await verifyStream(await request(base + release.file, 600000), temp, progress);
       if (actual !== expected) throw new Error('安装包校验失败，已取消更新');
       await rename(temp, destination);

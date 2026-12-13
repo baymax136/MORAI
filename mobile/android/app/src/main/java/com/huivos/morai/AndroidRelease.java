@@ -10,20 +10,21 @@ import java.util.function.IntConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-record AndroidRelease(String version, String path) {
+record AndroidRelease(String version, String path, boolean oss) {
     static final String SITE = "https://morai.huivos.com";
+    static final String OSS = "https://oss.xwksj.com/morai";
     static final int MAX_BYTES = 256 * 1024 * 1024;
     private static final Pattern APK = Pattern.compile(
-        "\\bhref\\s*=\\s*[\"'](?:https://morai\\.huivos\\.com)?(/downloads/android/[a-zA-Z0-9._-]+/" +
+        "\\shref\\s*=\\s*[\"'](?:" + Pattern.quote(SITE) + "|(" + Pattern.quote(OSS) + "))?(/downloads/android/[a-zA-Z0-9._-]+/" +
         "MORAI-Android-(\\d{1,6}\\.\\d{1,6}\\.\\d{1,6})(?:-Debug)?\\.apk)[\"']");
 
     static AndroidRelease latest(String html) throws IOException {
         Matcher links = APK.matcher(html);
         AndroidRelease best = null;
         while (links.find()) {
-            if (links.group(1).contains("/../") || links.group(1).contains("/./")) continue;
-            AndroidRelease next = new AndroidRelease(links.group(2), links.group(1));
-            if (best == null || next.newerThan(best.version)) best = next;
+            if (links.group(2).contains("/../") || links.group(2).contains("/./")) continue;
+            AndroidRelease next = new AndroidRelease(links.group(3), links.group(2), links.group(1) != null);
+            if (best == null || next.newerThan(best.version) || (next.oss && next.version.equals(best.version))) best = next;
         }
         if (best == null) throw new IOException("无法读取官网安卓版本。");
         return best;

@@ -8,6 +8,7 @@ import { validate,synchronize,files } from './version.mjs';
 import { configure,git,gitIdentity,githubCommit,json,save,build,manifest } from './local.mjs';
 import { github } from './github.mjs';
 import { sites,switchSites } from './sites.mjs';
+import { credentials,checkOss,publishOss } from './oss.mjs';
 
 process.chdir(fileURLToPath(new URL('../../',import.meta.url)));
 const args=process.argv.slice(2);
@@ -54,6 +55,9 @@ async function publish(temp) {
   const state=existsSync(stateFile)?json(stateFile):{version,date:today,branch:'codex/github-'+version,parent};
   if(state.version!==version || state.branch!=='codex/github-'+version || !/^\d{4}-\d{2}-\d{2}$/.test(state.date)) throw Error('发布记录异常');
   const id=version+'-'+state.date.replaceAll('-','');
+  const oss=credentials();
+  await checkOss(oss,id);
+  console.log('OSS 鉴权通过，下载目录 https://oss.xwksj.com/morai/downloads/');
   const out=resolve('release',id);
   const persist=()=>save(stateFile,state);
   console.log('目标版本',version,'GitHub',previous,'主站、副站',...live);
@@ -113,7 +117,7 @@ async function publish(temp) {
     worker.once('error',fail);
     worker.once('exit',code=>code ? fail(Error('站点暂存失败 '+index)) : ok());
   }));
-  const results = await Promise.allSettled([gh.draft(state,entries,persist),...jobs]);
+  const results = await Promise.allSettled([gh.draft(state,entries,persist),publishOss(oss,id,entries),...jobs]);
   for(const result of results) if(result.status==='rejected') throw result.reason;
   const publishDraft=results[0].value;
   clean();

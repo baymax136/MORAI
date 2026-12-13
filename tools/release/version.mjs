@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from 'node:fs';
-import { newer } from '../../desktop/updates.mjs';
+import { newer, ossBase } from '../../desktop/updates.mjs';
 
 export const cert = '50dfe6ad98b437fbcb67ebb3f28c5aec2923bedd1473d488911dc793d5f411ca';
 export const hosts = ['morai.huivos.com', 'morai2.huivos.com'];
@@ -27,17 +27,23 @@ export function downloadPage(html, version, date) {
   const dir = validate(version) + '-' + date.replaceAll('-', '');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw Error('发布日期格式错误');
   const [y,m,d] = date.split('-');
-  const result = html.replace(/<p>桌面版 [^<]+<\/p>/, '<p>桌面版 ' + version + ' 与安卓客户端已发布。旧版请先下载安装，支持在线更新的客户端可直接检查更新。</p>')
+  // 旧客户端直接扫描原始 HTML，且只接受官网路径。保留不参与渲染的兼容链接。
+  const links = [];
+  const result = html.replace(/  <template id="legacy-updates">[\s\S]*?<\/template>\r?\n/, '')
+    .replace(/<p>桌面版 [^<]+<\/p>/, '<p>桌面版 ' + version + ' 与安卓客户端已发布。旧版请先下载安装，支持在线更新的客户端可直接检查更新。</p>')
     .replace(/ · v\d+\.\d+\.\d+/g, ' · v' + version)
     .replace(/<time datetime="[^"]+">[^<]+<\/time>/g, '<time datetime="' + date + '">' + y + ' 年 ' + +m + ' 月 ' + +d + ' 日</time>')
-    .replace(/(\/downloads\/(?:windows|android|macos)\/)\d+\.\d+\.\d+-\d{8}\//g, (_, prefix) => prefix + dir + '/')
+    .replace(/href="(?:https:\/\/oss\.xwksj\.com\/morai)?(\/downloads\/(?:windows|android|macos)\/)\d+\.\d+\.\d+-\d{8}\//g,
+      (_, prefix) => 'href="' + ossBase + prefix + dir + '/')
     .replace(/MORAI-Android-\d+\.\d+\.\d+-Debug.apk/g, files(version).android[0]);
   for (const [platform, names] of Object.entries(files(version))) {
     for (const name of [...names, 'SHA256SUMS.txt']) {
-      if (!result.includes('href="/downloads/' + platform + '/' + dir + '/' + name + '"')) throw Error('下载页缺少 ' + name);
+      const path = '/downloads/' + platform + '/' + dir + '/' + name;
+      if (!result.includes('href="' + ossBase + path + '"')) throw Error('下载页缺少 ' + name);
+      links.push('    <a href="'+path+'"></a>');
     }
   }
-  return result;
+  return result.replace('</body>', '  <template id="legacy-updates">\n'+links.join('\n')+'\n  </template>\n</body>');
 }
 export function synchronize(version, date, preview) {
   const changes = new Map();
@@ -50,6 +56,10 @@ export function synchronize(version, date, preview) {
   }
   changes.set(gradle, androidVersion(readFileSync(gradle, 'utf8'), version));
   changes.set('public/download.html', downloadPage(readFileSync('public/download.html', 'utf8'), version, date));
+  const community = readFileSync('public/community.html','utf8');
+  const poster = community.match(/src="\/(morai-wechat-community-\d{8}\.png)"/)?.[1];
+  if (poster) changes.set('public/community.html',community.replace(/href="[^"]*" download=/,
+    'href="'+ossBase+'/downloads/community/'+version+'-'+date.replaceAll('-','')+'/'+poster+'" download='));
   changes.set('public/sw.js', readFileSync('public/sw.js', 'utf8').replace(/'morai-shell-v[\d.]+'/, "'morai-shell-v" + version + "'"));
   if (!preview) for (const [path, text] of changes) writeFileSync(path, text);
   return changes;
