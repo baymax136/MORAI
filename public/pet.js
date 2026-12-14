@@ -1687,6 +1687,12 @@ export function installFloatingPet({
     host.dataset.vside = cy - vp.offsetTop < 185 ? 'top' : 'bottom';
   }
 
+  function placeAboveComposer(target, rect, width, height) {
+    const tools = target.closest('.dock-inner')?.querySelector('.quick-tools')?.getBoundingClientRect();
+    const bottom = tools?.height ? tools.top - 4 : rect.top + 14;
+    applyClamped(rect.right - width - 10, bottom - height);
+  }
+
   function positionPet() {
     if (dragging || roamAnimating) return;
     if (currentBehavior.roamMode !== 'off') {
@@ -1700,7 +1706,7 @@ export function installFloatingPet({
       const target = activeComposerEl();
       const rect = target?.getBoundingClientRect?.();
       if (rect && rect.width > 40 && rect.height > 20 && rect.bottom > 0) {
-        applyClamped(rect.right - width - 10, rect.top - height + 14);
+        placeAboveComposer(target, rect, width, height);
       } else {
         applyClamped(vp.offsetLeft + vp.width - width - 18, Math.max(vp.offsetTop + 80, vp.offsetTop + vp.height - height - 150));
       }
@@ -1721,7 +1727,7 @@ export function installFloatingPet({
     const target = activeComposerEl();
     const rect = target?.getBoundingClientRect?.();
     if (rect && rect.width > 40 && rect.height > 20 && rect.bottom > 0) {
-      applyClamped(rect.right - width - 10, rect.top - height + 14);
+      placeAboveComposer(target, rect, width, height);
     } else {
       applyClamped(vp.offsetLeft + vp.width - width - 18, Math.max(vp.offsetTop + 80, vp.offsetTop + vp.height - height - 150));
     }
