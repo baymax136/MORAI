@@ -1,6 +1,6 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { openSync,closeSync } from 'node:fs';
+import { openSync,closeSync,readFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { hosts } from './version.mjs';
 import { run,json } from './local.mjs';
@@ -62,8 +62,11 @@ export function sites() {
           const update=latest(html,target);
           if(!update.oss || update.version!==id.split('-')[0]) throw Error('更新检测结果不符 '+origin);
         }
-        await get('/index.html');
-        await get('/app.js');
+        for (const path of ['/', '/index.html', '/app.js', '/app.css', '/pet.js', '/sw.js']) {
+          const expected = readFileSync(join('public', path === '/' ? 'index.html' : path.slice(1)));
+          const actual = Buffer.from(await (await get(path)).arrayBuffer());
+          if (!expected.equals(actual)) throw Error('线上对话页资源与发布内容不符 '+origin+path);
+        }
       }
       console.log(origin,live?'线上版本已验证':'下载文件已验证',id);
     }

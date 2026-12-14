@@ -1,5 +1,5 @@
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -258,7 +258,22 @@ export function createRelayServer(options = {}) {
   );
   const turnUrls = normalizeIceUrlList(options.turnUrls ?? process.env.TURN_URLS);
   const staticDir = options.staticDir ?? process.env.RELAY_STATIC_DIR ?? join(HERE, 'static');
-  const staticAssets = options.serveStatic === false ? new Map() : loadStaticAssets(staticDir);
+  // Releases swap the static directory atomically. Refresh the whole snapshot
+  // on the first GET after a swap, including when rolling back a release.
+  const serveStatic = options.serveStatic !== false;
+  const staticIndex = serveStatic && staticDir ? join(staticDir, 'index.html') : null;
+  const indexStat = () => staticIndex && statSync(staticIndex, { throwIfNoEntry: false });
+  let snapshot = indexStat();
+  let staticAssets = serveStatic ? loadStaticAssets(staticDir) : new Map();
+  function getStaticAsset(pathname) {
+    const current = indexStat();
+    if (current && (current.ino !== snapshot?.ino || current.dev !== snapshot?.dev ||
+        current.mtimeMs !== snapshot?.mtimeMs || current.size !== snapshot?.size)) {
+      staticAssets = loadStaticAssets(staticDir);
+      snapshot = current;
+    }
+    return staticAssets.get(pathname);
+  }
   const portalAsset = loadPageAsset('portal.html');
   const adminAsset = loadPageAsset('admin.html');
   const logger = options.logger ?? console;
@@ -744,8 +759,8 @@ export function createRelayServer(options = {}) {
         return;
       }
 
-      if (req.method === 'GET' && staticAssets.has(url.pathname)) {
-        const file = staticAssets.get(url.pathname);
+      const file = req.method === 'GET' && serveStatic && getStaticAsset(url.pathname);
+      if (file) {
         const isSw = url.pathname === '/sw.js';
         const isHtml = file.type.startsWith('text/html');
         const connectTargets = ["'self'", 'ws:', 'wss:', 'blob:', 'data:', ...peerOrigins, ...peerOrigins.map(o => o.replace(/^http/, 'ws'))];
