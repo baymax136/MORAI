@@ -2559,7 +2559,9 @@ export function installFloatingPet({
     },
     interact() {
       const action = currentBehavior.clickAction;
-      runInteractionAction(action === 'menu_and_expr' ? 'random_expr' : action, currentBehavior.clickTarget, 'click');
+      const gesture = ['menu', 'panel', 'show_menu'].includes(action) ? 'random_interact'
+        : action === 'menu_and_expr' ? 'random_expr' : action;
+      runInteractionAction(gesture, currentBehavior.clickTarget, 'click');
     },
     playLive2dMotion(file, group) {
       return Boolean(live2dController?.playMotion?.(file, group));

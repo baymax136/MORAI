@@ -28,6 +28,7 @@ const html = `<!doctype html><html><head><meta name="viewport" content="width=de
     switchRelay: origin => { document.body.dataset.selectedRelay = origin; },
   });
   window.renderPing = () => { status.rttMs++; ui.render(status); };
+  window.relayState = state => ui.render({ ...status, state, lastError: '中继节点连接中断' });
   ui.render(status);
 </script></body></html>`;
 
@@ -77,6 +78,17 @@ test('relay status docks below the composer and stays clickable while its status
   await panel.waitFor({ state: 'visible' });
   assert.equal(await badge.getAttribute('aria-expanded'), 'true');
   assert.ok((await panel.boundingBox()).y < rect.y);
+  await page.evaluate(() => window.relayState('reconnecting'));
+  const issue = panel.locator('.morai-relay-err');
+  assert.equal(await issue.isVisible(), true);
+  await issue.getByRole('button').click();
+  assert.equal(await issue.isVisible(), false);
+  await page.evaluate(() => {
+    window.relayState('connected');
+    window.relayState('reconnecting');
+    window.relayState('connected');
+  });
+  assert.equal(await issue.isVisible(), false);
 
   const standby = page.getByRole('button', { name: 'standby.example 切换' });
   const node = await standby.boundingBox();

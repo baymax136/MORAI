@@ -15,6 +15,122 @@ const executablePath = [chromium.executablePath(),
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/chromium', '/usr/bin/google-chrome'
 ].find(path => existsSync(path));
 
+test('Ultra confirmations stay actionable when the dialog hides the entire conversation', {
+  skip: !executablePath && 'Chromium unavailable'
+}, async t => {
+  const browser = await chromium.launch({ executablePath, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const id = '0195f850-dd81-7292-a814-d06f58eeab05';
+  const origin = 'https://morai.fixture/';
+  await page.route(origin, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: `
+    <main>
+      <div data-request-input-activity-root><div data-above-composer-conversation-id="${id}"></div>Owner</div>
+      <div data-codex-composer-root>
+        <div data-composer-input><textarea></textarea></div>
+        <button data-composer-navigation-target="permissions">完整访问权限</button>
+        <button id="trigger" aria-controls="menu" data-composer-navigation-target="reasoning"
+          data-selected-reasoning-effort="high"><span data-model-selection-label="gpt">GPT</span></button>
+      </div>
+      <div role="menu" id="menu" hidden>
+        <div id="picker" data-model-picker-view="simple">
+          <button data-model-picker-view-toggle onclick="picker.dataset.modelPickerView='advanced'">模型</button>
+          <button role="menuitemradio" aria-checked="true" onclick="picker.dataset.modelPickerView='simple'">GPT</button>
+          <div data-reasoning-slider data-model-picker-power-slider tabindex="0"><span role="slider" aria-valuenow="0" aria-valuemax="1">高</span></div>
+        </div>
+      </div>
+    </main>
+    <script>
+      window.clicks = [];
+      trigger.onclick = () => menu.hidden = false;
+      document.onkeydown = event => { if (event.key === 'Escape') menu.hidden = true; };
+      document.querySelector('[data-reasoning-slider]').onkeydown = () => {
+        menu.hidden = true;
+        if (window.noPrompt) { trigger.dataset.selectedReasoningEffort = 'ultra'; return; }
+        const main = document.querySelector('main');
+        main.inert = true;
+        const dialog = document.createElement('dialog');
+        dialog.innerHTML = '<h3>是否启用 Ultra 搭配完整访问权限？</h3>' +
+          '<p>开启 Ultra 和完整访问权限后，Codex 可在未经询问的前提下，运行命令、联网检索、编辑电脑内任意路径文件，同时启用深度推理。你可切换至管控更严格的权限模式，或使用完整访问权限。</p>' +
+          '<button aria-label="关闭"></button><button>使用完整访问权限</button><button>继续</button>';
+        if (window.unknown) dialog.querySelector('p').textContent = '不同的风险说明';
+        dialog.onclick = event => {
+          clicks.push(event.target.textContent);
+          trigger.dataset.selectedReasoningEffort = 'ultra';
+          main.inert = false;
+          dialog.remove();
+        };
+        document.body.append(dialog);
+        dialog.showModal();
+      };
+    </script>` }));
+  await page.goto(origin);
+  const desktop = createCdpDesktop(origin, { connect: async () => browser, isPage: url => url === origin });
+  const owner = {};
+  const catalog = { models: [{ id: 'gpt', name: 'GPT', efforts: ['high', 'ultra'], speeds: [{ id: 'default' }] }] };
+  const save = (autoUltra = false) => desktop.setModelSettings(id, { effort: 'ultra', confirmUltra: true, autoUltra },
+    catalog, owner, () => true);
+  const { operation } = await save();
+  assert.ok(operation);
+  assert.equal((await desktop.snapshot(id)).desktopPrompt, true);
+  const prompt = await desktop.desktopPrompt(id, operation);
+  assert.deepEqual(prompt.buttons.map(item => item.label), ['关闭', '使用完整访问权限', '继续']);
+  const choice = { operation, version: prompt.version, buttonId: prompt.buttons[2].id };
+  await assert.rejects(desktop.resolvePrompt(id, {}, choice, () => true), /弹窗/);
+  await assert.rejects(desktop.resolvePrompt(id, owner, choice, () => false), /解锁/);
+  await page.locator('dialog button').last().evaluate(node => node.replaceWith(node.cloneNode(true)));
+  await assert.rejects(desktop.resolvePrompt(id, owner, choice, () => true), /变化/);
+  const updated = await desktop.desktopPrompt(id, operation);
+  const fresh = { operation, version: updated.version, buttonId: updated.buttons[2].id };
+  await desktop.resolvePrompt(id, owner, fresh, () => true);
+  await assert.rejects(desktop.resolvePrompt(id, owner, fresh, () => true), /处理|变化/);
+  assert.equal((await desktop.desktopPrompt(id, operation)).matched, true);
+  assert.equal((await desktop.snapshot(id)).effort, 'ultra');
+  assert.deepEqual(await page.evaluate(() => clicks), ['继续']);
+  await page.goto(origin);
+  const auto = await save(true);
+  assert.equal((await desktop.desktopPrompt(id, auto.operation)).matched, true);
+  assert.deepEqual(await page.evaluate(() => clicks), ['使用完整访问权限']);
+  await page.goto(origin);
+  await page.evaluate(() => { window.unknown = true; });
+  const changed = await save(true);
+  assert.deepEqual(await page.evaluate(() => clicks), []);
+  await page.locator('dialog button').last().click();
+  assert.equal((await desktop.desktopPrompt(id, changed.operation)).matched, true);
+  await page.goto(origin);
+  await page.evaluate(() => { window.noPrompt = true; });
+  assert.equal((await save()).effort, 'ultra');
+});
+
+test('CDP uses the native sidebar rename action and verifies the updated title', {
+  skip: !executablePath && 'Chromium unavailable'
+}, async t => {
+  const browser = await chromium.launch({ executablePath, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const origin = 'https://morai.fixture/';
+  const id = '0195f850-dd81-7292-a814-d06f58eeab05';
+  await page.route(origin, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: `
+    <nav data-sidebar-navigation-root>
+      <div id="row" data-app-action-sidebar-thread-row data-app-action-sidebar-thread-id="local:${id}"
+        data-app-action-sidebar-thread-host-id="local" data-app-action-sidebar-thread-kind="local"
+        data-app-action-sidebar-thread-title="旧名称" data-app-action-sidebar-thread-selected="true">
+        <button data-interactive-row-button>旧名称</button>
+        <button aria-haspopup="menu" aria-controls="options" onclick="options.hidden=false">更多</button>
+      </div>
+    </nav>
+    <div id="options" role="menu" hidden>
+      <button role="menuitem" onclick="options.hidden=true; renameBox.showModal()">重命名</button>
+    </div>
+    <dialog id="renameBox"><h2>重命名会话</h2><input id="newName" value="旧名称">
+      <button onclick="row.setAttribute('data-app-action-sidebar-thread-title', newName.value); renameBox.close()">保存</button>
+    </dialog>` }));
+  await page.goto(origin);
+  const desktop = createCdpDesktop(origin, { connect: async () => browser, isPage: url => url === origin });
+  assert.equal(await desktop.renameVisibleThread(id, '同步后的名称'), true);
+  assert.equal((await desktop.snapshot(id)).title, '同步后的名称');
+});
+
 test('desktop effort options take precedence over the full model catalog', () => {
   const model = { efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] };
   const panel = { slider: { index: 0, max: 2, options: ['xhigh', 'max', 'ultra'] } };
@@ -359,7 +475,18 @@ test('CDP keeps local threads in their project and acts only on the matching con
   assert.equal(await draft.innerText(), 'Desktop draft');
   assert.equal(await page.getByRole('button', { name: 'Remove Existing document' }).count(), 1);
   const mobileText = 'Reply from mobile\n  with indentation';
-  await desktop.send(second, { text: mobileText });
+  const conflict = await desktop.draftConflict(second);
+  assert.equal(conflict.text, 'Desktop draft');
+  assert.equal(conflict.plain, false);
+  await draft.fill('Changed after confirmation');
+  await assert.rejects(desktop.send(second, { text: mobileText, draftCheck: { protect: true, token: conflict.token } }), /草稿已变化/);
+  assert.equal(await draft.innerText(), 'Changed after confirmation');
+  const replacement = await desktop.draftConflict(second);
+  await page.getByRole('button', { name: 'Send', exact: true }).first().evaluate(button => {
+    button.disabled = true;
+    setTimeout(() => { button.disabled = false; }, 1300);
+  });
+  await desktop.send(second, { text: mobileText, draftCheck: { protect: true, token: replacement.token } });
   assert.equal(await page.getByLabel('Side chat draft').inputValue(), 'Keep this draft');
   assert.equal(await page.evaluate(() => Boolean(window.sideChatSent)), false);
   await page.locator('#side-chat').evaluate(node => node.remove());

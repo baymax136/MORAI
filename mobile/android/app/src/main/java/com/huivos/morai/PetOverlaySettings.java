@@ -74,6 +74,16 @@ record PetOverlaySettings(int movement, int interval, int animation, boolean doc
 
     String animationMode() { return ANIMATION_MODES[animation]; }
 
+    static final String[] GESTURES = {"动作并返回对话", "仅触发动作", "仅返回对话", "显示菜单", "悬浮设置", "无操作"};
+
+    static int gesture(Context context, String name, int fallback) {
+        return selected(preferences(context).getInt(name, fallback), GESTURES.length, fallback);
+    }
+
+    static void saveGestures(Context context, int tap, int twice, int hold) {
+        preferences(context).edit().putInt("tap", tap).putInt("twice", twice).putInt("hold", hold).apply();
+    }
+
     private static SharedPreferences preferences(Context context) {
         return context.getSharedPreferences("morai-pet-overlay-settings", Context.MODE_PRIVATE);
     }

@@ -22,6 +22,7 @@ export function parseWorkspaceLink(href, { fileReference = false } = {}) {
     text = text.replace(/^\.\//, '');
   }
   if (drive || fileReference) text = text.replace(/:\d+(?::\d+)?$/, '');
+  if (fileReference || drive || fileUri) text = text.replace(/\/+$/, '');
   if (!text || /(?:^|\/)\.{1,2}(?:\/|$)/.test(text) || text.endsWith('/')) return null;
   return { path: text, explicit: fileUri || drive || fileReference, ...(relative ? { relative: true } : {}) };
 }

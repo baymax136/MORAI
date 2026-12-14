@@ -68,8 +68,8 @@ async function saveAndroidFile(saver, name, fetchFile, onWrite) {
       }
     }
     if (length !== null && written !== Number(length)) throw new Error('文件传输不完整，请重试。');
-    await send('finish');
-    return true;
+    const result = await send('finish');
+    return result.savedId || true;
   } catch (error) {
     if (reader) void reader.cancel().catch(() => {});
     if (opened) await send('cancel').catch(() => {});
@@ -187,7 +187,7 @@ async function saveTransfer(name, fetchFile, report, progress) {
       return fetchFile(signal);
     }, progress);
     report(saved ? '已保存 ' + name : '');
-    return;
+    return saved;
   }
   report('正在准备 ' + name);
   if (navigator.serviceWorker?.controller || window.__moraiRelay?.active) {
@@ -208,7 +208,117 @@ function saveBlob(blob, name, report) {
   report('已交给浏览器保存 ' + name);
 }
 
-export async function downloadWorkspaceFile(url, name, report = () => {}, cached, progress) {
+let downloadMachine = () => '';
+export function setDownloadMachine(getId) { downloadMachine = getId; }
+const transfersByMachine = new Map();
+function downloads() {
+  const key = 'morai:downloads:' + downloadMachine();
+  if (!transfersByMachine.has(key)) {
+    let rows = [];
+    try { rows = JSON.parse(localStorage.getItem(key) || '[]').map(row =>
+      row.status === '下载中' ? { ...row, status: '已中断' } : row); } catch {}
+    transfersByMachine.set(key, rows);
+  }
+  return { key, rows: transfersByMachine.get(key) };
+}
+
+async function trackDownload(name, url, run, progress) {
+  const { key, rows } = downloads();
+  const row = { name, url: url?.startsWith('/api/') ? url : null, time: Date.now(), status: '下载中' };
+  rows.unshift(row);
+  if (rows.length > 80) {
+    const finished = rows.findLastIndex(item => item.status !== '下载中');
+    if (finished >= 0) rows.splice(finished, 1);
+  }
+  const persist = () => { try { localStorage.setItem(key, JSON.stringify(rows.slice(0, 80))); } catch {} };
+  persist();
+  try {
+    const saved = await run((loaded, total, title) => {
+      Object.assign(row, { loaded, total, title });
+      progress?.(loaded, total, title);
+    });
+    row.status = saved === false ? '已取消' : '已完成';
+    if (typeof saved === 'string') row.savedId = saved;
+    return saved;
+  } catch (error) {
+    row.status = '下载失败';
+    throw error;
+  } finally { persist(); }
+}
+
+export function showDownloads({ showSheet, api }) {
+  const { key, rows } = downloads();
+  const content = showSheet('下载记录与进度');
+  const list = element('div');
+  const status = element('p', '', 'subtext');
+  content.append(list, status);
+  async function open(row, external = false) {
+    if (downloads().key !== key) return;
+    const url = row.url && new URL(row.url, location.href);
+    if (url && (url.origin !== location.origin || !/^\/api\/(?:agents\/[\w-]+\/)?threads\/[\w-]+\/file$/.test(url.pathname))) return;
+    const saver = window.moraiFileSaver;
+    if (!external && url && canPreview(row.name)) {
+      openFilePreview({ base: url.pathname.slice(0, -5), path: url.searchParams.get('path'), api,
+        current: () => downloads().key === key });
+    } else if (row.savedId && saver) {
+      if (saver.onmessage) return void (status.textContent = '请先完成当前下载。');
+      saver.onmessage = event => {
+        saver.onmessage = null;
+        status.textContent = JSON.parse(event.data).error || '';
+      };
+      saver.postMessage(JSON.stringify({ action: 'view', savedId: row.savedId }));
+    } else if (url) {
+      if (!navigator.canShare || row.loaded > 32 * 1024 * 1024) {
+        status.textContent = '请从浏览器下载列表选择应用打开此文件。';
+        return;
+      }
+      const file = new File([await (await fetchWorkspaceDownload(row.url)).blob()], row.name);
+      if (!navigator.canShare({ files: [file] })) {
+        status.textContent = '请从浏览器下载列表选择应用打开此文件。';
+        return;
+      }
+      const share = element('button', '选择应用打开 ' + row.name, 'action-button');
+      share.onclick = () => void navigator.share({ files: [file] }).catch(() => {});
+      status.replaceChildren(share);
+    } else status.textContent = '请在浏览器下载列表中打开此文件。';
+  }
+  let signature;
+  function refresh() {
+    if (!list.isConnected || !list.closest('dialog[open]') || downloads().key !== key) return;
+    const next = JSON.stringify(rows.slice(0, 80));
+    if (signature !== next) {
+      signature = next;
+      list.replaceChildren();
+      if (!rows.length) list.append(element('p', '尚无下载记录。', 'subtext'));
+      for (const row of rows.slice(0, 80)) {
+        const button = element('button', row.name, 'sheet-action');
+        button.type = 'button';
+        button.disabled = row.status !== '已完成';
+        button.onclick = () => void open(row).catch(error => { status.textContent = error.message; });
+        list.append(button, element('p', new Date(row.time).toLocaleString() + ' · ' + row.status, 'subtext'));
+        if (row.savedId && row.url && canPreview(row.name) && window.moraiFileSaver) {
+          const external = element('button', '用其他应用打开已保存的文件', 'action-button');
+          external.type = 'button';
+          external.onclick = () => void open(row, true).catch(error => { status.textContent = error.message; });
+          list.append(external);
+        }
+        if (row.status === '下载中') {
+          const meter = transferMeter(row.name);
+          meter.update(row.loaded, row.total, row.title);
+          list.append(meter.root);
+        }
+      }
+    }
+    if (rows.some(row => row.status === '下载中')) setTimeout(refresh, 350);
+  }
+  refresh();
+}
+
+export function downloadWorkspaceFile(url, name, report = () => {}, cached, progress) {
+  return trackDownload(name, url, update => saveFile(url, name, report, cached, update), progress);
+}
+
+async function saveFile(url, name, report, cached, progress) {
   const saver = window.moraiFileSaver;
   if (cached && !saver) {
     progress?.(cached.size, cached.size);
@@ -323,7 +433,7 @@ function openFilePreview({ base, path, api, current, panel, back, locate, batch,
   return scope;
 }
 
-export async function downloadWorkspaceLink(event, { base, cwd, api, current, report, openFile }) {
+export async function downloadWorkspaceLink(event, { base, cwd, api, current, report, openFile, openDirectory }) {
   if (event.defaultPrevented || event.button !== 0) return;
   const anchor = event.target.closest?.('a[href]');
   if (!anchor) return;
@@ -333,6 +443,13 @@ export async function downloadWorkspaceLink(event, { base, cwd, api, current, re
   const link = parseWorkspaceLink(href, { fileReference: Boolean(reference || relativeFile) });
   if (!link) return;
   let relative = link.relative ? link.path : workspaceLinkRelative(link, cwd);
+  const rootPath = cwd?.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!relative && openDirectory && rootPath && (link.path === rootPath ||
+      /^[a-z]:\//i.test(rootPath) && rootPath.toLowerCase() === link.path.toLowerCase())) {
+    event.preventDefault();
+    if (current()) openDirectory('');
+    return;
+  }
   if (!relative && !link.explicit) return;
 
   event.preventDefault();
@@ -348,6 +465,11 @@ export async function downloadWorkspaceLink(event, { base, cwd, api, current, re
     }
     if (!current()) return;
     if (!relative) throw new Error('此文件不在当前会话的工作区内。');
+    if (openDirectory) {
+      const info = await api(base + '/file?' + new URLSearchParams({ path: relative, kind: '1' }));
+      if (!current()) return;
+      if (info.directory) return openDirectory(relative);
+    }
     if (openFile) return openFile(relative);
     const name = relative.split('/').at(-1);
     if (canPreview(name)) {
@@ -364,7 +486,7 @@ export async function downloadWorkspaceLink(event, { base, cwd, api, current, re
 }
 
 export function openWorkspaceFilesSheet({ showSheet, api, agentBase, threadId, defaultTab = 'artifacts',
-    initialPath, machineId = '', current }) {
+    initialPath, initialDirectory, machineId = '', current }) {
   const base = agentBase() + '/threads/' + encodeURIComponent(threadId);
   const content = showSheet('浏览文件');
   const root = element('div', '', 'workspace-files-panel');
@@ -480,15 +602,15 @@ export function openWorkspaceFilesSheet({ showSheet, api, agentBase, threadId, d
     busy = true;
     const files = [...selection.values()];
     syncSelection();
-    const ok = await transfer((report, update) => saveTransfer('工作区文件.zip', signal =>
+    const ok = await transfer((report, update) => trackDownload('工作区文件.zip', null, progress => saveTransfer('工作区文件.zip', signal =>
       workspaceZip(files, (file, abort, progress) => {
-        if (!valid()) throw Error('会话已切换，批量下载已停止。');
+        if (current && !current()) throw Error('会话已切换，批量下载已停止。');
         return fetchWorkspaceDownload(fileUrl(file.relPath), abort, (offset, attempt) => {
           report(attempt ? '正在续传 ' + file.name : '已恢复下载 ' + file.name);
         }, progress);
       }, signal, (loaded, total, i, file) => {
-        update(loaded, total, (i + 1) + '/' + files.length + ' · ' + file.name);
-      }), report));
+        progress(loaded, total, (i + 1) + '/' + files.length + ' · ' + file.name);
+      }), report), update));
     busy = false;
     if (ok) { selection.clear(); selecting = false; }
     syncSelection();
@@ -508,6 +630,13 @@ export function openWorkspaceFilesSheet({ showSheet, api, agentBase, threadId, d
       const target = parts.slice(0, index + 1).join('/');
       crumbs.append(element('span', '/', 'crumb-sep'), button(part, () => showDirectory(target), 'crumb-btn'));
     });
+    crumbs.append(button('在电脑上打开', async () => {
+      if (!valid()) return;
+      try {
+        await api(base + '/open-folder', { path });
+        if (valid()) status.textContent = '已请求电脑打开此文件夹。';
+      } catch (error) { if (valid()) status.textContent = error.message; }
+    }, 'crumb-btn'));
   }
 
   function openPreview(path, fromMessage = false) {
@@ -633,6 +762,7 @@ export function openWorkspaceFilesSheet({ showSheet, api, agentBase, threadId, d
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => void load(), 250);
   };
-  if (initialPath) openPreview(initialPath, true);
+  if (initialDirectory !== undefined) showDirectory(initialDirectory);
+  else if (initialPath) openPreview(initialPath, true);
   else void load();
 }

@@ -1,4 +1,5 @@
 import QRCode from 'qrcode';
+import { spawn } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createReadStream, existsSync, readFileSync, readdirSync, watchFile } from 'node:fs';
@@ -64,7 +65,7 @@ import { loadClientDefaults, normalizeClientDefaults, publicClientDefaults, writ
 import { createMcpManager, listConfiguredMcpForClient } from './lib/mcp-manager.mjs';
 import { createNotificationDispatcher, loadNotificationConfig, normalizeNotificationConfig, publicNotificationConfig, sendWebhookNotification, writeNotificationConfig } from './lib/notifications.mjs';
 import { createDesktopTaskNotifications, petStatusStream } from './lib/task-notifications.mjs';
-import { collectThreadArtifacts, listWorkspaceFiles, streamWorkspaceFile, readWorkspaceFilePreview } from './lib/workspace-files.mjs';
+import { collectThreadArtifacts, listWorkspaceFiles, streamWorkspaceFile, readWorkspaceFilePreview, readWorkspaceFileInfo, workspaceDirectoryPath } from './lib/workspace-files.mjs';
 import { createTerminalSessionManager } from './lib/web-terminal.mjs';
 import { searchThreadTranscripts } from './lib/thread-search.mjs';
 import { createPetStore, loadL2dVendorAssets } from './lib/pet-store.mjs';
@@ -263,7 +264,8 @@ const codexProviderDescriptor = {
   id: 'codex',
   client: 'codex',
   createThread: createChat,
-  ...createCodexThreadNaming({ findThread: id => findThread(id), getTrack: id => tracks.get(id), connect: createOnHost, push }),
+  ...createCodexThreadNaming({ findThread: id => findThread(id), getTrack: id => tracks.get(id),
+    connect: connectForNaming, connectManual: operation => connectForNaming(operation, { manual: true }), push }),
   label: 'Codex',
   accountLabel: '默认',
   isDefaultAccount: true,
@@ -472,6 +474,35 @@ function createOnce(kind, body, operation) {
   return entry.promise;
 }
 
+async function connectForNaming(operation, { manual } = {}) {
+  const desktop = mayOpenDesktop && remoteDesktop;
+  return operation(async (method, params) => {
+    const { threadId, name } = params;
+    const visible = manual && desktop && await desktop.renameVisibleThread(threadId, name).catch(failure => {
+      if (failure.status === 503) return false;
+      throw failure;
+    });
+    if (!visible) {
+      const native = desktop && await desktop.appRequester().catch(() => undefined);
+      if (native) {
+        try { await native(method, params); }
+        catch (failure) {
+          if (failure.code !== 'CDP_LEGACY_REQUEST_UNSUPPORTED') throw failure;
+          await appServer(rpc => rpc(method, params));
+        }
+      } else await appServer(rpc => rpc(method, params));
+    }
+    for (let i = 0; i < 15; i++) {
+      if (findThread(threadId)?.name === name) return;
+      await delay(100);
+    }
+    const check = await appServer(rpc => rpc('thread/read', { threadId, includeTurns: false }));
+    if (check?.thread?.id !== threadId || check.thread.name !== name) {
+      throw Object.assign(new Error('Codex 尚未确认新名称，请刷新后检查。'), { status: 409 });
+    }
+  });
+}
+
 async function createOnHost(operation) {
   const request = cdp && mayOpenDesktop && await cdp.appRequester().catch(() => undefined);
   return request ? operation(request) : appServer(operation);
@@ -604,6 +635,7 @@ const staticFiles = new Map([
   ['/attachment-types.js', './public/attachment-types.js', 'text/javascript'],
   ['/reference-suggestions.js', './public/reference-suggestions.js', 'text/javascript'],
   ['/task-panels.js', './public/task-panels.js', 'text/javascript'],
+  ['/task-complete.mp3', './assets/酱酱.mp3', 'audio/mpeg'],
   ['/notifications.js', './public/notifications.js', 'text/javascript'],
   ['/workspace-files.js', './public/workspace-files.js', 'text/javascript'],
   ['/workspace-preview.js', './public/workspace-preview.js', 'text/javascript'],
@@ -779,8 +811,25 @@ function listCodexSubagents(parentId) {
   return threadCatalog()?.listSubagents(parentId) ?? [];
 }
 
+async function revealWorkspaceFolder(request, response, endpoint, cookies, cwd) {
+  const body = await readJson(request, 8192);
+  if (!access.endpoints.includes(endpoint) || !hasManagementAccess(cookies, endpoint, request)) {
+    return json(response, 403, { error: '请先解锁配置中心，再在电脑上打开文件夹。' });
+  }
+  if (!cwd || typeof body?.path !== 'string') return json(response, 400, { error: '工作区目录无效。' });
+  const folder = workspaceDirectoryPath(cwd, body.path);
+  const program = process.platform === 'win32' ? join(process.env.SystemRoot, 'explorer.exe') : '/usr/bin/open';
+  await new Promise((resolve, reject) => {
+    const child = spawn(program, [folder], { stdio: 'ignore', shell: false });
+    child.once('error', reject);
+    child.once('spawn', () => { child.unref(); resolve(); });
+  });
+  return json(response, 200, { ok: true });
+}
+
 async function serveWorkspaceFileRoute(cwd, searchParams, request, response) {
   const relPath = searchParams.get('path') || '';
+  if (searchParams.get('kind') === '1') return json(response, 200, readWorkspaceFileInfo(cwd, relPath, { kindOnly: true }));
   if (!relPath) return json(response, 400, { error: '请提供文件路径。' });
   if (searchParams.get('preview') === '1') {
     return json(response, 200, readWorkspaceFilePreview(cwd, relPath));
@@ -817,8 +866,9 @@ function appendDeferredCodex(result, threadId) {
         text: entry.displayText,
         timestamp: entry.timestamp,
         queueState: 'queued',
-        queueStatus: active ? '已排队 · 等待当前回复完成' : '正在发送…',
-        canPromote: active
+        queueStatus: entry.blocked || (active ? '已排队 · 等待当前回复完成' : '正在发送…'),
+        queueAction: entry.blocked ? 'retry' : undefined,
+        canPromote: active || Boolean(entry.blocked)
       }))
     ]
   };
@@ -1085,7 +1135,10 @@ async function follow(track) {
   let snapshot, issue;
   if (!cdpConnection && track.writerConflict) {
     snapshot = await remoteDesktop.snapshot(track.id).catch(() => undefined);
-    if (snapshot && (snapshot.canSend || snapshot.active || snapshot.otherRequests || snapshot.approvals.length)) {
+    if (snapshot?.desktopPrompt) {
+      track.writerDesktop = true;
+      cdpConnection = remoteDesktop;
+    } else if (snapshot && (snapshot.canSend || snapshot.active || snapshot.otherRequests || snapshot.approvals.length)) {
       if (Date.now() >= (track.nextOwnerCheck ?? 0)) {
         track.nextOwnerCheck = Date.now() + 5000;
         const request = await remoteDesktop.appRequester().catch(() => undefined);
@@ -1107,8 +1160,12 @@ async function follow(track) {
     try { snapshot ??= await cdpConnection.snapshot(track.id); }
     catch (failure) { issue = failure.message; }
     if (tracks.get(track.id) !== track || !observing(track)) return;
-    const next = snapshot ? { ...snapshot, connection: 'live' } : {
+    const next = snapshot?.desktopPrompt ? {
+      ...track.cdpView, ...snapshot, connection: 'history', active: false, suggestedReply: undefined,
+      otherRequests: 0, activation: undefined, error: 'Codex 等待确认，请处理桌面弹窗。'
+    } : snapshot ? { ...snapshot, connection: 'live' } : {
       ...track.cdpView, connection: track.cdpView?.items ? 'history' : 'waiting', active: false, suggestedReply: undefined,
+      desktopPrompt: undefined,
       approvals: [], questions: [], otherRequests: 0, activation: 'available', error: issue || '当前桌面未显示这条会话。'
     };
     if (JSON.stringify(next) !== JSON.stringify(track.cdpView)) {
@@ -1268,7 +1325,7 @@ async function drainDeferredCodex(threadId) {
   const track = tracks.get(threadId);
   if (isCodexTrackActive(track)) return;
   const queue = deferredCodexSends.get(threadId);
-  if (!queue?.length) return;
+  if (!queue?.length || queue[0].blocked) return;
   drainingDeferredCodex.add(threadId);
   const entry = queue.shift();
   if (!queue.length) deferredCodexSends.delete(threadId);
@@ -1276,6 +1333,13 @@ async function drainDeferredCodex(threadId) {
   try {
     await sendMessage(threadId, entry.body, entry.clientId);
   } catch (error) {
+    if (error.beforeSend) {
+      entry.blocked = error.message;
+      const pending = deferredCodexSends.get(threadId) ?? [];
+      pending.unshift(entry);
+      deferredCodexSends.set(threadId, pending);
+      if (track) push(track);
+    }
     console.warn(`Codex 排队消息发送失败 · ${threadId.slice(0, 8)}`, error?.message || error);
   } finally {
     drainingDeferredCodex.delete(threadId);
@@ -1291,7 +1355,11 @@ async function promoteDeferredCodex(threadId, body) {
   const track = tracks.get(threadId);
   drainingDeferredCodex.add(threadId);
   try {
-    await sendMessage(threadId, { ...entry.body, delivery: 'immediate' }, entry.clientId);
+    const desktop = cdp || (track?.writerDesktop && remoteDesktop);
+    const draft = desktop && await desktop.draftConflict(threadId);
+    if (draft && draft.token !== body.draftToken) return { draft };
+    const text = draft?.plain && body.merge ? draft.text + '\n' + entry.body.text : entry.body.text;
+    await sendMessage(threadId, { ...entry.body, text, draftToken: draft?.token, delivery: 'immediate' }, entry.clientId);
     removeDeferredCodex(threadId, entry);
   } catch (error) {
     if (error.uncertain || error.code === 'CODEX_TIMEOUT') removeDeferredCodex(threadId, entry);
@@ -1343,7 +1411,7 @@ async function sendMessage(threadId, body, clientId) {
   const documents = files.filter(file => file.kind === 'document');
   const images = files.filter(file => file.kind === 'image');
   const message = composeDocumentInput(text, documents);
-  if (body.delivery === 'immediate' && await connection.steer(threadId, [
+  if (!body.draftToken && body.delivery === 'immediate' && await connection.steer(threadId, [
     ...(message ? [{ type: 'text', text: message, text_elements: [] }] : []),
     ...images.map(file => ({ type: 'localImage', path: file.path })),
     ...references.map(ref => ({ type: ref.kind === 'skill' ? 'skill' : 'mention', name: ref.kind === 'skill' ? ref.name : ref.label, path: ref.path }))
@@ -1356,7 +1424,8 @@ async function sendMessage(threadId, body, clientId) {
   } : undefined;
   let echoed;
   try {
-    echoed = await connection.send(threadId, { text: message, references, immediate: body.delivery === 'immediate' }, images, remember);
+    echoed = await connection.send(threadId, { text: message, references, immediate: body.delivery === 'immediate',
+      draftCheck: { protect: true, token: body.draftToken } }, images, remember);
   } catch (error) {
     const confirmation = clientId && !error.beforeSend && sends.cdpConfirmation(threadId, clientId);
     if (!confirmation?.submitted) throw error;
@@ -1420,6 +1489,15 @@ async function queueSend(request, response, threadId, endpoint) {
     track?.state && !track.state.readOnly && track.managed;
   if (!ready || track.writing || sendingThreads.has(threadId)) {
     return json(response, 409, { code: 'SEND_WAIT', error: '等待会话就绪，这条消息已保存在手机队列。' });
+  }
+  const desktop = cdp || (track.writerDesktop && remoteDesktop);
+  if (desktop && !(normalizedDelivery === 'queue' && (isCodexTrackActive(track) || deferredCodexSends.get(threadId)?.length))) {
+    const draft = await desktop.draftConflict(threadId);
+    if (draft && draft.token !== body.draftToken) {
+      return json(response, 409, { code: 'DESKTOP_DRAFT', error: '桌面有未发送的草稿。', draft });
+    }
+    if (draft) content.draftToken = draft.token;
+    if (sendingThreads.has(threadId)) return json(response, 409, { code: 'SEND_WAIT', error: '正在发送上一条消息。' });
   }
   const { accepted, result } = sends.begin(threadId, id, fingerprint);
   if (!accepted) return json(response, 200, result);
@@ -1799,6 +1877,9 @@ async function handleProviderRequest(provider, subPath, request, response, endpo
   }
   if (action === 'references' && request.method === 'GET' && fileId === undefined) {
     return json(response, 200, { entries: await provider.readReferences(threadId) });
+  }
+  if (action === 'open-folder' && request.method === 'POST' && fileId === undefined) {
+    return await revealWorkspaceFolder(request, response, endpoint, cookies, provider.findThread(threadId)?.cwd);
   }
   if (action === 'files' && request.method === 'GET' && fileId === undefined) {
     const info = provider.findThread(threadId);
@@ -3037,6 +3118,21 @@ async function handleRequest(request, response) {
       }));
       return json(response, 200, { quotas: Object.fromEntries(entries) });
     }
+    if (remoteDesktop && (pathname === '/api/control/prompt' && request.method === 'GET' ||
+        pathname === '/api/control/prompt/resolve' && request.method === 'POST')) {
+      const authorized = () => access.endpoints.includes(endpoint) && hasManagementAccess(cookies, endpoint, request);
+      if (!authorized()) return json(response, 403, { error: '请解锁配置中心，或在电脑上处理弹窗。' });
+      const id = searchParams.get('threadId');
+      if (!threadIdPattern.test(id)) return json(response, 400, { error: '会话编号无效。' });
+      if (request.method === 'POST') {
+        const choice = await readJson(request);
+        await remoteDesktop.resolvePrompt(id, endpoint, choice, authorized);
+        return json(response, 200, { ok: true });
+      }
+      const prompt = await remoteDesktop.desktopPrompt(id, searchParams.get('operation'));
+      if (!authorized()) return json(response, 403, { error: '授权已失效。' });
+      return json(response, 200, { prompt });
+    }
     if (request.method === 'POST' && ['/api/control/frame', '/api/control/action', '/api/control/video', '/api/control/video/close'].includes(pathname)) {
       return await control(request, response, endpoint, cookies, pathname);
     }
@@ -3221,6 +3317,9 @@ async function handleRequest(request, response) {
       }
       logEvent(endpoint, `已删除会话 ${threadId.slice(0, 8)}`);
       return json(response, 200, { ...await availableThreads(), ok: true, deleted: threadId });
+    }
+    if (threadRoute && action === 'open-folder' && request.method === 'POST' && fileId === undefined) {
+      return await revealWorkspaceFolder(request, response, endpoint, cookies, findThread(threadId)?.cwd);
     }
     if (threadRoute && action === 'files' && request.method === 'GET' && fileId === undefined) {
       const row = findThread(threadId);
@@ -3475,10 +3574,15 @@ async function handleRequest(request, response) {
             } finally { track.writing = false; }
           },
           settings: (id, body) => Object.hasOwn(body ?? {}, 'permissionMode') ? threadCdp.setPermissionMode(id, body) :
-            settingsCatalog(findThread(id)?.cwd).then(catalog => threadCdp.setModelSettings(id, body, catalog)) };
+            settingsCatalog(findThread(id)?.cwd).then(catalog => threadCdp.setModelSettings(id, body, catalog, endpoint,
+              () => access.endpoints.includes(endpoint) && hasManagementAccess(cookies, endpoint, request))) };
         if (Object.hasOwn(operation, action)) {
           const body = await readJson(request, action === 'answer' ? 128_000 : undefined);
-          await operation[action](threadId, body);
+          const result = await operation[action](threadId, body);
+          if (action === 'promote' && result?.draft) return json(response, 200, result);
+          if (action === 'settings' && result?.operation) {
+            return json(response, 202, { threadId, operation: result.operation });
+          }
           logEvent(endpoint, `桌面 CDP 已处理 ${action} · 会话 ${threadId.slice(0, 8)}`);
           return json(response, 200, { ok: true, threadId });
         }

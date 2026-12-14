@@ -142,6 +142,28 @@ export function localizeError(error, fallback = '操作失败，请稍后重试�
   return localizeErrorMessage(rawMessage, fallback);
 }
 
+// Only dismiss the message that created this button. A later update can reuse
+// the same status element for an unrelated error or a progress report.
+export function dismissibleError(status, onDismiss) {
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'composer-reconnect';
+  close.textContent = '×';
+  close.setAttribute('aria-label', '关闭错误提示');
+  const dismiss = () => {
+    clearTimeout(timer);
+    window.removeEventListener('morai:relay-status', handleStatus);
+    if (!status.contains(close)) return;
+    if (onDismiss) onDismiss();
+    else status.replaceChildren();
+  };
+  const handleStatus = event => { if (event.detail?.state === 'connected') dismiss(); };
+  if (/中继|连接中断|正在重连/.test(status.textContent)) window.addEventListener('morai:relay-status', handleStatus);
+  const timer = setTimeout(dismiss, 8000);
+  close.onclick = dismiss;
+  status.append(close);
+}
+
 // Only use provider errors here. A bare 429 can be a temporary rate limit,
 // and a browser QuotaExceededError refers to local storage.
 export function exhaustedQuotaMessage(error) {

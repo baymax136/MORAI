@@ -764,6 +764,7 @@ export function installRelayStatusUi(controller) {
   heading.id = 'morai-relay-panel-title';
   panel.setAttribute('aria-labelledby', heading.id);
   const errorMessage = make('p', 'morai-relay-err');
+  let displayedError, errorTimer;
   const kv = make('div', 'morai-relay-kv');
   const values = ['安全指纹', '传输路径', '当前节点'].map(key => {
     const value = make('code');
@@ -964,8 +965,22 @@ export function installRelayStatusUi(controller) {
     if (panel.hidden) return;
 
     heading.textContent = `公网端到端加密 · ${status.machineName || 'MORAI'}`;
-    errorMessage.textContent = status.lastError || '';
-    errorMessage.hidden = !status.lastError;
+    const issue = status.state === 'connected' ? '' : status.lastError || '';
+    if (displayedError !== issue) {
+      clearTimeout(errorTimer);
+      displayedError = issue;
+      errorMessage.textContent = issue;
+      errorMessage.hidden = !issue;
+      if (issue) {
+        const close = make('button', 'composer-reconnect');
+        close.type = 'button';
+        close.textContent = '×';
+        close.setAttribute('aria-label', '关闭错误提示');
+        close.onclick = () => { errorMessage.hidden = true; };
+        errorMessage.append(close);
+        errorTimer = setTimeout(close.onclick, 8000);
+      }
+    }
     values[0].textContent = status.hostFingerprint || '—';
     values[1].textContent = status.transport === 'p2p' ? 'WebRTC P2P 直连 (AES-256-GCM)' : status.transport === 'turn'
       ? 'WebRTC TURN 中继 (AES-256-GCM)' : 'WSS 加密中继 (AES-256-GCM)';

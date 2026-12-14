@@ -296,6 +296,18 @@ test('createTtsPlayer queues subsequent messages without interrupting earlier pl
     assert.equal(isolatedPlayer.queueLength(), 0);
     assert.equal(await isolatedPlayer.enqueue('manual-1', '手动点击仍应正常播报。', { auto: false }), true);
     assert.deepEqual(completedChunks, ['手动点击仍应正常播报。']);
+    completedChunks.length = 0;
+    const tolerant = createTtsPlayer({
+      getMode: () => 'local',
+      fetchAudio: async text => {
+        if (text.includes('坏文件')) throw new Error('不支持此段');
+        return Object.assign(new Blob([text]), { _label: text });
+      }
+    });
+    const table = '| 名称 | 数字 |\n| --- | --- |\n| 表内文本 | 123 |';
+    assert.equal(await tolerant.enqueue('mixed', '开头。\n' + table + '\n' + '坏文件。'.repeat(25) + '最后一句。'.repeat(25)), true);
+    assert.ok(completedChunks.join('').includes('最后一句'));
+    assert.ok(!completedChunks.join('').includes('表内文本'));
     assert.equal(isolatedPlayer.queueLength(), 0);
   } finally {
     for (const timer of activeTimers) clearTimeout(timer);

@@ -86,6 +86,9 @@ public class PetOverlayActivity extends AppCompatActivity {
         TextView dockHint = new TextView(this);
         dockHint.setText("拖到屏幕左右边缘收起，收到任务提醒时展开。");
         fields.addView(dockHint);
+        AppCompatSpinner tap = addChoice(fields, "单击", PetOverlaySettings.GESTURES, PetOverlaySettings.gesture(this, "tap", 0));
+        AppCompatSpinner twice = addChoice(fields, "双击", PetOverlaySettings.GESTURES, PetOverlaySettings.gesture(this, "twice", 1));
+        AppCompatSpinner hold = addChoice(fields, "长按", PetOverlaySettings.GESTURES, PetOverlaySettings.gesture(this, "hold", 3));
         AppCompatSpinner movement = addChoice(fields, "移动轨迹", PetOverlaySettings.MOVEMENTS, settings.movement());
         AppCompatSpinner interval = addChoice(fields, "移动间隔", PetOverlaySettings.intervalLabels(), settings.interval());
         sound = addChoice(fields, "桌宠提示音", PetReminderSound.LABELS, PetReminderSound.DEFAULT);
@@ -128,6 +131,7 @@ public class PetOverlayActivity extends AppCompatActivity {
             }
             String customName = customSoundName();
             if (!saveCustomSound()) return;
+            PetOverlaySettings.saveGestures(this, tap.getSelectedItemPosition(), twice.getSelectedItemPosition(), hold.getSelectedItemPosition());
             new PetOverlaySettings(movement.getSelectedItemPosition(), interval.getSelectedItemPosition(),
                 animation.getSelectedItemPosition(), dock.isChecked(), sound.getSelectedItemPosition()).save(this, customName);
             saveMotions.run();

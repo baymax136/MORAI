@@ -1,3 +1,4 @@
+import { dismissibleError } from './error-text.js';
 import { BUILTIN_RELAY_ORIGINS, canonicalRelayOrigin } from './relay-origins.mjs?v=landing-1';
 
 function scannedCredentials(value) {
@@ -100,6 +101,7 @@ export function installPairing(authenticate, onReady, onMachineLink, onVisibilit
     element.textContent = message;
     element.hidden = !message;
     element.dataset.error = error;
+    if (message && error) dismissibleError(element, () => report(element, ''));
   }
 
   function stopCamera() {

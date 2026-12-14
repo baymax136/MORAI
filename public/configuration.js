@@ -1,5 +1,5 @@
 import { installConfigurationTransfer } from './configuration-transfer.js?v=backup-download-1';
-import { localizeError } from './error-text.js';
+import { dismissibleError, localizeError } from './error-text.js';
 import { icon } from './icons.js';
 import { copyText, element } from './message.js';
 import { clearClientTranslationCache } from './translator.js';
@@ -917,7 +917,9 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
 
   function report(target, error) {
     if (error.status === 401) { lock(); target = 'config-login-status'; }
-    byId(target).textContent = localizeError(error, '操作失败，请稍后重试。');
+    const status = byId(target);
+    status.textContent = localizeError(error, '操作失败，请稍后重试。');
+    dismissibleError(status);
   }
 
   async function reload(startupKey) {

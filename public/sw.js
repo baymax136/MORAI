@@ -2,7 +2,7 @@
 // Caches static UI shell assets so that even if Primary Server A goes offline,
 // opening the PWA from the home screen still boots the UI and fails over to Standby Server B.
 
-const CACHE_NAME = 'morai-shell-v0.1.19';
+const CACHE_NAME = 'morai-shell-v0.1.20';
 const workspaceDownloads = new Map();
 const workspaceDownloadPath = /^\/__morai-download\/([a-f0-9-]{36})$/;
 

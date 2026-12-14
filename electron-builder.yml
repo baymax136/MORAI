@@ -13,6 +13,7 @@ files:
   - build/tray.ico
   - lib/**/*
   - public/**/*
+  - assets/酱酱.mp3
   - scripts/**/*
   - node_modules/**/*
   - from: node_modules/@shinyoshiaki/binary-data/src/node_modules

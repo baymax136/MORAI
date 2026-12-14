@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadL2dVendorAssets } from '../lib/pet-store.mjs';
@@ -14,6 +14,18 @@ mkdirSync(join(OUT_DIR, 'vendor', 'katex', 'fonts'), { recursive: true });
 
 // 1. Copy public/ static frontend files
 cpSync(join(REPO_ROOT, 'public'), OUT_DIR, { recursive: true });
+const sound = join(REPO_ROOT, 'assets', '酱酱.mp3');
+if (android) {
+  cpSync(sound, join(OUT_DIR, 'task-complete.mp3'));
+} else {
+  // 中继静态包只接收网页资源，完成音随通知模块发布。
+  const modulePath = join(OUT_DIR, 'notifications.js');
+  const source = readFileSync(modulePath, 'utf8');
+  const marker = 'const bundledCompletionSound = null;';
+  if (!source.includes(marker)) throw Error('找不到完成提示音的打包位置');
+  writeFileSync(modulePath, source.replace(marker,
+    'const bundledCompletionSound = ' + JSON.stringify(readFileSync(sound, 'base64')) + ';'));
+}
 
 // 2. Copy isomorphic shared modules used by browser
 cpSync(join(REPO_ROOT, 'lib', 'chatgpt-page.mjs'), join(OUT_DIR, 'chatgpt-page.js'));

@@ -298,7 +298,7 @@ function previewImage(image, name) {
     if (!window.moraiFileSaver) return;
     event.preventDefault();
     try {
-      const { downloadWorkspaceFile } = await import('./workspace-files.js');
+      const { downloadWorkspaceFile } = await import('./workspace-files.js?v=resume-1');
       const response = await fetch(full.src);
       if (!response.ok) throw Error();
       await downloadWorkspaceFile(full.src, save.download, message => {
@@ -369,6 +369,32 @@ export function renderMessageMarkup(container, markup, workspace) {
     } else {
       input.disabled = true;
       input.className = 'task-checkbox';
+    }
+  }
+  if (workspace?.cwd) {
+    const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT);
+    const texts = [];
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (!node.parentElement?.closest('a,pre,button,textarea,[data-morai-math]')) texts.push(node);
+    }
+    for (const node of texts) {
+      const pattern = /(?:[a-z]:[\\/]|\/)[^\s<>"'`|，。；：！？（）【】()]+/gi;
+      const parts = [];
+      let start = 0;
+      const matches = node.parentElement?.matches('code') ? [Object.assign([node.data], { index: 0 })] : node.data.matchAll(pattern);
+      for (const match of matches) {
+        const raw = match[0].replace(/[.,;]+$/, '');
+        const path = parseWorkspaceLink(raw, { fileReference: true });
+        if (!path || path.relative || !workspaceLinkRelative(path, workspace.cwd) &&
+            path.path.toLowerCase() !== workspace.cwd.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()) continue;
+        const anchor = element('a', raw);
+        anchor.href = '#';
+        anchor.dataset.moraiWorkspaceLink = raw;
+        parts.push(node.data.slice(start, match.index), anchor);
+        start = match.index + raw.length;
+      }
+      if (parts.length) node.replaceWith(...parts, node.data.slice(start));
     }
   }
   for (const anchor of fragment.querySelectorAll('a[href]')) {
@@ -564,7 +590,8 @@ export function createMessage(item, loadText, threadId, tts, onPromote, onHandof
     } finally {
       promoting = false;
       promoteButton.disabled = false;
-      promoteButton.textContent = t(currentItem.queueAction === 'next' ? '优先发送' : '引导');
+      promoteButton.textContent = t(currentItem.queueState === 'failed' || currentItem.queueAction === 'retry'
+        ? '重试发送' : currentItem.queueAction === 'next' ? '优先发送' : '引导');
     }
   });
   const time = element('time');
@@ -879,9 +906,11 @@ export function createMessage(item, loadText, threadId, tts, onPromote, onHandof
       node.dataset.queueState = next.queueState || '';
       queueStatus.textContent = next.queueStatus || '';
       queueStatus.hidden = !next.queueStatus;
-      const showPromote = Boolean(onPromote && next.queueState === 'queued' && next.canPromote);
+      const showPromote = Boolean(onPromote && (next.queueState === 'queued' && next.canPromote ||
+        next.queueState === 'failed' && next.localQueueId));
       promoteButton.hidden = !showPromote;
-      if (showPromote && !promoting) promoteButton.textContent = t(next.queueAction === 'next' ? '优先发送' : '引导');
+      if (showPromote && !promoting) promoteButton.textContent = t(next.queueState === 'failed' || next.queueAction === 'retry'
+        ? '重试发送' : next.queueAction === 'next' ? '优先发送' : '引导');
       if (!showPromote) {
         promoting = false;
         promoteButton.disabled = false;

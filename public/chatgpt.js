@@ -1,4 +1,4 @@
-import { localizeError, microphonePermissionMessage } from './error-text.js';
+import { dismissibleError, localizeError, microphonePermissionMessage } from './error-text.js';
 import { icon, iconButton } from './icons.js';
 import { copyText, element } from './message.js';
 import { bindInlineTranslation, getSearchableText, subscribeTranslation } from './translator.js';
@@ -162,6 +162,7 @@ export function installChatgpt({
     status.textContent = text;
     status.hidden = !text;
     status.dataset.error = String(error);
+    if (text && error) dismissibleError(status, () => feedback(''));
   }
 
   function renderAttachments() {

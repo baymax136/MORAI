@@ -94,7 +94,7 @@ export function reconcileOptimisticRows({
   return optimisticRows;
 }
 
-export function createSendQueue({ api, upload, machine, agent = () => 'codex', canSend, progress, publish, onChange }) {
+export function createSendQueue({ api, upload, machine, agent = () => 'codex', canSend, progress, publish, onChange, resolveDraft }) {
   let database;
   let timer;
   let running = false;
@@ -140,7 +140,7 @@ export function createSendQueue({ api, upload, machine, agent = () => 'codex', c
     if (row.status === 'confirmed') row.confirmedAt ??= Date.now();
     if (row.status === 'uncertain') row.recheckUntil ??= Date.now() + 20_000;
     else delete row.recheckUntil;
-    if (!waiting.has(row.status)) row.files = row.files.map(({ name, id }) => ({ name, id }));
+    if (!waiting.has(row.status) && row.status !== 'failed') row.files = row.files.map(({ name, id }) => ({ name, id }));
     await save(row);
   }
 
@@ -176,6 +176,7 @@ export function createSendQueue({ api, upload, machine, agent = () => 'codex', c
     }
     if (machine() !== row.machineId) return;
     const result = await api(route(row), { requestId: row.id, text: row.text,
+      ...(row.draftToken ? { draftToken: row.draftToken } : {}),
       attachments: row.files.map(file => file.id), references: row.references,
       ...(row.delivery ? { delivery: row.delivery } : {}) });
     await applyReceipt(row, result);
@@ -208,7 +209,18 @@ export function createSendQueue({ api, upload, machine, agent = () => 'codex', c
         try { await recover(row); }
         catch (error) {
           if (error.status === 401) break;
-          if (error.status === 409 && error.code === 'SEND_WAIT') {
+          if (error.status === 409 && error.code === 'DESKTOP_DRAFT' && error.draft && resolveDraft) {
+            row.attempted = false;
+            const choice = await resolveDraft(row, error.draft);
+            if (choice && machine() === machineId && canSend(row.threadId, rowAgent(row))) {
+              row.draftToken = error.draft.token;
+              if (choice === 'merge') row.text = error.draft.text + '\n' + row.text;
+              await save(row);
+              progress(row, '已确认草稿处理，准备发送…');
+            } else {
+              await applyReceipt(row, { status: 'failed', message: '已保留桌面草稿，手机消息未发送。' });
+            }
+          } else if (error.status === 409 && error.code === 'SEND_WAIT') {
             // The desktop rejected this request before reserving its ID. Its delivery can still change.
             row.attempted = false;
             await save(row);
@@ -237,6 +249,22 @@ export function createSendQueue({ api, upload, machine, agent = () => 'codex', c
   return {
     wake,
     refreshView: () => void emitSnapshot(),
+    async retryLocal(localId) {
+      const machineId = machine();
+      await store('readwrite', messages => {
+        const read = messages.get(localId);
+        read.onsuccess = () => {
+          const row = read.result;
+          if (row?.machineId !== machineId || row.status !== 'failed' || !canSend(row.threadId, rowAgent(row))) return;
+          messages.delete(localId);
+          messages.add({ ...row, id: requestId(), createdAt: Date.now(), attempted: false, status: 'queued',
+            draftToken: undefined, message: '' });
+        };
+        return read;
+      });
+      await emitSnapshot(machineId);
+      wake();
+    },
     async promoteLocal(localId) {
       const machineId = machine();
       if (!machineId || !localId) return false;

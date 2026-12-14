@@ -206,17 +206,9 @@ public class PetOverlayService extends Service {
         character.addView(viewer, new FrameLayout.LayoutParams(-1, -1));
         var prefs = getSharedPreferences("morai-pet-position", MODE_PRIVATE);
         movementLocked = prefs.getBoolean("movementLocked", false);
-        character.setOnClickListener(view -> {
-            JSONObject behavior = session.optJSONObject("behavior");
-            String action = behavior == null ? "menu" : behavior.optString("clickAction", "menu");
-            if (reminderVisible || action.equals("menu") || action.equals("panel")) openMorai();
-            else {
-                if (action.equals("menu_and_expr")) setMenuVisible(true);
-                viewer.tapPet();
-            }
-        });
+        character.setOnClickListener(view -> performPetGesture("tap", 0));
         character.setOnLongClickListener(view -> {
-            setMenuVisible(menuPosition == null);
+            performPetGesture("hold", 3);
             return true;
         });
         root.addView(character, new FrameLayout.LayoutParams(-1, -1));
@@ -271,6 +263,12 @@ public class PetOverlayService extends Service {
             private float startRawX, startRawY;
             private int startX, startY;
             private PetGesture gesture;
+            private boolean awaitingSecond;
+            private float lastX, lastY;
+            private final Runnable single = () -> {
+                awaitingSecond = false;
+                if (visible == PetOverlayService.this && !editingSettings) character.performClick();
+            };
             private final Runnable showMenu = () -> {
                 if (gesture == PetGesture.PRESS && character.performLongClick()) gesture = PetGesture.LONG_PRESS;
             };
@@ -312,7 +310,19 @@ public class PetOverlayService extends Service {
                                 ? (position.x <= right - position.x ? -1 : 1) : 0;
                             if (dockSide != 0 && !reminderVisible) setDocked(true);
                             prefs.edit().putInt("x", position.x).putInt("y", position.y).putInt("dockSide", dockSide).apply();
-                        } else if (gesture == PetGesture.PRESS) character.performClick();
+                        } else if (gesture == PetGesture.PRESS) {
+                            int slop = ViewConfiguration.get(PetOverlayService.this).getScaledDoubleTapSlop();
+                            if (awaitingSecond && Math.hypot(startRawX - lastX, startRawY - lastY) <= slop) {
+                                main.removeCallbacks(single);
+                                awaitingSecond = false;
+                                performPetGesture("twice", 1);
+                            } else {
+                                if (awaitingSecond) { main.removeCallbacks(single); single.run(); }
+                                awaitingSecond = true;
+                                lastX = startRawX; lastY = startRawY;
+                                main.postDelayed(single, ViewConfiguration.getDoubleTapTimeout());
+                            }
+                        }
                         scheduleRoaming();
                         scheduleDock();
                     }
@@ -452,9 +462,17 @@ public class PetOverlayService extends Service {
         if (reminderVisible) {
             main.removeCallbacks(tuck);
             if (docked) setDocked(false);
-            if (!editingSettings && reminderSound != null) reminderSound.play(settings.sound());
+            if (!editingSettings && reminderSound != null) reminderSound.playEvent(event, settings.sound());
             if (!"approval".equals(event)) main.postDelayed(expireReminder, 10_000);
         } else scheduleDock();
+    }
+
+    private void performPetGesture(String key, int fallback) {
+        int action = PetOverlaySettings.gesture(this, key, fallback);
+        if (action == 0 || action == 1) viewer.tapPet();
+        if (action == 0 || action == 2) openMorai();
+        if (action == 3) setMenuVisible(menuPosition == null);
+        if (action == 4) openSettings();
     }
 
     private void openSettings() {

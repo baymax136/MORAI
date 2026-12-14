@@ -23,7 +23,7 @@ import org.json.JSONObject;
 
 final class TaskNotificationBridge {
     static final String APP_ORIGIN = "https://morai.localhost";
-    private static final String CHANNEL = "morai-task-reminders";
+    private static final String CHANNEL = "morai-task-reminders-v2";
     private final ComponentActivity activity;
     private final NotificationManager manager;
     private final ActivityResultLauncher<String> permission;
@@ -45,10 +45,11 @@ final class TaskNotificationBridge {
             (webView, message, sourceOrigin, isMainFrame, reply) -> {
                 if (!isMainFrame || activity.isFinishing()) return;
                 String text = message.getData();
-                if (text == null || text.length() > 1024) return;
+                if (text == null || text.length() > 710000) return;
                 try {
                     JSONObject data = new JSONObject(text);
                     switch (data.optString("action")) {
+                        case "sound" -> saveSound(data);
                         case "permission" -> requestPermission(reply);
                         case "show" -> show(origin, relay, data);
                     }
@@ -63,6 +64,21 @@ final class TaskNotificationBridge {
         } else {
             reply.postMessage(manager.areNotificationsEnabled() ? "granted" : "denied");
         }
+    }
+
+    private void saveSound(JSONObject data) {
+        String event = data.optString("event");
+        String mode = data.optString("mode");
+        if (!event.matches("complete|approval|error") || !mode.matches("jiang|tone|off|file")) return;
+        java.io.File file = new java.io.File(activity.getFilesDir(), "task-" + event);
+        if ("file".equals(mode)) {
+            try {
+                byte[] audio = android.util.Base64.decode(data.getString("data"), android.util.Base64.DEFAULT);
+                if (audio.length == 0 || audio.length > 524288) return;
+                try (java.io.FileOutputStream stream = new java.io.FileOutputStream(file)) { stream.write(audio); }
+            } catch (Exception ignored) { return; }
+        } else file.delete();
+        activity.getSharedPreferences("morai-task-sounds", 0).edit().putString(event, mode).apply();
     }
 
     private void show(String origin, boolean relay, JSONObject data) throws JSONException {
@@ -82,6 +98,7 @@ final class TaskNotificationBridge {
 
         NotificationChannel channel = new NotificationChannel(CHANNEL, "任务提醒", NotificationManager.IMPORTANCE_HIGH);
         channel.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
+        channel.setSound(null, null);
         manager.createNotificationChannel(channel);
 
         Intent route = relay

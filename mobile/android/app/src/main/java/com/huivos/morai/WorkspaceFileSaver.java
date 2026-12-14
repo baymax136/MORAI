@@ -70,13 +70,29 @@ final class WorkspaceFileSaver {
                 try {
                     JSONObject data = new JSONObject(message.getData());
                     String action = data.optString("action");
-                    if ("open".equals(action)) open(reply, data.getString("name"));
+                    if ("view".equals(action)) viewSaved(reply, data.getString("savedId"));
+                    else if ("open".equals(action)) open(reply, data.getString("name"));
                     else if (saving) writer.execute(() -> write(reply, action, data));
                     else reply.postMessage("{\"error\":\"请重新选择文件的保存位置。\"}");
                 } catch (Exception error) {
                     reply.postMessage("{\"error\":\"无法启动文件保存。\"}");
                 }
             });
+    }
+
+    private void viewSaved(JavaScriptReplyProxy reply, String id) {
+        try {
+            String saved = activity.getSharedPreferences("morai-downloads", 0).getString(id, null);
+            if (saved == null) throw new IOException();
+            Uri uri = Uri.parse(saved);
+            String mime = activity.getContentResolver().getType(uri);
+            Intent intent = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime == null ? "*/*" : mime)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            activity.startActivity(Intent.createChooser(intent, "打开已下载文件"));
+            reply.postMessage("{}");
+        } catch (Exception error) {
+            reply.postMessage("{\"error\":\"无法打开此文件，请在系统文件管理器中查看。\"}");
+        }
     }
 
     private void open(JavaScriptReplyProxy reply, String name) {
@@ -108,8 +124,13 @@ final class WorkspaceFileSaver {
                 case "finish":
                     output.close();
                     output = null;
+                    String savedId = java.util.UUID.randomUUID().toString();
+                    try {
+                        activity.getContentResolver().takePersistableUriPermission(document, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    } catch (SecurityException ignored) { }
+                    activity.getSharedPreferences("morai-downloads", 0).edit().putString(savedId, document.toString()).apply();
                     document = null;
-                    complete(reply, "{}", true);
+                    complete(reply, new JSONObject().put("savedId", savedId).toString(), true);
                     break;
                 case "cancel":
                     discard();

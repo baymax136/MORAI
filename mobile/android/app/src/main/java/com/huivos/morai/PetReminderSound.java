@@ -26,6 +26,7 @@ final class PetReminderSound {
     private int pending;
     private int stream;
     private MediaPlayer customPlayer;
+    private int jiang;
 
     PetReminderSound(Context context) {
         this.context = context.getApplicationContext();
@@ -43,6 +44,25 @@ final class PetReminderSound {
             pool.load(context, R.raw.pet_reminder_wood, 1), pool.load(context, R.raw.pet_reminder_synth, 1),
             pool.load(context, R.raw.pet_reminder_coin, 1), pool.load(context, R.raw.pet_reminder_chord, 1),
             pool.load(context, R.raw.pet_reminder_drop, 1), pool.load(context, R.raw.pet_reminder_morning, 1)};
+    }
+
+    void playEvent(String event, int fallback) {
+        String mode = context.getSharedPreferences("morai-task-sounds", 0)
+            .getString(event, "complete".equals(event) ? "jiang" : "tone");
+        stop();
+        if ("off".equals(mode) || fallback == 0) return;
+        if ("file".equals(mode)) {
+            playCustom(new File(context.getFilesDir(), "task-" + event), () -> play(fallback));
+        } else if ("jiang".equals(mode)) {
+            if (jiang == 0) {
+                try (var asset = context.getAssets().openFd("public/task-complete.mp3")) {
+                    jiang = pool.load(asset, 1);
+                } catch (IOException ignored) { }
+            }
+            if (jiang == 0) play(fallback);
+            else if (ready.contains(jiang)) playSample(jiang);
+            else pending = jiang;
+        } else play(fallback);
     }
 
     void play(int choice) {

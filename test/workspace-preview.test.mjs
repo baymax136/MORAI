@@ -198,6 +198,40 @@ test('文件抽屉在电脑调宽、在手机调高，并保留高亮、原文�
   assert.deepEqual(errors, []);
 });
 
+test('手机菜单可设置分事件音效，消息中的本地路径可以打开目录', { skip: !chrome }, async t => {
+  const relay = createRelayServer({ accessToken: 'menu', staticDir: '', stunUrls: [], logger: { log() {} } });
+  const { port } = await relay.listen({ host: '127.0.0.1', port: 0 });
+  t.after(() => relay.close());
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 800 }, serviceWorkers: 'block' });
+  page.setDefaultTimeout(4500);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('http://127.0.0.1:' + port + '/?view=home');
+  await page.evaluate(() => document.getElementById('task-sounds').click());
+  assert.deepEqual(errors, []);
+  assert.equal(await page.getByLabel('任务完成', { exact: true }).inputValue(), 'jiang');
+  await page.getByLabel('执行出错', { exact: true }).selectOption('off');
+  await page.locator('#sheet input[type=file]').nth(1).setInputFiles(join(process.cwd(), 'assets', '酱酱.mp3'));
+  await page.locator('#sheet').getByText('已保存', { exact: true }).nth(1).waitFor();
+  const result = await page.evaluate(async () => {
+    const { notificationSound } = await import('/notifications.js');
+    const { renderMessageMarkup } = await import('/message.js');
+    const { downloadWorkspaceLink } = await import('/workspace-files.js');
+    const box = document.createElement('div');
+    renderMessageMarkup(box, '<p>打开 D:\\项目\\结果，或 <code>D:/项目/其他 文件/</code></p>', { cwd: 'D:/项目' });
+    const paths = [];
+    for (const target of box.querySelectorAll('a')) {
+      await downloadWorkspaceLink({ target, button: 0, preventDefault() {} }, { base: '/api/threads/test',
+        cwd: 'D:/项目', current: () => true, api: async () => ({ directory: true }), openDirectory: path => paths.push(path) });
+    }
+    return { paths, sounds: ['complete', 'approval', 'error'].map(kind => notificationSound(kind).mode) };
+  });
+  assert.deepEqual(result, { paths: ['结果', '其他 文件'], sounds: ['jiang', 'file', 'off'] });
+  assert.deepEqual(errors, []);
+});
+
 test('对话文件归集、所在目录定位、跨目录多选和下载进度', { skip: !chrome }, async t => {
   const relay = createRelayServer({ accessToken: 'files', staticDir: '', stunUrls: [], logger: { log() {} } });
   const { port } = await relay.listen({ host: '127.0.0.1', port: 0 });
@@ -265,8 +299,18 @@ test('对话文件归集、所在目录定位、跨目录多选和下载进度',
   await page.getByRole('checkbox', { name: '选择 二/文件.txt' }).check();
   await click('下载 ZIP（2）');
   await page.getByText(/1\/2.*25%/).waitFor();
+  await page.evaluate(async () => {
+    const { showDownloads } = await import('/workspace-files.js');
+    showDownloads({ showSheet: () => {
+      const root = document.querySelector('#sheet-content');
+      root.replaceChildren();
+      return root;
+    } });
+  });
+  await page.getByText(/下载中/).waitFor({ timeout: 3000 });
   const [download] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => window.pending())]);
   assert.equal(download.suggestedFilename(), '工作区文件.zip');
+  await page.getByText(/已完成/).waitFor({ timeout: 3000 });
   const zip = readFileSync(await download.path());
   assert.equal(zip.readUInt32LE(zip.length - 22), 0x06054b50);
   assert.equal(zip.readUInt16LE(zip.length - 12), 2);

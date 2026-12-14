@@ -15,11 +15,11 @@ import { installChatgpt } from './chatgpt.js';
 import { defaultConversationId } from './conversation-selection.js';
 import { showRemoteControl } from './remote-control.js';
 import { createSendQueue, reconcileOptimisticRows } from './send-queue.js';
-import { localizeError, localizeErrorMessage } from './error-text.js';
+import { dismissibleError, localizeError, localizeErrorMessage } from './error-text.js';
 import { createUsageCircle, exhaustedQuotaInfo, formatQuotaCountdown } from './usage-circles.js';
-import { createTaskAlertMonitor, playNotificationTone, requestTaskNotificationPermission } from './notifications.js?v=local-notifications-1';
+import { createTaskAlertMonitor, notificationSound, saveNotificationSound, playNotificationTone, requestTaskNotificationPermission } from './notifications.js?v=local-notifications-1';
 import * as workspaceDownloads from './workspace-download.js';
-import { downloadWorkspaceLink, openWorkspaceFilesSheet } from './workspace-files.js?v=resume-1';
+import { downloadWorkspaceLink, openWorkspaceFilesSheet, setDownloadMachine, showDownloads } from './workspace-files.js?v=resume-1';
 import { openWebTerminalSheet } from './web-terminal.js';
 import { buildThreadMarkdown, downloadMarkdownFile, openShareCardSheet, openSubagentsSheet } from './share-export.js';
 import { openHandoffSheet } from './thread-handoff.js';
@@ -331,7 +331,7 @@ async function request(path, options) {
   if (!response.ok) {
     throw Object.assign(new Error(localizeErrorMessage(data.error, '操作失败，请稍后重试。')), {
       status: response.status,
-      code: data.code
+      code: data.code, draft: data.draft
     });
   }
   return data;
@@ -339,7 +339,32 @@ async function request(path, options) {
 
 let queuedSendRows = [];
 
+function resolveDesktopDraft(row, draft) {
+  if (selected !== row.threadId || activeAgent !== 'codex' || row.machineId !== machine?.id) return;
+  return new Promise(resolve => {
+    const content = showSheet('桌面有未发送的草稿');
+    const choose = choice => { resolve(choice); sheet.close(); };
+    dismissSheetContent = () => resolve(null);
+    content.append(element('p', '桌面草稿' + (draft.plain ? '' : '（可能含附件、引用或截断内容）'), 'subtext'),
+      element('p', draft.text || '附件或引用', 'draft-comparison'), element('p', '本次手机消息', 'subtext'),
+      element('p', row.text || '附件或引用', 'draft-comparison'),
+      sheetAction('edit', '保留桌面草稿，取消本次发送', () => choose(null)));
+    if (draft.plain && draft.text && !input.value && !attachments.length && !references.length) {
+      content.append(sheetAction('edit', '把桌面草稿带回手机编辑，暂不发送', () => {
+        if (selected !== row.threadId || row.machineId !== machine?.id || input.value || attachments.length || references.length) return;
+        input.value = draft.text;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        choose(null);
+      }));
+    }
+    if (draft.plain && draft.text.length + row.text.length < 6000) {
+      content.append(sheetAction('arrow-up', '合并草稿与手机消息后发送', () => choose('merge')));
+    }
+    content.append(sheetAction('arrow-up', '清空桌面草稿和附件，仅发送手机消息', () => choose('replace')));
+  });
+}
 const sendQueue = createSendQueue({
+  resolveDraft: resolveDesktopDraft,
   api: (path, body) => request(path, body === undefined ? { signal: AbortSignal.timeout?.(12_000) } : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout?.(12_000)
   }),
@@ -470,17 +495,19 @@ function itemUrl(threadId, id, query, base = agentBase()) {
 }
 const readItem = (threadId, id, query) => request(itemUrl(threadId, id, query));
 readItem.url = itemUrl;
-function browseWorkspace(defaultTab, initialPath) {
+setDownloadMachine(() => machine?.id || '');
+function browseWorkspace(defaultTab, initialPath, initialDirectory) {
   if (!selected) return;
   const threadId = selected;
   const agent = activeAgent;
   const generation = hostGeneration;
   openWorkspaceFilesSheet({
-    showSheet, api, agentBase, threadId, machineId: machine?.id, defaultTab, initialPath,
+    showSheet, api, agentBase, threadId, machineId: machine?.id, defaultTab, initialPath, initialDirectory,
     current: () => generation === hostGeneration && selected === threadId && activeAgent === agent && conversationMode === 'codex'
   });
 }
 readItem.workspace = threadId => ({
+  openDirectory: path => { if (selected === threadId) browseWorkspace('browse', undefined, path); },
   openFile: path => { if (selected === threadId) browseWorkspace('recent', path); },
   base: `${agentBase()}/threads/${encodeURIComponent(threadId)}`,
   cwd: (state?.threadId === threadId && state.cwd) || threads.find(thread => thread.id === threadId)?.cwd
@@ -494,6 +521,10 @@ async function promoteQueuedMessage(item) {
   const path = agentBase() + '/threads/' + selected + '/promote';
   try {
     if (item?.localQueueId) {
+      if (item.queueState === 'failed') {
+        await sendQueue.retryLocal(item.localQueueId);
+        return;
+      }
       if (!await sendQueue.promoteLocal(item.localQueueId)) {
         sendQueue.refreshView();
         throw new Error('这条消息正在提交，请稍候。进入桌面队列后可再次引导。');
@@ -501,7 +532,14 @@ async function promoteQueuedMessage(item) {
       showFeedback(item.queueAction === 'next' ? '已请求优先发送' : '已请求引导');
       return;
     }
-    const result = await api(path, { itemId: item?.id || '' });
+    const row = { threadId: selected, machineId: machine?.id, text: item.text || '' };
+    let result = await api(path, { itemId: item?.id || '' });
+    if (result.draft) {
+      const choice = await resolveDesktopDraft(row, result.draft);
+      if (!choice || selected !== row.threadId || machine?.id !== row.machineId) return;
+      result = await api(path, { itemId: item.id, draftToken: result.draft.token, merge: choice === 'merge' });
+      if (result.draft) throw new Error('草稿内容已变化，请重新确认。');
+    }
     showFeedback(result?.delivery === 'next' ? '已置为下一条发送' : '已发送引导');
   } catch (error) {
     showFeedback(error.message || '引导失败，请稍后重试。', true);
@@ -1154,7 +1192,8 @@ function showFeedback(text, error = false, persistent = false, source) {
   feedback.textContent = displayText;
   feedback.hidden = !displayText;
   feedback.dataset.error = error;
-  if (displayText && !error && !persistent) feedbackTimer = setTimeout(() => { feedback.hidden = true; }, 2400);
+  if (displayText && error) dismissibleError(feedback, resetFeedback);
+  else if (displayText && !persistent) feedbackTimer = setTimeout(() => { feedback.hidden = true; }, 2400);
 }
 
 function resetFeedback() {
@@ -1418,7 +1457,7 @@ function updateSend() {
     polishDraft.hidden = !showVoice || layout === 'single';
     polishDraft.disabled = busy || input.disabled || !hasText;
   }
-  send.disabled = posting || preparingAttachments.has(selected) || Boolean(state?.readOnly) ||
+  send.disabled = posting || preparingAttachments.has(selected) || Boolean(state?.readOnly || state?.desktopPrompt) ||
     (live ? (!interrupt && (!draft || state?.canSend === false)) : !draft);
   byId('add-trigger').disabled = Boolean(state?.readOnly) || (live && state?.canSend === false) || posting || preparingAttachments.has(selected);
   send.setAttribute('aria-label', label);
@@ -4087,6 +4126,10 @@ byId('settings-trigger').addEventListener('click', event => {
   }
 });
 byId('settings-open-full')?.addEventListener('click', openFullConfiguration);
+byId('quick-downloads')?.addEventListener('click', () => {
+  closeSettingsMenu();
+  showDownloads({ showSheet, api });
+});
 byId('quick-remote')?.addEventListener('click', () => {
   closeSettingsMenu();
   openRemote();
@@ -4201,6 +4244,41 @@ byId('quick-auto-speak')?.addEventListener('change', event => {
   else ttsPlayer.stop();
   showFeedback(checked ? '已开启：收到 AI 回复后自动语音播报。' : '已关闭自动语音播报。');
 });
+byId('task-sounds')?.addEventListener('click', () => {
+  closeSettingsMenu();
+  const content = showSheet('自定义提示音');
+  content.append(element('p', '每类提醒可单独设置。自定义音频仅保存在本机，最长 15 秒，最大 512 KB。', 'subtext'));
+  for (const [kind, title] of [['complete', '任务完成'], ['approval', '需要审批或回答'], ['error', '执行出错']]) {
+    const field = choiceField(title);
+    const note = element('p', '', 'subtext');
+    const refresh = () => {
+      const choice = notificationSound(kind);
+      const options = [{ id: 'jiang', name: '酱酱' }, { id: 'tone', name: '内置铃声' }, { id: 'off', name: '静音' }];
+      if (choice.data) options.push({ id: 'file', name: choice.name });
+      setChoices(field.control, options, choice.mode);
+    };
+    refresh();
+    async function save(mode, file) {
+      try {
+        await saveNotificationSound(kind, mode, file);
+        note.textContent = '已保存';
+        playNotificationTone(kind);
+      } catch (error) { note.textContent = error.message; }
+      refresh();
+    }
+    field.control.onchange = () => void save(field.control.value);
+    const picker = element('input');
+    picker.type = 'file';
+    picker.accept = 'audio/*';
+    picker.hidden = true;
+    picker.onchange = () => { if (picker.files[0]) void save('file', picker.files[0]); picker.value = ''; };
+    const choose = element('button', '选择音频', 'action-button');
+    choose.onclick = () => picker.click();
+    const preview = element('button', '试听', 'action-button');
+    preview.onclick = () => playNotificationTone(kind);
+    content.append(field.row, picker, choose, preview, note);
+  }
+});
 byId('quick-notify-sound')?.addEventListener('change', event => {
   const checked = event.target.checked;
   savePreference('notify-sound', String(checked));
@@ -4295,6 +4373,7 @@ document.addEventListener('keydown', event => {
 });
 byId('composer-reconnect')?.addEventListener('click', () => {
   if (!selected) return;
+  if (state?.desktopPrompt) return showDesktopPrompt(selected);
   resetActivation();
   if (state?.activation === 'available') {
     void activateCurrent();
@@ -4599,7 +4678,83 @@ function updateSession() {
   }
 }
 
+function showDesktopPrompt(target, operation, defaultPatch) {
+  const content = showSheet('Codex 等待确认');
+  const card = element('div', '');
+  content.append(card);
+  const generation = hostGeneration;
+  const active = () => generation === hostGeneration && selected === target && activeAgent === 'codex' &&
+    sheet.open && card.isConnected;
+  const query = '?threadId=' + encodeURIComponent(target);
+  const remote = () => sheetAction('computer', '打开远程画面', () => openRemote(target));
+  let timer, previous, busy = false;
+  dismissSheetContent = () => clearTimeout(timer);
+  async function check() {
+    if (!active() || busy) return;
+    busy = true;
+    clearTimeout(timer);
+    try {
+      const { prompt } = await api('/api/control/prompt' + query + (operation ? '&operation=' + encodeURIComponent(operation) : ''));
+      if (!active()) return;
+      if (!prompt) {
+        card.replaceChildren(element('p', '无法确认原弹窗，请在远程画面或电脑上检查。'), remote(),
+          sheetAction('refresh', '重新检查', check));
+        return;
+      }
+      if (prompt.done) {
+        byId('sheet-title').textContent = prompt.matched ? '已确认设置' : '请核对桌面设置';
+        const { actual, expected } = prompt;
+        const describe = value => [value.model, efforts[value.effort] || value.effort, speeds[value.serviceTier] || value.serviceTier,
+          ({ 'full-access': '完整访问', manual: '手动审批', 'auto-review': '自动审批' })[value.permission] || value.permission].filter(Boolean).join(' · ');
+        card.replaceChildren(element('p', actual ? '当前设置为 ' + describe(actual) : prompt.message || '暂未确认结果，请重新检查设置。'));
+        if (!prompt.matched && expected) card.append(element('p', '预期为 ' + describe(expected), 'subtext'));
+        if (defaultPatch && prompt.matched) {
+          await api('/api/client-defaults', defaultPatch);
+          card.append(element('p', '已设为新建会话默认设置。', 'subtext'));
+        }
+        card.append(sheetAction('refresh', '重新读取设置', () => byId('model-trigger').click()));
+        return;
+      }
+      operation = prompt.operation;
+      timer = setTimeout(check, 950);
+      const key = JSON.stringify(prompt);
+      if (key === previous) return;
+      previous = key;
+      card.replaceChildren(element('p', prompt.checking ? '正在核对桌面设置…' : prompt.title));
+      if (prompt.body) card.append(element('p', prompt.body, 'subtext'));
+      if (prompt.expired) card.append(element('p', '本次点击授权已过期，请在远程画面或电脑上处理。'));
+      for (const choice of prompt.buttons) {
+        const button = element('button', /^(关闭|关闭对话框|close|close dialog)$/i.test(choice.label)
+          ? '关闭桌面弹窗' : choice.label, 'action-button');
+        button.type = 'button';
+        button.addEventListener('click', async () => {
+          if (busy || !active()) return;
+          clearTimeout(timer);
+          busy = true;
+          previous = undefined;
+          card.replaceChildren(element('p', '正在核对桌面设置…'));
+          try {
+            await api('/api/control/prompt/resolve' + query, { operation, version: prompt.version, buttonId: choice.id });
+          } catch (error) {
+            card.replaceChildren(element('p', error.message), sheetAction('refresh', '重新检查', check), remote());
+            return;
+          } finally { busy = false; }
+          void check();
+        });
+        card.append(button);
+      }
+      if (defaultPatch) card.append(element('p', '请保持此页面打开，核对成功后再写入新会话默认设置。', 'subtext'));
+      card.append(remote());
+    } catch (error) {
+      previous = undefined;
+      card.replaceChildren(element('p', error.message), sheetAction('refresh', '重新检查', check), remote());
+    } finally { busy = false; }
+  }
+  void check();
+}
+
 async function sessionSettingsSheet(title, approvalOnly = false) {
+  if (state?.desktopPrompt) return showDesktopPrompt(selected);
   const content = showSheet(title);
   const target = selected;
   const unavailable = message => {
@@ -4673,7 +4828,11 @@ function addSettingsSave(form, target, label, getUpdates, getDefaultPatch) {
     const version = feedbackVersion;
     try {
       if (hasSessionUpdate) {
-        await api(agentBase() + '/threads/' + target + '/settings', update);
+        const result = await api(agentBase() + '/threads/' + target + '/settings', update);
+        if (result?.operation && activeAgent === 'codex') {
+          if (form.isConnected && sheet.open && target === selected) showDesktopPrompt(target, result.operation, defaultPatch);
+          return;
+        }
       }
       if (hasDefaultUpdate) {
         await api('/api/client-defaults', defaultPatch);
@@ -4691,6 +4850,7 @@ function addSettingsSave(form, target, label, getUpdates, getDefaultPatch) {
       }
     } catch (error) {
       note.textContent = localizeError(error, '保存设置失败，请稍后重试。');
+      dismissibleError(note);
     } finally {
       button.disabled = false;
     }
@@ -4762,12 +4922,18 @@ byId('model-trigger').addEventListener('click', async () => {
   const detail = element('p', '', 'subtext');
   const ultra = element('label', '', 'policy-confirm');
   const confirmUltra = element('input');
+  const automatic = element('label', '', 'policy-confirm');
+  const autoUltra = element('input');
+  autoUltra.type = 'checkbox';
+  automatic.append(autoUltra, element('span', '仅本次遇到 Ultra 提示时，自动点击「使用完整访问权限」'));
   confirmUltra.type = 'checkbox';
   ultra.append(confirmUltra, element('span', '确认在完全访问权限下启用 Ultra。Codex 可无需询问地运行命令、联网和修改文件。'));
   const requiresUltraConfirmation = () => desktopModels && current.currentPermission === 'full-access' &&
     effort.control.value === 'ultra' && (current.effort !== 'ultra' || model.control.value !== current.model);
   function syncUltra() {
     ultra.hidden = !requiresUltraConfirmation();
+    automatic.hidden = ultra.hidden;
+    autoUltra.checked = false;
     confirmUltra.required = !ultra.hidden;
     if (ultra.hidden) confirmUltra.checked = false;
   }
@@ -4798,13 +4964,13 @@ byId('model-trigger').addEventListener('click', async () => {
   effort.control.addEventListener('change', syncUltra);
   speed.control.addEventListener('change', showSpeedDetails);
   updateFields(current.effort, current.serviceTier);
-  form.append(model.row, effort.row, speed.row, detail, ultra, saveDefaultRow);
+  form.append(model.row, effort.row, speed.row, detail, ultra, automatic, saveDefaultRow);
   addSettingsSave(form, target, '保存设置', () => {
     const values = [['model', model.control.value], ['effort', effort.control.value], ['serviceTier', speed.control.value]];
     const changes = values.filter(([key, value]) => value && value !== current[key]);
     if (!desktopModels || !changes.length) return Object.fromEntries(changes);
     return { ...Object.fromEntries(values.filter(([, value]) => value)),
-      ...(requiresUltraConfirmation() ? { confirmUltra: confirmUltra.checked } : {}) };
+      ...(requiresUltraConfirmation() ? { confirmUltra: confirmUltra.checked, autoUltra: autoUltra.checked } : {}) };
   }, () => {
     if (!saveAsDefault.checked) return null;
     const client = activeClientType();
@@ -5159,6 +5325,7 @@ function resetActivation() {
 }
 
 function updateActivation() {
+  if (state?.desktopPrompt) return;
   if (!selected || conversationMode !== 'codex' || !configPage.hidden || desktopModeSync || chatgpt.importing ||
       state?.connection === 'live') return;
   const modeOnly = state?.cdp && activation.connected;
@@ -5260,7 +5427,10 @@ function render(next) {
         history ? `已显示历史记录，正在连接 ${agentLabel()}…` : `正在连接 ${agentLabel()}…`);
       byId('composer-connection-text').textContent = text;
       const retryBtn = byId('composer-reconnect');
-      if (retryBtn) retryBtn.hidden = Boolean(activation.pending);
+      if (retryBtn) {
+        retryBtn.hidden = !next.desktopPrompt && Boolean(activation.pending);
+        retryBtn.textContent = next.desktopPrompt ? '处理弹窗' : '重试';
+      }
     }
   }
   byId('voice').disabled = !live || (!useDictation() && machine?.capabilities?.serverTranscription === false);

@@ -959,8 +959,10 @@ a.message-document:hover { background: var(--hover); border-color: var(--line); 
   overflow-wrap: anywhere;
   pointer-events: none;
 }
+.draft-comparison { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 20dvh; overflow: auto; }
 .feedback[hidden] { display: none; }
 .feedback[data-error=true] {
+  pointer-events: auto;
   color: var(--danger);
   border-color: color-mix(in srgb, var(--danger) 40%, var(--line));
 }

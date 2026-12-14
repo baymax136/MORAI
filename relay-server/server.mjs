@@ -36,6 +36,7 @@ const CONN_ID_BYTES = 16;
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
+  '.mp3': 'audio/mpeg',
   '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
@@ -184,6 +185,7 @@ function loadStaticAssets(staticDir) {
       map.set('/', map.get('/index.html'));
       map.set('/settings', map.get('/index.html'));
     }
+    addEntry('/task-complete.mp3', join(REPO_ROOT, 'assets', '酱酱.mp3'), 'audio/mpeg');
     addEntry('/chatgpt-page.js', join(REPO_ROOT, 'lib', 'chatgpt-page.mjs'), 'text/javascript; charset=utf-8');
     addEntry('/tunnel-crypto.mjs', join(REPO_ROOT, 'lib', 'tunnel-crypto.mjs'), 'text/javascript; charset=utf-8');
     addEntry('/tunnel-mux.mjs', join(REPO_ROOT, 'lib', 'tunnel-mux.mjs'), 'text/javascript; charset=utf-8');

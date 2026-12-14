@@ -3,6 +3,10 @@ import { localizeError, localizeErrorMessage } from './error-text.js';
 export function cleanTextForSpeech(raw) {
   if (typeof raw !== 'string') return '';
   let text = raw.replace(/\r\n?/g, '\n');
+  text = text.replace(/<table\b[^>]*>[\s\S]*?<\/table>/gi, '。略过表格。');
+  text = text.replace(/^[^\n|]*\|[^\n]*\n[ \t]*\|?[ \t]*:?-{2,}:?[ \t]*\|[ \t:|-]+(?:\n(?=[^\n]*\|)[^\n]+)*/gm, '。略过表格。');
+  text = text.replace(/^(?:[ \t]*\|[^\n]+\|[ \t]*(?:\n|$))+/gm, '。略过表格。');
+  text = text.replace(/(?:data:[\w.+/-]+;base64,\S+|\b[A-Za-z0-9+/]{256,}={0,2})/g, '。');
   text = text.replace(/```[\s\S]*?```/g, '，此处略过代码块，');
   text = text.replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1');
   text = text.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
@@ -26,6 +30,7 @@ export function cleanTextForSpeech(raw) {
 }
 
 export function splitSpeechSentences(raw, { maxChunkLength = 110 } = {}) {
+  if (!Number.isInteger(maxChunkLength) || maxChunkLength < 1) maxChunkLength = 110;
   const cleaned = cleanTextForSpeech(raw);
   if (!cleaned) return [];
   const rawParts = cleaned.split(/(?<=[。！？；!?])/).map(s => s.trim()).filter(Boolean);
@@ -55,7 +60,13 @@ export function splitSpeechSentences(raw, { maxChunkLength = 110 } = {}) {
     }
   }
   if (buffer) chunks.push(buffer);
-  return chunks.filter(item => item.replace(/[，。！？、；：,.!?;:\s]/g, '').length > 0);
+  return chunks.flatMap(item => {
+    if (item.length <= maxChunkLength) return [item];
+    const chars = Array.from(item);
+    const parts = [];
+    for (let i = 0; i < chars.length; i += maxChunkLength) parts.push(chars.slice(i, i + maxChunkLength).join(''));
+    return parts;
+  }).filter(item => /[\p{L}\p{N}]/u.test(item));
 }
 
 export function speechFingerprint(text) {
@@ -271,7 +282,13 @@ function requestAndroidSpeech(text, speed, { signal, prompt }) {
   const bridge = globalThis.moraiNativeTts;
   const id = `${Date.now()}-${++nextAndroidSpeechId}`;
   return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      cleanup();
+      try { bridge.postMessage(JSON.stringify({ action: 'cancel', id })); } catch {}
+      reject(new Error('该段朗读超时。'));
+    }, Math.max(20000, text.length * 600 / speed));
     function cleanup() {
+      clearTimeout(timer);
       bridge.removeEventListener('message', receive);
       signal?.removeEventListener('abort', abort);
     }
@@ -620,9 +637,11 @@ export function createTtsPlayer({
         return;
       }
       let settled = false;
+      let watchdog;
       const finish = err => {
         if (settled) return;
         settled = true;
+        clearTimeout(watchdog);
         if (resolveActivePlayback === cancel) resolveActivePlayback = null;
         if (err && seq === itemSeq) reject(err);
         else resolve();
@@ -631,6 +650,7 @@ export function createTtsPlayer({
       resolveActivePlayback = cancel;
       window.speechSynthesis.cancel();
       let idx = 0;
+      let successes = 0;
       const voices = window.speechSynthesis.getVoices?.() ?? [];
       const zhVoice = voices.find(v => /^zh[-_]?cn/i.test(v.lang)) || voices.find(v => /^zh/i.test(v.lang)) || null;
       function next() {
@@ -639,11 +659,22 @@ export function createTtsPlayer({
         utter.lang = 'zh-CN';
         utter.rate = speed;
         if (zhVoice) utter.voice = zhVoice;
-        utter.onend = () => next();
-        utter.onerror = event => {
-          if (seq !== itemSeq || event?.error === 'canceled' || event?.error === 'interrupted') return finish();
-          finish(new Error('浏览器语音朗读失败。'));
+        const detach = () => {
+          clearTimeout(watchdog);
+          utter.onend = utter.onerror = null;
         };
+        utter.onend = () => { detach(); successes++; next(); };
+        utter.onerror = event => {
+          detach();
+          if (seq !== itemSeq || event?.error === 'canceled' || event?.error === 'interrupted') return finish();
+          if (!successes && idx >= chunks.length) finish(new Error('浏览器语音朗读失败。'));
+          else next();
+        };
+        watchdog = setTimeout(() => {
+          detach();
+          window.speechSynthesis.cancel();
+          next();
+        }, Math.max(20000, chunks[idx - 1].length * 600 / speed));
         window.speechSynthesis.speak(utter);
       }
       next();
@@ -671,7 +702,17 @@ export function createTtsPlayer({
       if (mode === 'browser') {
         if (hasAndroidTts()) {
           const signal = activeController.signal;
-          for (const chunk of entry.chunks) await speakAndroidText(chunk, speed, { signal, prompt: !entry.auto });
+          let played = false;
+          for (const chunk of entry.chunks) {
+            if (signal.aborted || seq !== itemSeq) return false;
+            try {
+              await speakAndroidText(chunk, speed, { signal, prompt: !entry.auto });
+              played = true;
+            } catch (error) {
+              if (signal.aborted || error.name === 'AbortError' || entry.chunks.length === 1) throw error;
+            }
+          }
+          if (!played) throw new Error('没有可朗读的内容。');
         } else {
           await speakBrowserChunks(entry.chunks, speed, seq);
         }
@@ -680,19 +721,32 @@ export function createTtsPlayer({
           try { context = new AudioContext(); } catch { /* Use the HTML player. */ }
         }
         // Sentence-by-sentence prefetch pipeline: fetch chunk i+1 while playing chunk i.
+        let played = false, lastError;
         let nextPromise = requestChunk(entry.chunks[0], speed, activeController.signal, { auto: entry.auto });
         for (let i = 0; i < entry.chunks.length; i++) {
           if (seq !== itemSeq) return false;
-          const blob = await nextPromise;
-          if (!blob || seq !== itemSeq) return false;
+          let blob;
+          try { blob = await nextPromise; }
+          catch (error) {
+            if (error.name === 'AbortError' || [401, 403, 429].includes(error.status)) throw error;
+            lastError = error;
+          }
+          if (seq !== itemSeq) return false;
           if (i + 1 < entry.chunks.length) {
             nextPromise = requestChunk(entry.chunks[i + 1], speed, activeController.signal, { auto: entry.auto });
             // Attach noop rejection handler so aborting current item never causes unhandled rejection.
             nextPromise.catch(() => {});
           }
           if (resumePending) await new Promise(resolve => { resumePending.resolve = resolve; });
-          await playDesktopChunk(blob, seq);
+          if (!blob) continue;
+          try { await playDesktopChunk(blob, seq); played = true; }
+          catch (error) {
+            if (error.name === 'AbortError' || error.name === 'NotAllowedError') throw error;
+            lastError = error;
+          }
         }
+        if (!played && lastError) throw lastError;
+        if (!played) return false;
       }
       return seq === itemSeq;
     } catch (error) {
