@@ -665,6 +665,9 @@ dialog.reply-image-preview { width: fit-content; max-width: calc(100% - 20px); m
 .chip:hover { background: var(--hover); }
 .chip svg { font-size: 15px; }
 .composer { position: relative; border: 1px solid var(--line); border-radius: 24px; background: var(--page); padding: 8px 8px 8px; box-shadow: 0 4px 14px #00000006; overflow: visible; }
+.desktop-recovery { padding: 6px 4px; overflow-wrap: anywhere; }
+.desktop-recovery .approval-actions { display: flex; justify-content: flex-end; gap: 10px; }
+.desktop-recovery .action-button { min-height: 42px; }
 .composer-connection {
   position: relative; display: flex; align-items: center; gap: 8px;
   margin: -8px -8px 4px; padding: 7px 14px 9px;
@@ -883,6 +886,20 @@ dialog.reply-image-preview { width: fit-content; max-width: calc(100% - 20px); m
   margin-inline-end: 2px; padding: 3px 5px; border: 0; border-radius: 9px; background: transparent;
 }
 .quota-indicator:hover { background: var(--subtle); }
+.download-activity {
+  display: grid; place-items: center; width: 40px; height: 42px; flex: none; padding: 2px;
+  background: transparent; border: 0; border-radius: 10px; color: var(--blue-text); cursor: pointer;
+}
+.download-activity:hover { background: var(--subtle); }
+.download-activity svg { width: 34px; height: 34px; }
+@media (prefers-reduced-motion: no-preference) {
+  .download-activity[data-pending] .usage-value { transform-origin: center; animation: download-spin 1.2s linear infinite; }
+  @keyframes download-spin { to { transform: rotate(360deg); } }
+}
+@media (max-width: 540px) {
+  .download-activity { width: 32px; padding: 0; }
+  .download-activity svg { width: 29px; height: 29px; }
+}
 .quota-slot { display: inline-flex; align-items: center; gap: 3px; }
 .quota-tag { font-size: 11px; font-weight: 600; color: var(--muted); line-height: 1; }
 .quota-detail-group { border: 1px solid var(--line); border-radius: 11px; padding: 10px 12px; margin-bottom: 10px; background: var(--surface); }
@@ -1460,6 +1477,39 @@ dialog:has(.workspace-file-preview[data-edge=bottom]:not([hidden])) { border-rad
   .workspace-preview-content { padding: 10px; }
   .workspace-preview-bar .action-button { padding: 6px 8px; font-size: 12px; white-space: nowrap; }
   .workspace-preview-actions { gap: 5px; }
+}
+.workspace-file-preview[data-preview-menu]:not([data-preview-menu=""]) .workspace-preview-bar {
+  position: absolute; z-index: 4;
+  inset: auto max(10px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+  margin-inline: auto; max-width: 1050px; max-height: 68%; overflow: auto;
+  padding: 10px 12px; border-radius: 16px; border: 1px solid var(--line);
+  box-shadow: 0 6px 25px #0002; background: var(--page);
+}
+.workspace-file-preview[data-preview-menu=open]:has(video, audio) .workspace-preview-bar {
+  top: max(24px, env(safe-area-inset-top)); bottom: auto;
+}
+.workspace-preview-reveal {
+  position: absolute; z-index: 4; right: max(12px, env(safe-area-inset-right)); bottom: max(22px, env(safe-area-inset-bottom));
+  border-radius: 22px; background: var(--page); color: var(--blue-text); padding: 10px 16px;
+  border: 1px solid var(--line); box-shadow: 0 3px 14px #0002; cursor: pointer;
+}
+[data-preview-menu=hidden] .workspace-preview-reveal {
+  right: env(safe-area-inset-right); bottom: 45%; width: 24px; height: 56px; padding: 0;
+  background: transparent; border: none; box-shadow: none; font-size: 0;
+}
+[data-preview-menu=hidden] .workspace-preview-reveal::before {
+  content: ''; display: block; margin-left: auto; width: 6px; height: 40px;
+  background: var(--blue); opacity: .65; border-radius: 6px 0 0 6px;
+}
+.workspace-file-preview:is([data-preview-menu=compact],[data-preview-menu=hidden]) .workspace-modes,
+.workspace-preview-bar[hidden], .workspace-preview-reveal[hidden] { display: none; }
+@container (max-width: 560px) {
+  [data-preview-menu=open] .workspace-preview-bar {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'title' 'path' 'actions' 'controls';
+  }
+  [data-preview-menu=open] .workspace-preview-controls { width: 100%; justify-content: flex-end; flex-wrap: wrap; }
+  [data-preview-menu=open] .workspace-preview-controls > :nth-child(2) { margin-right: auto; }
 }
 .workspace-modes { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
 .workspace-modes .action-button { font-size: 13px; padding: 5px 12px; }

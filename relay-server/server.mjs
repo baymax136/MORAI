@@ -773,6 +773,7 @@ export function createRelayServer(options = {}) {
           'Content-Security-Policy',
           `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; font-src 'self' data:; connect-src ${connectTargets.join(' ')}; img-src 'self' blob: data:; media-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`
         );
+        if (url.pathname === '/workspace-runner.html') res.setHeader('Content-Security-Policy', "sandbox allow-scripts allow-forms allow-downloads allow-modals; frame-ancestors 'self'; object-src 'none'");
         if (isSw) res.setHeader('Service-Worker-Allowed', '/');
         const acceptsGzip = req.headers['accept-encoding']?.includes('gzip');
         const payload = acceptsGzip ? file.gzip : file.body;

@@ -1,3 +1,4 @@
+import { focusMicrophone, voiceConstraints } from './voice-focus.js';
 import { dismissibleError, localizeError, microphonePermissionMessage } from './error-text.js';
 import { icon, iconButton } from './icons.js';
 import { copyText, element } from './message.js';
@@ -48,6 +49,7 @@ function transcriptRows(messages, active) {
 
 export function installChatgpt({
   useDictation = () => false,
+  getVoiceFocus = () => 'standard',
   api,
   request,
   showSheet,
@@ -139,6 +141,8 @@ export function installChatgpt({
   // Simple voice recorder for ChatGPT composer
   let recorder = null;
   let recordStream = null;
+  let recordCapture;
+  let requestingMicrophone = false;
   let recordChunks = [];
   let recording = false;
   let transcribingVoice = false;
@@ -904,7 +908,7 @@ export function installChatgpt({
 
   async function toggleVoice() {
     const host = hostVersion;
-    if (transcribingVoice) return;
+    if (transcribingVoice || requestingMicrophone) return;
     if (recording && !recorder) return window.__moraiAndroid.stopDictation(false);
     if (recording && recorder) {
       recording = false;
@@ -927,18 +931,25 @@ export function installChatgpt({
         }
         return;
       }
-      recordStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const focus = getVoiceFocus();
+      requestingMicrophone = true;
+      recordStream = await navigator.mediaDevices.getUserMedia(voiceConstraints(focus));
+      recordCapture = await focusMicrophone(recordStream, focus);
       if (host !== hostVersion || !visible) {
+        recordCapture.dispose();
         recordStream.getTracks().forEach(track => track.stop());
+        recordStream = recordCapture = null;
         return;
       }
       const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus'
         : MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm'
         : MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : '';
       recordChunks = [];
-      recorder = mime ? new MediaRecorder(recordStream, { mimeType: mime }) : new MediaRecorder(recordStream);
+      recorder = mime ? new MediaRecorder(recordCapture.stream, { mimeType: mime }) : new MediaRecorder(recordCapture.stream);
       recorder.ondataavailable = e => { if (e.data?.size) recordChunks.push(e.data); };
       recorder.onstop = async () => {
+        recordCapture?.dispose();
+        recordCapture = null;
         recordStream?.getTracks().forEach(t => t.stop());
         recordStream = null;
         const blob = new Blob(recordChunks, { type: recorder?.mimeType || 'audio/webm' });
@@ -981,11 +992,13 @@ export function installChatgpt({
       render();
     } catch (err) {
       recording = false;
+      recordCapture?.dispose();
+      recordCapture = null;
       recordStream?.getTracks().forEach(track => track.stop());
       recordStream = null;
       feedback(err.name === 'NotAllowedError' ? microphonePermissionMessage() : localizeError(err, '无法访问麦克风，请检查权限。'), true);
       render();
-    }
+    } finally { requestingMicrophone = false; }
   }
 
   connect.addEventListener('click', () => void openBrowser(connect));

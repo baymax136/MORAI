@@ -9,10 +9,10 @@
   <link rel="icon" type="image/svg+xml" href="/morai-icon.svg">
   <link rel="apple-touch-icon" href="/morai-icon-192.png">
   <title>MORAI · 用手机继续桌面 AI 会话</title>
-  <link rel="stylesheet" href="/app.css?v=tts-list-1">
+  <link rel="stylesheet" href="/app.css?v=desktop-access-1">
   <link rel="stylesheet" href="/configuration.css?v=config-safe-area-1">
   <link rel="stylesheet" href="/landing.css?v=pwa-colors-1">
-  <script src="/app.js?v=tts-list-1" type="module"></script>
+  <script src="/app.js?v=desktop-access-1" type="module"></script>
 </head>
 <body>
   <main class="shell">
@@ -41,6 +41,13 @@
         <button id="chatgpt-trigger" class="breadcrumbs" type="button" aria-label="选择 ChatGPT 对话" aria-haspopup="dialog" hidden>
           <strong id="chatgpt-title">选择对话</strong><span data-icon="chevron-down"></span>
         </button>
+        <button id="download-activity" class="download-activity" type="button" aria-label="下载记录与进度" aria-haspopup="dialog" hidden>
+          <svg viewBox="0 0 36 36" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.5">
+            <circle class="usage-track" cx="18" cy="18" r="15"/>
+            <circle class="usage-value" cx="18" cy="18" r="15" pathLength="100" transform="rotate(-90 18 18)"/>
+            <path stroke-linecap="round" stroke-linejoin="round" d="M18 10v11m-5-5 5 5 5-5M12 25h12"/>
+          </svg>
+        </button>
         <button id="quota" class="quota-indicator" type="button" aria-haspopup="dialog" hidden></button>
         <button id="machine-trigger" class="icon-button" type="button" aria-label="切换电脑" title="切换电脑" aria-haspopup="dialog" data-icon="computer"></button>
         <div id="settings-anchor" class="settings-anchor">
@@ -49,6 +56,7 @@
             <div class="settings-menu-section">
               <div class="settings-menu-heading">切换客户端</div>
               <div id="settings-client-list" class="settings-client-list"></div>
+              <button id="desktop-connections" class="settings-menu-item" type="button" aria-haspopup="dialog" hidden><span data-icon="computer"></span><span>桌面端接入</span></button>
             </div>
             <div class="settings-menu-section">
               <div class="settings-menu-heading">常用设置</div>
@@ -98,6 +106,14 @@
                 <div id="quick-voice-trigger-group" class="quick-segmented" role="group" aria-label="语音触发方式">
                   <button type="button" data-voice-trigger="toggle">点击</button>
                   <button type="button" data-voice-trigger="hold">长按</button>
+                </div>
+              </div>
+              <div class="settings-quick-row">
+                <span>语音降噪</span>
+                <div id="quick-voice-focus" class="quick-segmented" role="group" aria-label="语音降噪">
+                  <button type="button" data-voice-focus="standard">标准</button>
+                  <button type="button" data-voice-focus="near">近讲</button>
+                  <button type="button" data-voice-focus="strong">强近讲</button>
                 </div>
               </div>
               <div class="settings-quick-row">
@@ -432,6 +448,7 @@
           <div id="composer-connection" class="composer-connection" role="status" hidden>
             <span class="composer-spinner" aria-hidden="true"></span>
             <span id="composer-connection-text" class="composer-connection-text">正在连接桌面会话…</span>
+            <button id="composer-cdp" class="composer-reconnect" type="button" hidden>接入 CDP</button>
             <button id="composer-reconnect" class="composer-reconnect" type="button" hidden>重试</button>
             <span class="composer-progress" aria-hidden="true"><i></i></span>
           </div>

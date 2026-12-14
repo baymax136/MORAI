@@ -8,6 +8,36 @@ export function canPreview(name) {
 }
 
 export function setupPreviewDrawer(panel, expand, signal) {
+  const bar = panel.querySelector('.workspace-preview-bar');
+  const controls = bar.querySelector('.workspace-preview-controls');
+  const collapse = element('button', '收起', 'action-button');
+  const hide = element('button', '隐藏', 'action-button');
+  const reveal = element('button', '操作', 'workspace-preview-reveal');
+  collapse.type = hide.type = reveal.type = 'button';
+  collapse.setAttribute('aria-label', '收起操作栏');
+  hide.setAttribute('aria-label', '隐藏操作栏');
+  controls.prepend(collapse, hide);
+  panel.append(reveal);
+  function menu(mode, focus = false) {
+    panel.dataset.previewMenu = mode;
+    const folded = mode === 'compact' || mode === 'hidden';
+    bar.hidden = folded;
+    reveal.hidden = !folded;
+    reveal.title = mode === 'hidden' ? '显示操作栏' : '展开操作栏';
+    reveal.setAttribute('aria-label', reveal.title);
+    collapse.hidden = hide.hidden = !mode;
+    if (focus) (folded ? reveal : collapse).focus({ preventScroll: true });
+  }
+  collapse.onclick = () => menu('compact', true);
+  hide.onclick = () => menu('hidden', true);
+  reveal.onclick = () => menu('open', true);
+  panel.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && bar.hidden) {
+      event.preventDefault();
+      menu('open', true);
+    }
+  }, { signal });
+  signal.addEventListener('abort', () => { delete panel.dataset.previewMenu; }, { once: true });
   const grip = element('div', '', 'workspace-preview-grip');
   grip.tabIndex = 0;
   grip.setAttribute('role', 'separator');
@@ -17,6 +47,8 @@ export function setupPreviewDrawer(panel, expand, signal) {
   function apply(value) {
     size = Math.round(Math.max(min, Math.min(max, value)));
     panel.style.setProperty('--preview-size', size + 'px');
+    if (size !== max) menu('');
+    else if (!panel.dataset.previewMenu) menu('open');
     grip.setAttribute('aria-valuenow', size);
     grip.setAttribute('aria-valuetext', size + ' 像素');
     const label = size === max ? '还原大小' : '全屏预览';
@@ -243,7 +275,7 @@ function structuredPreview(box, ext, source) {
   }
 }
 
-async function switchablePreview(box, data, ext, signal, svgBlob) {
+async function switchablePreview(box, data, ext, signal, svgBlob, url) {
   const toolbar = element('div', '', 'workspace-modes');
   const preview = element('button', '预览', 'action-button');
   const source = element('button', '源码', 'action-button');
@@ -277,6 +309,18 @@ async function switchablePreview(box, data, ext, signal, svgBlob) {
     signal.addEventListener('abort', () => URL.revokeObjectURL(image.src), { once: true });
     image.onerror = () => image.replaceWith(element('p', '图片加载失败，可切换到源码查看。', 'subtext'));
     rendered.append(image);
+  } else if (/^x?html?$/.test(ext) && data.projectHtml && data.relPath) {
+    const status = element('span', '', 'subtext');
+    toolbar.append(status);
+    try {
+      const { projectPreview } = await import('./workspace-html.js');
+      await projectPreview(rendered, data, url, signal, status);
+    } catch (error) {
+      if (!signal.aborted) {
+        status.textContent = '资源加载失败，已显示静态预览。';
+        htmlPreview(rendered, text);
+      }
+    }
   } else if (/^x?html?$/.test(ext)) {
     toolbar.append(element('span', '静态页面 · 已禁用脚本和外部资源', 'subtext'));
     htmlPreview(rendered, text);
@@ -342,7 +386,7 @@ export async function renderPreview(box, data, url, signal, cache, onProgress) {
     view.src = src;
     box.append(view);
   } else if (data.kind === 'markdown' || data.kind === 'text' && /^(x?html?|csv|tsv|jsonl?|ndjson|xml)$/.test(ext)) {
-    await switchablePreview(box, data, ext, signal);
+    await switchablePreview(box, data, ext, signal, null, url);
   } else if (data.kind === 'text') {
     await sourcePreview(box, data.name, ext, data.text);
   } else {

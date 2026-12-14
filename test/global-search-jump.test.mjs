@@ -36,6 +36,82 @@ async function serveFrontend(path, res) {
   res.end(file);
 }
 
+test('手机设置可选择近讲并确认桌面重启，切换豆包后加载会话和远程入口', { skip: !chrome }, async t => {
+  const machine = { id: 'fixture', name: '测试电脑', capabilities: { desktopRecovery: ['codex', 'antigravity', 'doubao', 'workbuddy'] },
+    agents: ['Codex', 'Antigravity', 'doubao', 'WorkBuddy'].map(label => ({
+      id: label.toLowerCase(), label: label === 'doubao' ? '豆包' : label,
+      capabilities: { remoteControl: true, settings: label !== 'doubao', attachments: label !== 'doubao' }
+    })) };
+  const posts = [];
+  const server = createServer(async (req, res) => {
+    const { pathname, searchParams } = new URL(req.url, 'http://127.0.0.1');
+    const data = value => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+    if (pathname === '/api/control/cdp') {
+      if (req.method === 'GET') return data({ action: 'restart', token: 'only-once' });
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      posts.push([searchParams.get('client'), JSON.parse(body)]);
+      return data({ state: 'connected' });
+    }
+    if (pathname === '/api/machine') return data(machine);
+    if (pathname.endsWith('/threads')) return data({ threads: [{ id: 'desktop-current', title: '桌面会话' }], workspaces: [], machine });
+    if (pathname.endsWith('/stream')) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.write('event: state\ndata: {"connection":"live","threadId":"desktop-current","items":[],"turns":[],"approvals":[],"questions":[],"cdp":true}\n\n');
+      return;
+    }
+    if (pathname.startsWith('/api/')) return data({});
+    return serveFrontend(pathname, res);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 760 }, hasTouch: true });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('pageerror', err => errors.push(err.stack));
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  await page.waitForURL(/thread=desktop-current/);
+  await page.locator('#settings-trigger').click();
+  await page.locator('[data-voice-focus=near]').click();
+  assert.equal(await page.locator('[data-voice-focus=near]').getAttribute('aria-pressed'), 'true');
+  const recording = await page.evaluate(async () => {
+    const { focusMicrophone } = await import('/voice-focus.js');
+    const ctx = new AudioContext();
+    const input = ctx.createMediaStreamDestination();
+    const osc = ctx.createOscillator();
+    osc.connect(input);
+    osc.start();
+    const capture = await focusMicrophone(input.stream, 'near', ctx);
+    const output = capture.stream.getAudioTracks()[0];
+    const processed = !capture.fallback && output !== input.stream.getAudioTracks()[0];
+    capture.dispose();
+    const ended = output.readyState === 'ended';
+    osc.stop();
+    input.stream.getTracks().forEach(t => t.stop());
+    await ctx.close();
+    return { processed, ended };
+  });
+  assert.deepEqual(recording, { processed: true, ended: true });
+  await page.locator('#desktop-connections').click();
+  await page.locator('#sheet').getByText('Antigravity', { exact: true }).click();
+  const confirm = page.getByRole('button', { name: '重启到 CDP 模式' });
+  await confirm.waitFor();
+  assert.equal(posts.length, 0);
+  await confirm.click();
+  await page.locator('#sheet').waitFor({ state: 'hidden' });
+  assert.deepEqual(posts, [['antigravity', { confirm: true, token: 'only-once' }]]);
+  await page.locator('#settings-trigger').click();
+  await page.locator('#settings-client-list').getByText('豆包', { exact: true }).click();
+  await page.waitForURL(/agent=doubao/);
+  await page.locator('#settings-trigger').click();
+  await page.locator('#quick-remote').waitFor();
+  assert.equal(await page.locator('#add-trigger').isHidden(), true);
+  assert.deepEqual(errors, []);
+});
+
 test('opening the app chooses a conversation without opening the picker', { skip: !chrome }, async t => {
   const threads = [{ id: 'first', title: '第一条会话' }, { id: 'desktop', title: '桌面会话' }, { id: 'last', title: '上次的会话' }];
   const chats = threads.map(({ title }, i) => ({ id: `11111111-2222-3333-4444-55555555555${i}`, title }));

@@ -57,7 +57,12 @@ import { cdpEndpoint as parseCdpEndpoint } from './lib/cdp-core.mjs';
 import { defaultCapabilities, normalizeAgentId } from './lib/providers/base.mjs';
 import { createProviderRegistry } from './lib/providers/registry.mjs';
 import { createAntigravityProvider } from './lib/providers/antigravity/index.mjs';
-import { defaultAntigravityHome } from './lib/providers/antigravity/platform.mjs';
+import { createDesktopChatProvider } from './lib/providers/desktop-chat/index.mjs';
+import { desktopChatInstall, desktopChatLabels } from './lib/providers/desktop-chat/platform.mjs';
+import { defaultAntigravityHome, detectAntigravityInstall } from './lib/providers/antigravity/platform.mjs';
+import { desktopExecutable } from './lib/desktop-process.mjs';
+import { createDesktopRecovery } from './lib/desktop-recovery.mjs';
+import { closeCodexDesktop, closeAntigravityDesktop, runningCodexTasks, runningAntigravityTasks } from './desktop/cdp.mjs';
 import { createCodexAccountProvider } from './lib/providers/codex/index.mjs';
 import { createKimiProvider } from './lib/providers/kimi/index.mjs';
 import { defaultKimiHome } from './lib/providers/kimi/platform.mjs';
@@ -161,7 +166,7 @@ function updateLongPairing(next, { logCode = true } = {}) {
 }
 const codexHome = options['codex-home'];
 const cdpEndpoint = cdpDesktopEndpoint(process.env.MORAI_CDP_ENDPOINT);
-const cdp = cdpEndpoint && createCdpDesktop(cdpEndpoint);
+const cdp = (cdpEndpoint || process.env.MORAI_CODEX_RECOVERY === '1') && createCdpDesktop(cdpEndpoint);
 const shared = sharedCodexEndpoint(process.env.MORAI_SHARED_APP_SERVER_URL, process.env.MORAI_SHARED_APP_SERVER_TOKEN);
 if (cdp && shared) throw new Error('桌面 CDP 模式和共享 App Server 模式需要分别启动。');
 const controlEndpoint = cdpDesktopEndpoint(process.env.MORAI_DESKTOP_CONTROL_ENDPOINT);
@@ -365,12 +370,35 @@ function instantiateAccountProvider(account) {
 }
 
 const extraAccountProviders = accountStore.load().map(instantiateAccountProvider).filter(Boolean);
+const desktopChats = Object.keys(desktopChatLabels).filter(id => desktopChatInstall(id)).map(id => createDesktopChatProvider(id));
 const providerRegistry = createProviderRegistry(
-  [codexProviderDescriptor, ...(antigravity ? [antigravity] : []), ...(kimi ? [kimi] : []), ...extraAccountProviders],
+  [codexProviderDescriptor, ...(antigravity ? [antigravity] : []), ...(kimi ? [kimi] : []), ...desktopChats, ...extraAccountProviders],
   'codex'
 );
 machine.defaultAgent = providerRegistry.defaultId();
 machine.agents = providerRegistry.summaries();
+const desktopTargets = Object.create(null);
+if (process.env.MORAI_CDP_RECOVERY === '1' && ['win32','darwin'].includes(process.platform) && !shared) {
+  for (const chat of desktopChats) desktopTargets[chat.id] = {
+    label: chat.label, install: () => desktopChatInstall(chat.id), attach: chat.setCdpEndpoint
+  };
+  if (cdp) desktopTargets.codex = {
+    label: 'Codex',
+    install: () => desktopExecutable(codexInstall(options.archive).archive),
+    tasks: () => [...tracks.values()].some(isCodexTrackActive) || runningCodexTasks(codexHome),
+    close: pid => closeCodexDesktop(pid, { force: false }),
+    attach: ({ endpoint }) => cdp.setCdpEndpoint(endpoint)
+  };
+  if (antigravity) desktopTargets.antigravity = {
+    label: 'Antigravity',
+    install: () => detectAntigravityInstall(),
+    tasks: () => runningAntigravityTasks(options['antigravity-home'], { strict: true }),
+    close: pid => closeAntigravityDesktop(pid, { force: false }),
+    attach: info => antigravity.setCdpEndpoint(info.endpoint, info)
+  };
+}
+const desktopRecovery = createDesktopRecovery(desktopTargets);
+machine.capabilities.desktopRecovery = Object.keys(desktopTargets);
 const desktopChatgpt = remoteDesktop && createDesktopChatgpt(remoteDesktop);
 const browserChatgpt = !desktopChatgpt && createChatgptBridge(join(moraiData, 'chatgpt-browser'));
 const chatgpt = desktopChatgpt || browserChatgpt;
@@ -394,7 +422,7 @@ function threadCatalog() {
     return catalog = { db, listThreads, listProjects, listProjectRoots, findThread, listSubagents };
   } catch (error) {
     db?.close();
-    if (!cdp && !antigravity && !kimi) throw error;
+    if (!cdp && !antigravity && !kimi && !desktopChats.length) throw error;
   }
 }
 const findThread = id => threadCatalog()?.findThread.get(id);
@@ -448,7 +476,7 @@ async function availableThreads({ includeDesktopSelection = false } = {}) {
   let desktopError;
   const live = cdp && await cdp.index().catch(error => { desktopError = error; });
   const index = threadIndex(true, live);
-  if (desktopError && !catalog && !index.workspaces.length) throw desktopError;
+  if (desktopError && !catalog && !index.workspaces.length && !desktopTargets.codex) throw desktopError;
   if (!cdp && includeDesktopSelection && remoteDesktop) {
     const id = await remoteDesktop.activeThreadId().catch(() => undefined);
     if (index.threads.some(row => row.id === id)) index.desktopThreadId = id;
@@ -630,6 +658,7 @@ const staticFiles = new Map([
   ['/machines.js', './public/machines.js', 'text/javascript'],
   ['/machine-directory.js', './public/machine-directory.js', 'text/javascript'],
   ['/voice.js', './public/voice.js', 'text/javascript'],
+  ['/voice-focus.js', './public/voice-focus.js', 'text/javascript'],
   ['/voice-worklet.js', './public/voice-worklet.js', 'text/javascript'],
   ['/tts-controls.js', './public/tts-controls.js', 'text/javascript'],
   ['/tts-player.js', './public/tts-player.js', 'text/javascript'],
@@ -642,6 +671,8 @@ const staticFiles = new Map([
   ['/workspace-files.js', './public/workspace-files.js', 'text/javascript'],
   ['/workspace-document.js', './public/workspace-document.js', 'text/javascript'],
   ['/workspace-preview.js', './public/workspace-preview.js', 'text/javascript'],
+  ['/workspace-html.js', './public/workspace-html.js', 'text/javascript'],
+  ['/workspace-runner.html', './public/workspace-runner.html', 'text/html; charset=utf-8'],
   ['/sheet-worker.js', './public/sheet-worker.js', 'text/javascript'],
   ['/vendor/xlsx.js', './node_modules/@e965/xlsx/dist/xlsx.full.min.js', 'text/javascript'],
   ['/workspace-download.js', './public/workspace-download.js', 'text/javascript'],
@@ -1136,7 +1167,7 @@ async function followDesktopSuggestion(track) {
 
 async function follow(track) {
   let cdpConnection = cdp;
-  let snapshot, issue;
+  let snapshot, issue, unavailable;
   if (!cdpConnection && track.writerConflict) {
     snapshot = await remoteDesktop.snapshot(track.id).catch(() => undefined);
     if (snapshot?.desktopPrompt) {
@@ -1162,7 +1193,7 @@ async function follow(track) {
   if (cdpConnection) {
     void refreshSavedHistory(track);
     try { snapshot ??= await cdpConnection.snapshot(track.id); }
-    catch (failure) { issue = failure.message; }
+    catch (failure) { issue = failure.message; unavailable = failure.cdpDisconnected; }
     if (tracks.get(track.id) !== track || !observing(track)) return;
     const next = snapshot?.desktopPrompt ? {
       ...track.cdpView, ...snapshot, connection: 'history', active: false, suggestedReply: undefined,
@@ -1170,7 +1201,7 @@ async function follow(track) {
     } : snapshot ? { ...snapshot, connection: 'live' } : {
       ...track.cdpView, connection: track.cdpView?.items ? 'history' : 'waiting', active: false, suggestedReply: undefined,
       desktopPrompt: undefined,
-      approvals: [], questions: [], otherRequests: 0, activation: 'available', error: issue || '当前桌面未显示这条会话。'
+      approvals: [], questions: [], otherRequests: 0, activation: 'available', cdpUnavailable: Boolean(unavailable), error: issue || '当前桌面未显示这条会话。'
     };
     if (JSON.stringify(next) !== JSON.stringify(track.cdpView)) {
       track.cdpView = next;
@@ -1802,12 +1833,16 @@ async function handleProviderRequest(provider, subPath, request, response, endpo
     return json(response, 201, created);
   }
   if (request.method === 'POST' && subPath === '/threads') {
+    if (!provider.createThread) return json(response, 405, { error: '请在远程画面中新建会话。' });
     const body = await readJson(request);
     return json(response, 201, await createConversation(provider, body));
   }
   const [, resource, threadId, action, fileId, ...extra] = subPath.split('/');
   const threadRoute = resource === 'threads' && providerThreadIdPattern.test(threadId ?? '') && !extra.length;
   if (!threadRoute) return json(response, 404, { error: '找不到该会话或操作。' });
+  if (desktopChats.includes(provider) && !['stream', 'history', 'items', 'send', 'activate', 'interrupt', 'read'].includes(action)) {
+    return json(response, 405, { error: '请在远程画面中操作 ' + provider.label + '。' });
+  }
 
   if (action === 'follow-ups' && request.method === 'POST' && fileId === undefined && provider.followUpItems) {
     const body = await readJson(request, 1024);
@@ -3042,6 +3077,7 @@ async function handleRequest(request, response) {
   if (!endpoint) return json(response, 421, { error: '请使用管理页中已启用的访问地址' });
   const { pathname: rawPathname, searchParams } = new URL(request.url, endpoint.origin);
   if (rawPathname === '/tts-request.js') response.setHeader('Content-Security-Policy', "default-src 'none'; connect-src https:");
+  if (rawPathname === '/workspace-runner.html') response.setHeader('Content-Security-Policy', "sandbox allow-scripts allow-forms allow-downloads allow-modals; frame-ancestors 'self'; object-src 'none'");
   let pathname = rawPathname;
   let routedAgent = '';
   let agentSubPath = '';
@@ -3121,6 +3157,18 @@ async function handleRequest(request, response) {
         return [provider.id, data && typeof data === 'object' ? data : {}];
       }));
       return json(response, 200, { quotas: Object.fromEntries(entries) });
+    }
+    if (pathname === '/api/control/cdp' && ['GET','POST'].includes(request.method)) {
+      const authorized = () => access.endpoints.includes(endpoint) && hasManagementAccess(cookies, endpoint, request);
+      if (!authorized()) return json(response, 403, { error: '请先解锁配置中心，再管理桌面连接。' });
+      const id = searchParams.get('client');
+      const job = searchParams.get('job');
+      if (request.method === 'POST') {
+        const operation = desktopRecovery.start(id, await readJson(request, 1024), authorized);
+        logEvent(endpoint, '请求接入桌面 ' + desktopTargets[id].label);
+        return json(response, 202, operation);
+      }
+      return json(response, 200, job ? desktopRecovery.progress(id, job, authorized) : await desktopRecovery.prepare(id, authorized));
     }
     if (remoteDesktop && (pathname === '/api/control/prompt' && request.method === 'GET' ||
         pathname === '/api/control/prompt/resolve' && request.method === 'POST')) {

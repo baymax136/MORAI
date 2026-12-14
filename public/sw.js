@@ -2,7 +2,7 @@
 // Caches static UI shell assets so that even if Primary Server A goes offline,
 // opening the PWA from the home screen still boots the UI and fails over to Standby Server B.
 
-const CACHE_NAME = 'morai-shell-v0.1.22';
+const CACHE_NAME = 'morai-shell-v0.1.23';
 const workspaceDownloads = new Map();
 const workspaceDownloadPath = /^\/__morai-download\/([a-f0-9-]{36})$/;
 
@@ -113,6 +113,19 @@ self.addEventListener('fetch', event => {
     return;
   }
   if (!isCacheableStaticRequest(event.request)) return;
+  // Static-only relay upgrades may still serve the shell's frame-ancestors 'none'
+  // for this page. Apply the isolated runner policy only to this exact asset.
+  if (url.pathname === '/workspace-runner.html' && event.request.destination === 'iframe') {
+    event.respondWith((async () => {
+      const response = await fetch(url.href, { redirect: 'error', cache: 'no-store' });
+      if (!response.ok || !response.headers.get('Content-Type')?.startsWith('text/html')) return Response.error();
+      return new Response(response.body, { headers: {
+        'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
+        'Content-Security-Policy': "sandbox allow-scripts allow-forms allow-downloads allow-modals; frame-ancestors 'self'; object-src 'none'", 'Referrer-Policy': 'no-referrer'
+      } });
+    })());
+    return;
+  }
   event.respondWith((async () => {
     const cache = await caches.open(CACHE_NAME);
     try {

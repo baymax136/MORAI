@@ -174,7 +174,7 @@ export function runningCodexTasks(codexHome = join(homedir(), '.codex')) {
   }
 }
 
-export async function closeCodexDesktop(pid) {
+export async function closeCodexDesktop(pid, { force = true } = {}) {
   if (process.platform === 'darwin') {
     process.kill(pid, 'SIGTERM');
     for (let attempt = 0; attempt < 40; attempt++) {
@@ -182,6 +182,7 @@ export async function closeCodexDesktop(pid) {
       try { process.kill(pid, 0); }
       catch { return; }
     }
+    if (!force) throw Object.assign(new Error('应用尚未退出，请在电脑上检查未保存的工作或退出提示。'), { status: 409 });
     process.kill(pid, 'SIGKILL');
     return;
   }
@@ -190,9 +191,9 @@ export async function closeCodexDesktop(pid) {
     if ($null -ne $p) {
       if ($p.Name -notin @('ChatGPT.exe', 'Codex.exe') -or $p.CommandLine -match '(?:^|\s)--type=') { throw '桌面进程身份已变化' }
       $null = (Get-Process -Id $PID).CloseMainWindow()
-      try { Wait-Process -Id $PID -Timeout 8 -ErrorAction Stop } catch { Stop-Process -Id $PID }
+      try { Wait-Process -Id $PID -Timeout 8 -ErrorAction Stop } catch { if ($FORCE) { Stop-Process -Id $PID } else { throw } }
     }
-  `.replaceAll('$PID', String(pid))], { windowsHide: true, timeout: 15000 });
+  `.replaceAll('$PID', String(pid)).replace('$FORCE', force ? '$true' : '$false')], { windowsHide: true, timeout: 15000 });
 }
 
 export async function detectAntigravityCdp() {
@@ -203,7 +204,7 @@ export async function detectAntigravityCdp() {
   return finalizeCdpResult({ supported: true, installed: true, running: false, cdp: false }, proc);
 }
 
-export async function closeAntigravityDesktop(pid) {
+export async function closeAntigravityDesktop(pid, { force = true } = {}) {
   if (process.platform === 'darwin') {
     process.kill(pid, 'SIGTERM');
     for (let attempt = 0; attempt < 40; attempt++) {
@@ -211,6 +212,7 @@ export async function closeAntigravityDesktop(pid) {
       try { process.kill(pid, 0); }
       catch { return; }
     }
+    if (!force) throw Object.assign(new Error('应用尚未退出，请在电脑上检查未保存的工作或退出提示。'), { status: 409 });
     process.kill(pid, 'SIGKILL');
     return;
   }
@@ -219,9 +221,9 @@ export async function closeAntigravityDesktop(pid) {
     if ($null -ne $p) {
       if ($p.Name -ne 'Antigravity.exe' -or $p.CommandLine -match '(?:^|\s)--(?:type|import)=') { throw 'Antigravity 进程身份已变化' }
       $null = (Get-Process -Id $PID).CloseMainWindow()
-      try { Wait-Process -Id $PID -Timeout 8 -ErrorAction Stop } catch { Stop-Process -Id $PID }
+      try { Wait-Process -Id $PID -Timeout 8 -ErrorAction Stop } catch { if ($FORCE) { Stop-Process -Id $PID } else { throw } }
     }
-  `.replaceAll('$PID', String(pid))], { windowsHide: true, timeout: 15000 });
+  `.replaceAll('$PID', String(pid)).replace('$FORCE', force ? '$true' : '$false')], { windowsHide: true, timeout: 15000 });
 }
 
 export async function launchAntigravityCdp() {

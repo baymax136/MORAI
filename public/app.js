@@ -515,7 +515,9 @@ function itemUrl(threadId, id, query, base = agentBase()) {
 }
 const readItem = (threadId, id, query) => request(itemUrl(threadId, id, query));
 readItem.url = itemUrl;
-setDownloadMachine(() => machine?.id || '');
+const downloadActivity = byId('download-activity');
+const refreshDownloads = setDownloadMachine(() => machine?.id || '', downloadActivity);
+downloadActivity?.addEventListener('click', () => showDownloads({ showSheet, api }));
 function browseWorkspace(defaultTab, initialPath, initialDirectory) {
   if (!selected) return;
   const threadId = selected;
@@ -1287,6 +1289,7 @@ const polishSpeechText = (text, signal, opts) => request('/api/transcribe/polish
 });
 
 const dictationToggle = byId('quick-device-dictation');
+const getVoiceFocus = () => preference('voice-focus', 'standard');
 const useDictation = () => Boolean(dictationToggle?.checked && window.__moraiAndroid?.dictate);
 function syncVoiceAvailability() {
   byId('voice').disabled = state?.connection !== 'live' || (!useDictation() && machine?.capabilities?.serverTranscription === false);
@@ -1322,6 +1325,7 @@ const voice = installVoice(byId('voice'), input, (text, error, persistent) => sh
 }), {
   canStream: () => Boolean(machine?.capabilities?.streamingTranscription),
   useDictation,
+  getVoiceFocus,
   canCloudRefine: () => Boolean(machine?.capabilities?.cloudTranscriptionReady),
   getTriggerMode: () => preference('voice-trigger', 'toggle'),
   getDeliveryMode: () => preference('voice-delivery', 'hybrid'),
@@ -2307,6 +2311,7 @@ async function openCapabilities() {
     const list = element('dl', '', 'connection-capabilities');
     for (const [feature, detail] of operations) list.append(element('dt', feature), element('dd', detail));
     content.append(list);
+    if (recoveryClients().includes(activeAgent)) content.append(sheetAction('computer', '桌面端接入', () => void recoverDesktop(activeAgent)));
     if (remoteControl) content.append(sheetAction('computer', '打开远程画面', () => openRemote()));
   } catch (error) { status.textContent = error.message; }
 }
@@ -2678,17 +2683,20 @@ function threadRow(row, onSelect, back, pinnedShortcut = false) {
     badge.prepend(icon('pin'));
     indicators.append(badge);
   }
-  const time = element('time', relativeTime(row.updatedAt));
-  time.title = formatTime(row.updatedAt, true);
-  indicators.append(time);
+  if (row.updatedAt) {
+    const time = element('time', relativeTime(row.updatedAt));
+    time.title = formatTime(row.updatedAt, true);
+    indicators.append(time);
+  }
+  const desktopOnly = agentCapabilities().settings === false;
   button.append(info, indicators);
   button.addEventListener('click', () => onSelect(row));
   entry.append(button, pickerIcon('more', row.title + ' 的选项', () =>
     pickerMenu(row.title, 'link', '复制会话链接', location.origin + (activeAgent === 'codex' ? '/?thread=' : '/?agent=' + activeAgent + '&thread=') + row.id, back, {
-      rename: () => renameThreadFromList(row, back),
+      rename: desktopOnly ? undefined : () => renameThreadFromList(row, back),
       handoff: () => void openThreadMenuHandoff(row, back),
-      subagents: () => openSubagentsSheet({ showSheet, api, agentBase, threadId: row.id }),
-      pinAction: {
+      subagents: desktopOnly ? undefined : () => openSubagentsSheet({ showSheet, api, agentBase, threadId: row.id }),
+      pinAction: agentCapabilities().pin === false ? undefined : {
         label: row.pinned ? '取消置顶' : '置顶',
         run: async (event, feedback) => {
           const action = event.currentTarget;
@@ -2712,7 +2720,7 @@ function threadRow(row, onSelect, back, pinnedShortcut = false) {
           }
         }
       },
-      deleteAction: { label: '删除对话', run: () => confirmDeleteThread(row, back) }
+      deleteAction: desktopOnly ? undefined : { label: '删除对话', run: () => confirmDeleteThread(row, back) }
     })));
   return entry;
 }
@@ -3586,6 +3594,7 @@ resetScale.addEventListener('click', () => { resetPageScale(); resetTextScale();
 const chatgpt = installChatgpt({
   openFollowUps,
   useDictation,
+  getVoiceFocus,
   api,
   request,
   showSheet,
@@ -3723,10 +3732,12 @@ function syncComposerLayout() {
   const approvalBtn = byId('approval-trigger');
   const modelBtn = byId('model-trigger');
   const mergedBtn = byId('session-options-trigger');
-  if (approvalBtn) approvalBtn.hidden = compact;
-  if (modelBtn) modelBtn.hidden = compact;
+  const nativeOnly = agentCapabilities().settings === false;
+  byId('add-trigger').hidden = agentCapabilities().attachments === false;
+  if (approvalBtn) approvalBtn.hidden = compact || nativeOnly;
+  if (modelBtn) modelBtn.hidden = compact || nativeOnly;
   if (mergedBtn) {
-    mergedBtn.hidden = !compact;
+    mergedBtn.hidden = !compact || nativeOnly;
     const modelText = [byId('model-label')?.textContent, byId('effort')?.textContent, byId('speed')?.hidden ? '' : byId('speed')?.textContent]
       .filter(Boolean).join(' ').trim() || agentLabel();
     const policyText = byId('policy-label')?.textContent || '审批与权限';
@@ -3772,6 +3783,7 @@ function syncChatPath() {
 }
 
 function syncModeButtons() {
+  refreshDownloads?.();
   const isChatgpt = conversationMode === 'chatgpt';
   const modeSwitchEl = byId('mode-switch');
   if (modeSwitchEl) modeSwitchEl.hidden = threadTrigger.disabled;
@@ -3888,6 +3900,7 @@ function buildMiniQuotaRings(result) {
 function renderSettingsMenu() {
   const list = byId('settings-client-list');
   if (!list) return;
+  byId('desktop-connections').hidden = !recoveryClients().length;
   const agents = machine?.agents?.length ? machine.agents : [{ id: 'codex', client: 'codex', label: 'Codex', accountLabel: '默认', mode: '' }];
   const clientGroups = new Map();
   for (const entry of agents) {
@@ -3957,6 +3970,7 @@ function renderSettingsMenu() {
   for (const btn of document.querySelectorAll('#quick-voice-trigger-group [data-voice-trigger]')) {
     btn.setAttribute('aria-pressed', String(btn.dataset.voiceTrigger === currentVoiceTrigger));
   }
+  for (const btn of document.querySelectorAll('[data-voice-focus]')) btn.setAttribute('aria-pressed', String(btn.dataset.voiceFocus === getVoiceFocus()));
   const currentVoiceDelivery = preference('voice-delivery', 'hybrid');
   for (const btn of document.querySelectorAll('#quick-voice-delivery-group [data-voice-delivery]')) {
     btn.setAttribute('aria-pressed', String(btn.dataset.voiceDelivery === currentVoiceDelivery));
@@ -4277,6 +4291,15 @@ for (const btn of document.querySelectorAll('#quick-voice-trigger-group [data-vo
     showFeedback(choice === 'hold' ? '已切换为长按说话模式（按住说话，松开结束）。' : '已切换为点击语音模式（点击说话，再点结束）。');
   });
 }
+for (const btn of document.querySelectorAll('[data-voice-focus]')) {
+  btn.addEventListener('click', () => {
+    const mode = btn.dataset.voiceFocus;
+    savePreference('voice-focus', mode);
+    renderSettingsMenu();
+    showFeedback(useDictation() ? '本机离线听写由系统处理。近讲降噪仅用于 MORAI 录音。' :
+      mode === 'standard' ? '已切换到标准降噪。' : '下次录音请靠近麦克风。近讲会压低较远的人声，无法完全分离同时说话的人。');
+  });
+}
 for (const btn of document.querySelectorAll('#quick-voice-delivery-group [data-voice-delivery]')) {
   btn.addEventListener('click', () => {
     const choice = btn.dataset.voiceDelivery;
@@ -4475,6 +4498,102 @@ document.addEventListener('click', event => {
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape') closeSettingsMenu();
 });
+function recoveryClients() {
+  return machine?.capabilities?.desktopRecovery || [];
+}
+
+function desktopConnections() {
+  closeSettingsMenu();
+  const content = showSheet('桌面端接入');
+  content.append(element('p', '选择要连接的应用。其他应用和 MORAI 服务会保持运行。', 'subtext'));
+  for (const id of recoveryClients()) {
+    content.append(sheetAction('computer', agentLabel(id), () => void recoverDesktop(id)));
+  }
+}
+
+async function recoverDesktop(id) {
+  if (!recoveryClients().includes(id)) return;
+  closeSettingsMenu();
+  const generation = hostGeneration;
+  const label = agentLabel(id);
+  const path = '/api/control/cdp?client=' + encodeURIComponent(id);
+  const content = showSheet('桌面端接入');
+  const group = element('div', '', 'desktop-recovery');
+  const title = element('strong', label + ' · ' + (machine.name || '当前电脑'));
+  const detail = element('p', '正在检查桌面连接…', 'subtext');
+  detail.setAttribute('role', 'status');
+  const actions = element('div', '', 'approval-actions');
+  group.append(title, detail, actions);
+  content.append(group);
+  const current = () => generation === hostGeneration && sheet.open && group.isConnected;
+  function actionButton(text, run, primary = false) {
+    const button = element('button', text, primary ? 'action-button primary' : 'action-button');
+    button.type = 'button';
+    button.onclick = run;
+    actions.append(button);
+  }
+  function fail(error) {
+    if (generation !== hostGeneration) return;
+    if (!current()) return showFeedback(error.message, true);
+    detail.textContent = error.message;
+    actions.replaceChildren();
+    if (error.status === 403) actionButton('打开配置中心', () => openFullConfiguration(), true);
+    else actionButton('重新检查', () => void recoverDesktop(id), true);
+    actionButton('关闭', () => sheet.close());
+  }
+  async function waitForDesktop(job) {
+    const until = Date.now() + 75000;
+    while (job.state === 'working' && generation === hostGeneration) {
+      if (Date.now() >= until) throw new Error('桌面启动时间较长，请稍后重新检查。');
+      await new Promise(resolve => setTimeout(resolve, 900));
+      if (generation !== hostGeneration) return;
+      job = await api(path + '&job=' + encodeURIComponent(job.job));
+    }
+    if (generation !== hostGeneration) return;
+    if (job.state !== 'connected') throw new Error(job.error || '桌面未接通，请重新检查。');
+    if (current()) sheet.close();
+    if (id === activeAgent && conversationMode === 'codex') {
+      const previous = selected;
+      const desktop = await loadThreads({ includeDesktopSelection: true });
+      if (generation !== hostGeneration || id !== activeAgent || selected !== previous) return;
+      if (selected && threads.some(t => t.id === selected)) {
+        resetActivation();
+        openThreadStream(selected);
+        updateActivation();
+      } else if (threads.length) select(threads.find(t => t.id === desktop)?.id || threads[0].id);
+    } else {
+      machine = await api('/api/machine');
+      syncModeButtons();
+    }
+    showFeedback(label + ' 已接通 CDP。');
+  }
+  try {
+    const plan = await api(path);
+    if (!current()) return;
+    if (plan.state === 'working') {
+      detail.textContent = '正在接入桌面，请稍候…';
+      return await waitForDesktop(plan);
+    }
+    const restart = plan.action === 'restart';
+    const connect = plan.action === 'connect';
+    if (!plan.token) throw new Error('请先更新电脑端 MORAI。');
+    detail.textContent = restart ? '应用未开启可用的 CDP。确认后电脑会退出并重新打开该应用，未保存的草稿可能丢失。检测到运行中的任务时会取消重启。' :
+      connect ? '已发现可用的本机 CDP 端口。将重新连接，保留当前窗口和任务。' :
+      '电脑将启动此应用并开启仅本机可访问的 CDP。';
+    actionButton('取消', () => sheet.close());
+    actionButton(restart ? '重启到 CDP 模式' : connect ? '重新连接' : '启动并连接', async () => {
+      if (!current()) return;
+      actions.replaceChildren();
+      detail.textContent = restart ? '正在等待应用退出并重新启动…' : '正在接入桌面，请稍候…';
+      try { await waitForDesktop(await api(path, { token: plan.token, confirm: true })); }
+      catch (error) { fail(error); }
+    }, true);
+  } catch (error) { fail(error); }
+}
+
+byId('desktop-connections').addEventListener('click', desktopConnections);
+byId('composer-cdp').addEventListener('click', () => void recoverDesktop(activeAgent));
+
 byId('composer-reconnect')?.addEventListener('click', () => {
   if (!selected) return;
   if (state?.desktopPrompt) return showDesktopPrompt(selected);
@@ -5429,7 +5548,7 @@ function resetActivation() {
 }
 
 function updateActivation() {
-  if (state?.desktopPrompt) return;
+  if (state?.desktopPrompt || state?.cdpUnavailable) return;
   if (!selected || conversationMode !== 'codex' || !configPage.hidden || desktopModeSync || chatgpt.importing ||
       state?.connection === 'live') return;
   const modeOnly = state?.cdp && activation.connected;
@@ -5530,9 +5649,11 @@ function render(next) {
       const text = stateError || (activation.pending ? `正在连接 ${agentLabel()} 会话…` :
         history ? `已显示历史记录，正在连接 ${agentLabel()}…` : `正在连接 ${agentLabel()}…`);
       byId('composer-connection-text').textContent = text;
+      const canRecover = next.cdpUnavailable && !next.desktopPrompt && recoveryClients().includes(activeAgent);
+      byId('composer-cdp').hidden = !canRecover;
       const retryBtn = byId('composer-reconnect');
       if (retryBtn) {
-        retryBtn.hidden = !next.desktopPrompt && Boolean(activation.pending);
+        retryBtn.hidden = canRecover || !next.desktopPrompt && Boolean(activation.pending);
         retryBtn.textContent = next.desktopPrompt ? '处理弹窗' : '重试';
       }
     }
@@ -6403,6 +6524,7 @@ async function switchAndroidHost(hostId, previousId) {
   customPets = customPets.filter(pet => pet.id === floatingPet.getSkin() && pet.kind === 'live2d');
   floatingPet.setCustomPets(customPets);
   machine = cached?.machine;
+  refreshDownloads?.();
   threads = cached?.threads || [];
   workspaces = cached?.workspaces || [];
   threadsReadAt = 0;

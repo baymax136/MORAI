@@ -209,7 +209,26 @@ function saveBlob(blob, name, report) {
 }
 
 let downloadMachine = () => '';
-export function setDownloadMachine(getId) { downloadMachine = getId; }
+let indicator;
+export function setDownloadMachine(getId, button) {
+  downloadMachine = getId;
+  indicator = button;
+  return refreshDownloads;
+}
+function refreshDownloads() {
+  if (!indicator) return;
+  const active = downloads().rows.filter(item => item.status === '下载中');
+  indicator.hidden = !active.length;
+  if (!active.length) return;
+  const pending = active.some(item => !(item.total > 0));
+  const loaded = active.reduce((sum, item) => sum + Math.min(item.loaded || 0, item.total || 0), 0);
+  const total = active.reduce((sum, item) => sum + (item.total || 0), 0);
+  const percent = pending ? 25 : Math.floor(loaded * 100 / total);
+  indicator.toggleAttribute('data-pending', pending);
+  indicator.querySelector('.usage-value').setAttribute('stroke-dasharray', percent + ' 100');
+  indicator.title = '下载记录与进度 · 正在下载 ' + active.length + ' 项' + (pending ? '' : ' · ' + percent + '%');
+  indicator.setAttribute('aria-label', indicator.title);
+}
 const transfersByMachine = new Map();
 function downloads() {
   const key = 'morai:downloads:' + downloadMachine();
@@ -232,9 +251,11 @@ async function trackDownload(name, url, run, progress) {
   }
   const persist = () => { try { localStorage.setItem(key, JSON.stringify(rows.slice(0, 80))); } catch {} };
   persist();
+  refreshDownloads();
   try {
     const saved = await run((loaded, total, title) => {
       Object.assign(row, { loaded, total, title });
+      refreshDownloads();
       progress?.(loaded, total, title);
     });
     row.status = saved === false ? '已取消' : '已完成';
@@ -243,7 +264,7 @@ async function trackDownload(name, url, run, progress) {
   } catch (error) {
     row.status = '下载失败';
     throw error;
-  } finally { persist(); }
+  } finally { persist(); refreshDownloads(); }
 }
 
 export function showDownloads({ showSheet, api }) {

@@ -45,6 +45,13 @@ test('消息文件先预览，支持 Markdown、源代码、图像、视频、�
     // Two 16x16 red frames, VP8/WebM.
     'clip.webm':Buffer.from('GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwH/////////EU2bdKtNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHLTbuMU6uEElTDZ1OsggEY7AEAAAAAAABoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmpSrXsYMPQkBNgIxMYXZmNjMuMS4xMDJXQYxMYXZmNjMuMS4xMDIWVK5ryK4BAAAAAAAAP9eBAXPFiNIXbfvvDZ/BnIEAIrWcg3VuZIiBAIaFVl9WUDiDgQEj44OEHc1lAOCQsIEQuoEQmoECVbCEVbmBARJUw2fWc3OfY8CAZ8iZRaOHRU5DT0RFUkSHjExhdmY2My4xLjEwMnNzsWPAi2PFiNIXbfvvDZ/BZ8igRaOHRU5DT0RFUkSHk0xhdmM2My4xLjEwMiBsaWJ2cHgfQ7Z12eeBAKO9gQAAgPACAJ0BKhAAEAAARwiFhYiFhIgCAgJ1qgP4A/oCDU0YAP79bvP/45k3MMT/jm3/8WE8DijI//FRAKOVgQH0ALEBAAUQrAAYABhYL/QACAAA','base64')
   };
+  Object.assign(contents, {
+    'project.html': '<!doctype html><link rel="stylesheet" href="style.css"><button onclick="this.textContent=window.value">运行</button><img src="pic.png"><script type="module" src="./app.mjs"></script><script src="https://example.org/preview-cdn.js"></script>',
+    'style.css': 'button { color: rgb(12, 34, 56) }',
+    'app.mjs': 'import {msg} from "./part.mjs"; const data = await fetch("values.json").then(r=>r.json()); window.value = msg + data.n;',
+    'part.mjs': 'export const msg="已完成";',
+    'values.json': '{"n":42}'
+  });
   for(const [name,value] of Object.entries(contents)) writeFileSync(join(dir,name),value);
   const relay=createRelayServer({ accessToken:'preview-fixture', staticDir:'', stunUrls:[], logger:{log(){}} });
   const {port}=await relay.listen({host:'127.0.0.1',port:0});
@@ -58,7 +65,11 @@ test('消息文件先预览，支持 Markdown、源代码、图像、视频、�
   await page.route('**/api/threads/test/file?*',async route=>{
     const params=new URL(route.request().url()).searchParams;
     const name=params.get('path');
-    if(params.has('preview')) return route.fulfill({json:readWorkspaceFilePreview(dir,name)});
+    if(params.has('preview')) {
+      const info = readWorkspaceFilePreview(dir,name);
+      if (name === 'demo.html') delete info.projectHtml; // Legacy host without project metadata.
+      return route.fulfill({json:info});
+    }
     return route.fulfill({body:Buffer.from(contents[name]),contentType:'application/octet-stream'});
   });
   await page.goto('http://127.0.0.1:'+port+'/download.html');
@@ -111,6 +122,25 @@ test('消息文件先预览，支持 Markdown、源代码、图像、视频、�
     await dialog.getByText('关闭').click();
   }
   assert.deepEqual(outbound, []);
+  await page.route('https://example.org/preview-cdn.js', route => route.fulfill({
+    body: 'document.body.dataset.cdn="yes"', contentType: 'text/javascript'
+  }));
+  await page.getByRole('link',{name:'project.html'}).click();
+  const app = dialog.frameLocator('iframe');
+  await app.locator('body[data-cdn=yes]').waitFor();
+  const button = app.getByRole('button');
+  assert.equal(await button.evaluate(el=>getComputedStyle(el).color), 'rgb(12, 34, 56)');
+  assert.equal(await button.evaluate(()=>{try { return !!parent.document; } catch { return false; }}), false);
+  assert.equal(await app.locator('img').evaluate(el=>el.naturalWidth), 192);
+  await button.evaluate(()=> window.value || new Promise(resolve=>{
+    const timer=setInterval(()=>{if(window.value){clearInterval(timer);resolve();}},50);
+    setTimeout(()=>{clearInterval(timer);resolve();},2000);
+  }));
+  await button.click();
+  assert.equal(await button.innerText(), '已完成42');
+  await dialog.getByText('源码', {exact:true}).click();
+  await dialog.locator('.workspace-preview-code code').waitFor();
+  await dialog.getByText('关闭').click();
   await page.getByRole('link',{name:'pages.pdf'}).click();
   await dialog.getByText('1 / 2').waitFor({timeout:8000});
   const canvas = dialog.locator('canvas');
@@ -220,7 +250,17 @@ test('文件抽屉在电脑调宽、在手机调高，并保留高亮、原文�
   assert.equal((await dialog.boundingBox()).width, width);
   await dialog.getByRole('button', { name: '全屏预览' }).click();
   assert.equal((await dialog.boundingBox()).width, 1280);
+  const toolbar = dialog.locator('.workspace-preview-bar');
+  assert.equal(await toolbar.evaluate(el => getComputedStyle(el).position), 'absolute');
+  await dialog.getByRole('button', { name: '收起操作栏' }).click();
+  assert.equal(await toolbar.isVisible(), false);
+  await dialog.getByRole('button', { name: '展开操作栏' }).click();
+  await dialog.getByRole('button', { name: '隐藏操作栏' }).click();
+  assert.equal(await toolbar.isVisible(), false);
+  await page.keyboard.press('Escape');
+  assert.equal(await toolbar.isVisible(), true);
   await dialog.getByRole('button', { name: '还原大小' }).click();
+  assert.equal(await dialog.getByRole('button', { name: '隐藏操作栏' }).count(), 0);
   assert.equal((await dialog.boundingBox()).width, width);
   await page.keyboard.press('Escape');
   await row.waitFor();
@@ -312,7 +352,8 @@ test('对话文件归集、所在目录定位、跨目录多选和下载进度',
   await page.route('**/app.js?*', route => route.abort());
   await page.goto('http://127.0.0.1:' + port + '/?batch-test');
   await page.evaluate(async () => {
-    const { openWorkspaceFilesSheet, downloadWorkspaceLink } = await import('/workspace-files.js');
+    const { openWorkspaceFilesSheet, downloadWorkspaceLink, setDownloadMachine } = await import('/workspace-files.js');
+    setDownloadMachine(() => 'demo', document.getElementById('download-activity'));
     const entry = path => ({ relPath: path, name: path.split('/').at(-1), size: 6, exists: true });
     const api = async path => {
       if (path.includes('preview=1')) {
@@ -354,6 +395,8 @@ test('对话文件归集、所在目录定位、跨目录多选和下载进度',
   await page.locator('.workspace-preview-code').waitFor();
   await click('全屏预览');
   assert.equal((await page.locator('#sheet').boundingBox()).height, 780);
+  await click('隐藏操作栏');
+  await click('显示操作栏');
   await click('还原大小');
   await click('所在文件夹');
   await page.locator('.is-located').waitFor();
@@ -366,6 +409,7 @@ test('对话文件归集、所在目录定位、跨目录多选和下载进度',
   await page.getByRole('checkbox', { name: '选择 二/文件.txt' }).check();
   await click('下载 ZIP（2）');
   await page.getByText(/1\/2.*25%/).waitFor();
+  assert.equal(await page.locator('#download-activity .usage-value').getAttribute('stroke-dasharray'), '25 100');
   await page.evaluate(async () => {
     const { showDownloads } = await import('/workspace-files.js');
     showDownloads({ showSheet: () => {
@@ -378,6 +422,7 @@ test('对话文件归集、所在目录定位、跨目录多选和下载进度',
   const [download] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => window.pending())]);
   assert.equal(download.suggestedFilename(), '工作区文件.zip');
   await page.getByText(/已完成/).waitFor({ timeout: 3000 });
+  assert.equal(await page.locator('#download-activity').isHidden(), true);
   const zip = readFileSync(await download.path());
   assert.equal(zip.readUInt32LE(zip.length - 22), 0x06054b50);
   assert.equal(zip.readUInt16LE(zip.length - 12), 2);

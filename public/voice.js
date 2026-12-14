@@ -1,3 +1,4 @@
+import { focusMicrophone, voiceConstraints } from './voice-focus.js';
 import { localizeError, microphonePermissionMessage } from './error-text.js';
 
 const VAD_INTERVAL_MS = 60;
@@ -230,6 +231,7 @@ function downsampleToInt16(float32, inputRate, targetRate = 16000) {
 
 export function installVoice(button, input, feedback, transcribe, {
   useDictation = () => false,
+  getVoiceFocus = () => 'standard',
   canStream = () => false,
   canCloudRefine = () => false,
   getTriggerMode = () => 'toggle',
@@ -254,6 +256,7 @@ export function installVoice(button, input, feedback, transcribe, {
   let sharedAudioCtx = null;
   let sharedWorkletPromise = null;
   let warmStream = null;
+  let warmGain;
   let warmStreamTimer;
   const toggleParent = button.parentNode || null;
   const toggleNextSibling = button.nextSibling || null;
@@ -547,7 +550,8 @@ export function installVoice(button, input, feedback, transcribe, {
     stream.getTracks().forEach(track => { try { track.stop(); } catch { /* ignore */ } });
   }
 
-  function parkWarmStream(stream) {
+  function parkWarmStream(stream, gain) {
+    warmGain = gain;
     if (!stream) return;
     const live = stream.getAudioTracks?.().some(track => track.readyState === 'live');
     if (!live) return;
@@ -558,7 +562,24 @@ export function installVoice(button, input, feedback, transcribe, {
     warmStreamTimer = setTimeout(releaseWarmStream, WARM_MIC_IDLE_MS);
   }
 
-  async function acquireMicStream(constraints) {
+  async function acquireMicStream(session, autoGain) {
+    const mode = getVoiceFocus();
+    const constraints = voiceConstraints(mode, autoGain);
+    const gain = constraints.audio.autoGainControl;
+    if (warmStream && warmGain !== gain) releaseWarmStream();
+    const raw = await acquireRawStream(constraints);
+    const capture = await focusMicrophone(raw, mode, session.audioCtx);
+    if (active !== session || session.cancelled) {
+      capture.dispose();
+      raw.getTracks().forEach(track => track.stop());
+    } else {
+      session.capture = { raw, gain, dispose: capture.dispose };
+      if (capture.fallback) feedback('当前设备不支持近讲处理，已使用标准降噪。', false);
+    }
+    return capture.stream;
+  }
+
+  async function acquireRawStream(constraints) {
     clearTimeout(warmStreamTimer);
     warmStreamTimer = undefined;
     if (warmStream) {
@@ -592,9 +613,11 @@ export function installVoice(button, input, feedback, transcribe, {
     }
     session.audioCtx = undefined;
     if (session.stream) {
-      const stream = session.stream;
-      session.stream = undefined;
-      if (keepWarm) parkWarmStream(stream);
+      const capture = session.capture;
+      const stream = capture?.raw || session.stream;
+      session.stream = session.capture = undefined;
+      capture?.dispose();
+      if (keepWarm) parkWarmStream(stream, capture?.gain);
       else stream.getTracks().forEach(track => track.stop());
     }
   }
@@ -1008,9 +1031,7 @@ export function installVoice(button, input, feedback, transcribe, {
 
     // Capture audio immediately in parallel with WebSocket handshake so the first syllable is never clipped!
     const [stream, workletReady] = await Promise.all([
-      acquireMicStream({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }
-      }),
+      acquireMicStream(session, true),
       workletPromise
     ]);
     if (active !== session || session.cancelled) {
@@ -1338,9 +1359,7 @@ export function installVoice(button, input, feedback, transcribe, {
         return;
       }
 
-      const stream = await acquireMicStream({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false }
-      });
+      const stream = await acquireMicStream(session, false);
       if (active !== session || session.cancelled) {
         stream.getTracks().forEach(track => track.stop());
         teardownAudio(session);
