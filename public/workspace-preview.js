@@ -3,7 +3,7 @@ import { fetchWorkspaceDownload } from './workspace-download.js';
 
 export function canPreview(name) {
   return /^(?:dockerfile|makefile|readme|license|gemfile|procfile)$/i.test(name) ||
-    /\.(?:txt|md|markdown|log|jsonl?|jsonc|ndjson|xml|html?|[cm]?[jt]sx?|css|scss|less|vue|svelte|py|java|kts?|go|rs|c|h|cpp|cc|hpp|cs|rb|php|sql|dart|swift|gradle|properties|toml|ya?ml|ini|env|conf|cfg|sh|bash|zsh|bat|cmd|ps1|gitignore|dockerignore|editorconfig|pbtxt|diff|patch|r|lua|m|scala|pl|jsx|tex|srt|vtt|csv|tsv|xlsx?|xlsm|xlsb|ods|png|jpe?g|gif|webp|svg|bmp|ico|avif|mp4|webm|m4v|mov|mkv|ogv|mp3|wav|m4a|ogg|flac|aac)$/i.test(name);
+    /\.(?:pdf|docx|pptx|odt|odp|zip|txt|md|markdown|log|jsonl?|jsonc|ndjson|xml|html?|[cm]?[jt]sx?|css|scss|less|vue|svelte|py|java|kts?|go|rs|c|h|cpp|cc|hpp|cs|rb|php|sql|dart|swift|gradle|properties|toml|ya?ml|ini|env|conf|cfg|sh|bash|zsh|bat|cmd|ps1|gitignore|dockerignore|editorconfig|pbtxt|diff|patch|r|lua|m|scala|pl|jsx|tex|srt|vtt|csv|tsv|xlsx?|xlsm|xlsb|ods|png|jpe?g|gif|webp|svg|bmp|ico|avif|mp4|webm|m4v|mov|mkv|ogv|mp3|wav|m4a|ogg|flac|aac)$/i.test(name);
 }
 
 export function setupPreviewDrawer(panel, expand, signal) {
@@ -170,10 +170,11 @@ export function previewScope(box) {
 
 export async function renderPreview(box, data, url, signal, cache, onProgress) {
   const ext = data.name.split('.').pop().toLowerCase();
+  const documentFile = /^(pdf|docx|pptx|odt|odp|zip)$/.test(ext);
   const spreadsheet = /^(xlsx?|xlsm|xlsb|ods)$/.test(ext);
   const video = /^(mp4|webm|m4v|mov|ogv|mkv)$/.test(ext);
   const audio = /^(mp3|wav|m4a|ogg|flac|aac)$/.test(ext);
-  if (spreadsheet || video || audio || data.kind === 'image') {
+  if (documentFile || spreadsheet || video || audio || data.kind === 'image') {
     const media = audio || video;
     const direct = media && !window.__moraiRelay?.active;
     let src = url;
@@ -195,6 +196,11 @@ export async function renderPreview(box, data, url, signal, cache, onProgress) {
       if (signal.aborted) return;
       progress.remove();
       cache(blob);
+      if (documentFile) {
+        const { previewDocument } = await import('./workspace-document.js');
+        if (!signal.aborted) await previewDocument(box, ext, blob, signal);
+        return;
+      }
       if (spreadsheet) {
         const buffer = await blob.arrayBuffer();
         if (!signal.aborted) tablePreview(box, { buffer }, signal);
@@ -225,12 +231,6 @@ export async function renderPreview(box, data, url, signal, cache, onProgress) {
     box.append(pre);
     const language = sourceLanguage(data.name, ext);
     await renderCodeBlock(pre, { source: data.text, language, file: true, wrap: !language || box.clientWidth < 540 });
-  } else if (data.kind === 'pdf' && !window.__moraiRelay?.active) {
-    const link = element('a', '在新标签页打开 PDF', 'action-button');
-    link.href = url;
-    link.target = '_blank';
-    link.rel = 'noopener';
-    box.append(link);
   } else {
     box.append(element('p', '此格式暂不支持预览，请下载原文件。', 'subtext'));
   }

@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { zipSync, strToU8 } from 'fflate';
 import XLSX from '@e965/xlsx';
 import { createRelayServer } from '../relay-server/server.mjs';
 import { readWorkspaceFilePreview } from '../lib/workspace-files.mjs';
@@ -20,7 +21,19 @@ test('消息文件先预览，支持 Markdown、源代码、图像、视频、�
   XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([['产品','数量'],['茶叶',42]]), '清单');
   XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([['第二页']]), '备注');
   const xlsx = XLSX.write(book, { type: 'buffer', bookType: 'xlsx' });
+  const archive = (path, xml) => Buffer.from(zipSync({ [path]: strToU8(xml) }));
+  const pdf = '%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n' +
+    '2 0 obj << /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] /MediaBox [0 0 200 300] >> endobj\n' +
+    '3 0 obj << /Type /Page /Parent 2 0 R /Contents 5 0 R >> endobj\n' +
+    '4 0 obj << /Type /Page /Parent 2 0 R >> endobj\n' +
+    '5 0 obj << /Length 21 >> stream\n0 0 200 300 re f\nendstream\nendobj\ntrailer << /Root 1 0 R /Size 6 >>\n%%EOF';
   const contents = {
+    'pages.pdf':pdf, 'bad.pdf':'not a pdf',
+    'word.docx':archive('word/document.xml','<w:p xmlns:w="word"><w:r><w:t>文档正文</w:t></w:r></w:p>'),
+    'slides.pptx':archive('ppt/slides/slide1.xml','<p><t>幻灯片</t></p>'),
+    'note.odt':archive('content.xml','<doc><p>开放文档</p></doc>'),
+    'deck.odp':archive('content.xml','<page><p>演示文档</p></page>'),
+    'list.zip':archive('清单/示例.txt','hello'),
     'note.md':'# 示例标题', 'code.ts':'let value = "<script>bad()</script>";',
     'Dockerfile': 'FROM node:22\nRUN echo "hello"', 'run.ps1': 'Write-Output "hello"',
     'config.json': '{"enabled":true}', 'big.txt': 'text\n'.repeat(5100),
@@ -68,7 +81,19 @@ test('消息文件先预览，支持 Markdown、源代码、图像、视频、�
     }
   },Object.keys(contents));
   const dialog=page.getByRole('dialog');
-  for(const [name,text] of [['note.md','示例标题'],['code.ts',contents['code.ts']],['table.csv','甲,乙'],['list.xlsx','茶叶'],['pic.png','']]) {
+  await page.getByRole('link',{name:'pages.pdf'}).click();
+  await dialog.getByText('1 / 2').waitFor({timeout:8000});
+  const canvas = dialog.locator('canvas');
+  assert.equal(await canvas.evaluate(c=>c.getContext('2d').getImageData(5,5,1,1).data[0]),0);
+  await dialog.getByText('下一页').click();
+  await dialog.getByText('2 / 2').waitFor();
+  assert.equal(await canvas.evaluate(c=>c.getContext('2d').getImageData(5,5,1,1).data[0]),255);
+  await dialog.getByText('放大').click();
+  await page.waitForFunction(()=>document.querySelector('dialog canvas')?.style.width==='150%');
+  await dialog.getByText('关闭').click();
+  for(const [name,text] of [['bad.pdf','无法读取此文件的内容，请下载后查看。'],
+    ['word.docx','文档正文'],['slides.pptx','幻灯片'],['note.odt','开放文档'],
+    ['deck.odp','演示文档'],['list.zip','清单/示例.txt'],['note.md','示例标题'],['code.ts',contents['code.ts']],['table.csv','甲,乙'],['list.xlsx','茶叶'],['pic.png','']]) {
     await page.getByRole('link',{name}).click();
     if(text) await dialog.getByText(text,{exact:true}).first().waitFor();
     else await page.waitForFunction(()=>document.querySelector('dialog img')?.naturalWidth===192);

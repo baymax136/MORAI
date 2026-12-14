@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { WebSocket, WebSocketServer } from 'ws';
 import { highlightAssets } from '../lib/highlight-assets.mjs';
+import { previewAssets } from '../lib/preview-assets.mjs';
 import {
   computeKeyFingerprint,
   computeRelayHostAuthProof,
@@ -192,6 +193,7 @@ function loadStaticAssets(staticDir) {
     addEntry('/relay-origins.mjs', join(REPO_ROOT, 'lib', 'relay-origins.mjs'), 'text/javascript; charset=utf-8');
     addEntry('/relay-client.mjs', join(REPO_ROOT, 'lib', 'relay-client.mjs'), 'text/javascript; charset=utf-8');
 
+    for (const [route, body, type] of previewAssets()) map.set(route, { type, body, gzip: gzipSync(body) });
     const vendorMap = [
       ['/vendor/xlsx.js', join(REPO_ROOT, 'node_modules', '@e965', 'xlsx', 'dist', 'xlsx.full.min.js')],
       ['/vendor/marked.js', join(REPO_ROOT, 'node_modules', 'marked', 'lib', 'marked.esm.js')],

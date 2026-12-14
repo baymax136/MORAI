@@ -17,6 +17,7 @@ import { appendDesktopMessages, approvalDecision, commandDetail, hasUserMessage,
 import { chatFollowUpContext, followUpContext, generateFollowUps, localFollowUps } from './lib/follow-up.mjs';
 import { remainingQuota } from './lib/rate-limits.mjs';
 import { highlightAssets } from './lib/highlight-assets.mjs';
+import { previewAssets } from './lib/preview-assets.mjs';
 import { replyItemPage, toolMedia } from './lib/reply-content.mjs';
 import { bridgeConfig, hasLocalIpv6, loadConfig, managementGrant, managementSession, writeConfig } from './lib/bridge-config.mjs';
 import { webAccess, longSession, matchesCode, pairingLink, sessionCookie } from './lib/web-access.mjs';
@@ -638,6 +639,7 @@ const staticFiles = new Map([
   ['/task-complete.mp3', './assets/酱酱.mp3', 'audio/mpeg'],
   ['/notifications.js', './public/notifications.js', 'text/javascript'],
   ['/workspace-files.js', './public/workspace-files.js', 'text/javascript'],
+  ['/workspace-document.js', './public/workspace-document.js', 'text/javascript'],
   ['/workspace-preview.js', './public/workspace-preview.js', 'text/javascript'],
   ['/sheet-worker.js', './public/sheet-worker.js', 'text/javascript'],
   ['/vendor/xlsx.js', './node_modules/@e965/xlsx/dist/xlsx.full.min.js', 'text/javascript'],
@@ -674,6 +676,7 @@ const staticFiles = new Map([
   const body = readFileSync(new URL(source, import.meta.url));
   return [path, { type: type.startsWith('text/') ? `${type}; charset=utf-8` : type, body, gzip: gzipSync(body) }];
 }));
+for (const [route, body, type] of previewAssets()) staticFiles.set(route, { type, body, gzip: gzipSync(body) });
 staticFiles.set('/vendor/l2d.js', {
   type: 'text/javascript; charset=utf-8',
   body: l2dVendor.moduleBytes,

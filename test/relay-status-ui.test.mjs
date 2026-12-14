@@ -128,6 +128,7 @@ test('touch drag folds the relay badge at the edge and it can be reopened and re
   assert.equal(await page.locator('#morai-relay-panel').isVisible(), false);
   await page.reload();
   await handle.tap();
+  await page.getByText(/贴边隐藏/).waitFor();
   const panel = await page.locator('#morai-relay-panel').boundingBox();
   assert.ok(panel.x >= 0 && panel.x + panel.width <= mobile.viewport.width);
   await page.getByRole('button', { name: '移回会话底部' }).tap();

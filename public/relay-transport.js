@@ -786,7 +786,8 @@ export function installRelayStatusUi(controller) {
     test.addEventListener('click', () => void controller.testLatency());
     auto.addEventListener('click', () => controller.setAutomatic(!controller.automatic));
   }
-  panel.append(heading, errorMessage, kv, nodes, actions);
+  const hint = make('p', 'subtext', '拖动公网角标到屏幕边缘即可贴边隐藏，轻点边缘的色条可展开。');
+  panel.append(heading, errorMessage, kv, nodes, hint, actions);
   document.body.append(panel);
 
   const edges = ['left', 'right', 'top', 'bottom'];

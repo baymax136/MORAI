@@ -644,7 +644,7 @@ test('desktop subagent sheet preserves unread status until a phone opens the par
   assert.equal(new URL(desktop.url()).searchParams.get('thread'), 'current');
 });
 
-test('follow-ups sit immediately after details in the same toolbar across agents and fill only the active composer', { skip: !chrome }, async t => {
+test('follow-ups sit immediately before MCP in the same toolbar across agents and fill only the active composer', { skip: !chrome }, async t => {
   const id = '11111111-2222-3333-4444-555555555551';
   const agents = ['codex', 'codex-extra', 'kimi', 'antigravity'].map(id => ({
     id, client: id.split('-')[0], label: id, capabilities: { followUps: true }
@@ -694,10 +694,10 @@ test('follow-ups sit immediately after details in the same toolbar across agents
     await button.waitFor();
     for (const width of [1280, 375]) {
       await page.setViewportSize({ width, height: 780 });
-      const neighbor = page.locator(chat ? '#chatgpt-new-chip' : '#overview-trigger');
+      const neighbor = page.locator(chat ? '#chatgpt-new-chip' : await page.locator('#mcp-trigger').isVisible() ? '#mcp-trigger' : '#overview-trigger');
       assert.equal(await button.evaluate(el => el.parentElement.classList.contains('quick-tools')), true);
-      if (!chat) assert.equal(await button.evaluate(el => el.previousElementSibling.id), 'overview-trigger');
-      const [a, b] = await Promise.all((chat ? [button, neighbor] : [neighbor, button]).map(el => el.boundingBox()));
+      if (!chat) assert.equal(await button.evaluate(el => el.nextElementSibling.id), 'mcp-trigger');
+      const [a, b] = await Promise.all([button, neighbor].map(el => el.boundingBox()));
       assert.ok(a && b, agent + ' at ' + width);
       assert.equal(a.y, b.y);
       assert.ok(a.x + a.width <= b.x);

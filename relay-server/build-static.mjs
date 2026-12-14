@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadL2dVendorAssets } from '../lib/pet-store.mjs';
 import { highlightAssets } from '../lib/highlight-assets.mjs';
+import { previewAssets } from '../lib/preview-assets.mjs';
 
 const HERE = resolve(fileURLToPath(new URL('.', import.meta.url)));
 const REPO_ROOT = resolve(HERE, '..');
@@ -35,6 +36,7 @@ cpSync(join(REPO_ROOT, 'lib', 'relay-origins.mjs'), join(OUT_DIR, 'relay-origins
 cpSync(join(REPO_ROOT, 'lib', 'relay-client.mjs'), join(OUT_DIR, 'relay-client.mjs'));
 
 // 3. Copy browser vendor dependencies
+for (const [route, body] of previewAssets()) writeFileSync(join(OUT_DIR, route), body);
 const vendorFiles = [
   [join(REPO_ROOT, 'node_modules', '@e965', 'xlsx', 'dist', 'xlsx.full.min.js'), join(OUT_DIR, 'vendor', 'xlsx.js')],
   [join(REPO_ROOT, 'node_modules', 'marked', 'lib', 'marked.esm.js'), join(OUT_DIR, 'vendor', 'marked.js')],

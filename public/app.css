@@ -1434,6 +1434,11 @@ dialog:has(.workspace-file-preview[data-edge=bottom]:not([hidden])) { border-rad
 .workspace-preview-content :is(video,audio) { width: 100%; }
 .workspace-preview-content video { background: #111; }
 .workspace-preview-image { display: block; margin: auto; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 8px; }
+.pdf-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding-bottom: 8px; font-size: 13px; }
+.pdf-controls .action-button { padding: 6px 9px; font-size: 13px; }
+.pdf-page { overflow: auto; flex: 1; min-height: 0; }
+.pdf-page canvas { display: block; max-width: none; height: auto; }
+.document-text { white-space: pre-wrap; line-height: 1.7; }
 .workspace-preview-md { overflow: auto; padding: 4px 8px; }
 .workspace-sheet-picker { max-width: 100%; margin-bottom: 8px; align-self: flex-start; }
 .workspace-sheet-scroll { overflow: auto; border: 1px solid var(--thin-line); border-radius: 10px; }
