@@ -9,10 +9,10 @@
   <link rel="icon" type="image/svg+xml" href="/morai-icon.svg">
   <link rel="apple-touch-icon" href="/morai-icon-192.png">
   <title>MORAI · 用手机继续桌面 AI 会话</title>
-  <link rel="stylesheet" href="/app.css?v=toolbar-2">
+  <link rel="stylesheet" href="/app.css?v=tts-list-1">
   <link rel="stylesheet" href="/configuration.css?v=config-safe-area-1">
   <link rel="stylesheet" href="/landing.css?v=pwa-colors-1">
-  <script src="/app.js?v=toolbar-2" type="module"></script>
+  <script src="/app.js?v=tts-list-1" type="module"></script>
 </head>
 <body>
   <main class="shell">
@@ -132,6 +132,7 @@
                 <span>自动朗读回复</span>
                 <input id="quick-auto-speak" type="checkbox">
               </label>
+              <button id="quick-tts-list" type="button" class="settings-menu-item" aria-haspopup="dialog"><span data-icon="playlist"></span><span>朗读列表</span></button>
               <label class="settings-quick-toggle">
                 <span>任务提示音</span>
                 <input id="quick-notify-sound" type="checkbox">

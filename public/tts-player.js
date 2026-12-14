@@ -278,7 +278,7 @@ export function hasAndroidTts() {
   return typeof globalThis.moraiNativeTts?.postMessage === 'function';
 }
 
-function requestAndroidSpeech(text, speed, { signal, prompt }) {
+function requestAndroidSpeech(text, speed, { signal, prompt, onRange }) {
   const bridge = globalThis.moraiNativeTts;
   const id = `${Date.now()}-${++nextAndroidSpeechId}`;
   return new Promise((resolve, reject) => {
@@ -296,6 +296,10 @@ function requestAndroidSpeech(text, speed, { signal, prompt }) {
       let reply;
       try { reply = JSON.parse(event.data); } catch { return; }
       if (reply?.id !== id) return;
+      if (reply.result === 'range') {
+        if (Number.isInteger(reply.start) && reply.start >= 0 && reply.start < text.length) onRange?.(reply.start);
+        return;
+      }
       cleanup();
       if (reply.result === 'done') resolve();
       else if (reply.result === 'cancelled') reject(new DOMException('朗读已取消。', 'AbortError'));
@@ -309,7 +313,7 @@ function requestAndroidSpeech(text, speed, { signal, prompt }) {
     bridge.addEventListener('message', receive);
     signal?.addEventListener('abort', abort, { once: true });
     try {
-      bridge.postMessage(JSON.stringify({ action: 'speak', id, text, speed, prompt }));
+      bridge.postMessage(JSON.stringify({ action: 'speak', id, text, speed, prompt, reportRange: Boolean(onRange) }));
     } catch (error) {
       cleanup();
       reject(error);
@@ -317,14 +321,14 @@ function requestAndroidSpeech(text, speed, { signal, prompt }) {
   });
 }
 
-export async function speakAndroidText(text, speed, { signal, prompt = true } = {}) {
+export async function speakAndroidText(text, speed, { signal, prompt = true, onRange } = {}) {
   // Keep unpunctuated text within Android's per-utterance limit without splitting surrogate pairs.
   for (let start = 0; start < text.length;) {
     if (signal?.aborted) throw signal.reason;
     let end = Math.min(start + 220, text.length);
     if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end--;
     const chunk = text.slice(start, end).trim();
-    if (chunk) await requestAndroidSpeech(chunk, speed, { signal, prompt });
+    if (chunk) await requestAndroidSpeech(chunk, speed, { signal, prompt, onRange: onRange && (index => onRange(start + index)) });
     start = end;
   }
 }
@@ -401,48 +405,35 @@ export function createTtsPlayer({
   fetchAudio,
   onError
 } = {}) {
-  let activeId = null;
-  let activeController = null;
-  let activeAudio = null;
+  // The cursor separates the replayable history from the active and pending replies.
+  const entries = [];
+  const listeners = new Set();
+  let cursor = 0;
+  let itemSeq = 0;
+  let activeController;
+  let activeAudio;
+  let activeObjectUrl;
+  let resolveActivePlayback;
   let sharedAudio;
   let context;
+  let browserSpeech;
+  let nativeSpeech = false;
+  let pauseGate;
   const media = backgroundPlayback && globalThis.navigator?.mediaSession;
   let mediaActive = false;
-  let resumePending;
 
   function setPlaybackState(state) {
     if (!media) return;
     try { media.playbackState = state; } catch { /* Optional browser integration. */ }
   }
 
-  function startMediaSession(mode) {
+  function startMediaSession() {
     if (!media) return;
     mediaActive = true;
-    const actions = {
-      stop,
-      pause() {
-        if (resumePending || !mediaActive) return;
-        activeAudio?.pause();
-        if (context) void context.suspend().catch(() => {});
-        if (mode === 'browser') window.speechSynthesis?.pause();
-        resumePending = { resolve: null };
-        setPlaybackState('paused');
-      },
-      play() {
-        if (!resumePending || !mediaActive) return;
-        const { resolve } = resumePending;
-        resumePending = null;
-        if (context) void context.resume().catch(() => {});
-        if (resolve) resolve();
-        else if (activeAudio && !activeAudio.ended) void activeAudio.play().catch(() => stop());
-        if (mode === 'browser') window.speechSynthesis?.resume();
-        setPlaybackState('playing');
-      }
-    };
-    for (const [name, handler] of Object.entries(actions)) {
+    for (const [name, handler] of Object.entries({ stop, pause, play: resume })) {
       try { media.setActionHandler(name, handler); } catch { /* Unsupported action. */ }
     }
-    setPlaybackState('playing');
+    setPlaybackState(pauseGate ? 'paused' : 'playing');
   }
 
   function endMediaSession() {
@@ -452,24 +443,57 @@ export function createTtsPlayer({
     }
     if (!mediaActive) return;
     mediaActive = false;
-    resumePending?.resolve?.();
-    resumePending = null;
     for (const name of ['play', 'pause', 'stop']) {
       try { media.setActionHandler(name, null); } catch { /* Unsupported action. */ }
     }
     setPlaybackState('none');
   }
-  let activeObjectUrl = null;
-  let resolveActivePlayback = null;
-  let itemSeq = 0;
-  let draining = false;
-  const queue = [];
-  const listeners = new Set();
 
   function notify() {
+    const queued = queuedIds();
     for (const fn of listeners) {
-      try { fn(activeId, queue.map(entry => entry.id)); } catch { /* ignore */ }
+      try { fn(entries[cursor]?.id ?? null, queued); } catch { /* ignore */ }
     }
+  }
+
+  function pause() {
+    if (!entries[cursor] || pauseGate) return false;
+    // Android has no pause primitive. Cancel only this utterance, retaining its last spoken range.
+    const restart = nativeSpeech;
+    if (restart) abortCurrentItem();
+    let release;
+    const wait = new Promise(resolve => { release = resolve; });
+    pauseGate = { wait, release, restart };
+    activeAudio?.pause();
+    if (context) void context.suspend().catch(() => {});
+    browserSpeech?.pause();
+    if (restart) startMediaSession();
+    else setPlaybackState('paused');
+    notify();
+    return true;
+  }
+
+  function resume() {
+    if (!pauseGate) return false;
+    const { restart, release } = pauseGate;
+    pauseGate = undefined;
+    release();
+    if (restart) {
+      startCurrent();
+    } else {
+      if (context) void context.resume().catch(() => {});
+      const audio = activeAudio;
+      const seq = itemSeq;
+      if (audio && !audio.ended) void audio.play()?.catch(error => {
+        if (seq !== itemSeq || pauseGate || activeAudio !== audio || !audio.paused) return;
+        pause();
+        onError?.(error.message || '音频播放失败，请检查设备音量或浏览器权限。');
+      });
+      browserSpeech?.resume();
+      setPlaybackState('playing');
+      notify();
+    }
+    return true;
   }
 
   function cleanupAudio() {
@@ -487,43 +511,69 @@ export function createTtsPlayer({
 
   function abortCurrentItem() {
     itemSeq++;
+    pauseGate?.release();
+    pauseGate = undefined;
     endMediaSession();
     const cancelPlayback = resolveActivePlayback;
     resolveActivePlayback = null;
-    if (activeController) {
-      try { activeController.abort(); } catch { /* ignore */ }
-      activeController = null;
-    }
-    cleanupAudio();
-    if (typeof window !== 'undefined' && window.speechSynthesis) {
-      try { window.speechSynthesis.cancel(); } catch { /* ignore */ }
-    }
+    activeController?.abort();
+    activeController = null;
+    nativeSpeech = false;
+    browserSpeech = undefined;
     cancelPlayback?.();
+    cleanupAudio();
   }
 
   function stop() {
-    const hadWork = activeId !== null || queue.length > 0 || draining;
-    while (queue.length) {
-      const pending = queue.shift();
-      pending.resolve(false);
-    }
-    activeId = null;
+    if (!entries.length) return;
     abortCurrentItem();
-    if (hadWork) notify();
+    for (const entry of entries) entry.resolve(false);
+    entries.length = cursor = 0;
+    notify();
   }
 
   function skipActive() {
-    if (activeId === null) return false;
-    abortCurrentItem();
-    return true;
+    if (!entries[cursor]) return false;
+    return remove(entries[cursor].id);
   }
 
   function remove(id) {
-    const index = queue.findIndex(entry => entry.id === id);
+    const index = entries.findIndex(entry => entry.id === id);
     if (index === -1) return false;
-    const [removed] = queue.splice(index, 1);
+    const wasPaused = Boolean(pauseGate);
+    const current = index === cursor;
+    if (current) abortCurrentItem();
+    const [removed] = entries.splice(index, 1);
     removed.resolve(false);
-    notify();
+    if (index < cursor) cursor--;
+    if (current && entries[cursor]) {
+      if (wasPaused) {
+        // Removing an item while paused must not start its successor automatically.
+        pauseGate = { restart: true, release() {} };
+        startMediaSession();
+        notify();
+      } else startCurrent();
+    } else notify();
+    return true;
+  }
+
+  function playFrom(id) {
+    const index = entries.findIndex(entry => entry.id === id);
+    if (index < 0) return false;
+    if (index === cursor && pauseGate) return resume();
+    abortCurrentItem();
+    const previous = entries[cursor];
+    if (previous) previous.chunk = previous.offset = 0;
+    // Selecting a later reply skips earlier ones without losing their place in the list.
+    for (let i = cursor; i < index; i++) {
+      entries[i].status = 'skipped';
+      entries[i].resolve(false);
+    }
+    cursor = index;
+    const entry = entries[cursor];
+    entry.auto = false;
+    entry.chunk = entry.offset = 0;
+    startCurrent();
     return true;
   }
 
@@ -572,10 +622,13 @@ export function createTtsPlayer({
     try {
       buffer = await ctx.decodeAudioData(await blob.arrayBuffer());
     } catch {
+      while (pauseGate && seq === itemSeq) await pauseGate.wait;
       return playBlob(blob, seq);
     }
     if (seq !== itemSeq) return;
-    if (ctx.state === 'suspended' && !resumePending) return playBlob(blob, seq);
+    while (pauseGate && seq === itemSeq) await pauseGate.wait;
+    if (seq !== itemSeq) return;
+    if (ctx.state === 'suspended') return playBlob(blob, seq);
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     source.connect(ctx.destination);
@@ -625,92 +678,126 @@ export function createTtsPlayer({
       audio.addEventListener('error', failed, { once: true });
       const promise = audio.play();
       if (promise && typeof promise.catch === 'function') {
-        promise.catch(err => done(err));
+        promise.catch(err => {
+          // A pending play can reject after a rapid pause and resume.
+          if (err.name === 'AbortError' && (pauseGate || !audio.paused)) return;
+          done(err);
+        });
       }
     });
   }
 
   function speakBrowserChunks(chunks, speed, seq) {
     return new Promise((resolve, reject) => {
-      if (typeof window === 'undefined' || !window.speechSynthesis) {
+      const synth = globalThis.window?.speechSynthesis;
+      if (!synth) {
         reject(new Error('当前浏览器不支持内置语音朗读。'));
         return;
       }
       let settled = false;
       let watchdog;
-      const finish = err => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(watchdog);
-        if (resolveActivePlayback === cancel) resolveActivePlayback = null;
-        if (err && seq === itemSeq) reject(err);
-        else resolve();
-      };
-      const cancel = () => finish();
-      resolveActivePlayback = cancel;
-      window.speechSynthesis.cancel();
+      let utter;
       let idx = 0;
       let successes = 0;
-      const voices = window.speechSynthesis.getVoices?.() ?? [];
+      const voices = synth.getVoices?.() ?? [];
       const zhVoice = voices.find(v => /^zh[-_]?cn/i.test(v.lang)) || voices.find(v => /^zh/i.test(v.lang)) || null;
+      function detach() {
+        clearTimeout(watchdog);
+        if (utter) utter.onend = utter.onerror = null;
+        utter = undefined;
+      }
+      function finish(err) {
+        if (settled) return;
+        settled = true;
+        detach();
+        if (resolveActivePlayback === cancel) {
+          resolveActivePlayback = null;
+          browserSpeech = undefined;
+        }
+        if (err && seq === itemSeq) reject(err);
+        else resolve();
+      }
+      function cancel() {
+        finish();
+        try {
+          synth.cancel();
+          if (synth.paused) synth.resume();
+        } catch { /* The speech service may already be gone. */ }
+      }
+      function watch() {
+        watchdog = setTimeout(() => {
+          detach();
+          synth.cancel();
+          next();
+        }, Math.max(20000, chunks[idx - 1].length * 600 / speed));
+      }
       function next() {
-        if (settled || seq !== itemSeq || idx >= chunks.length) return finish();
-        const utter = new SpeechSynthesisUtterance(chunks[idx++]);
+        if (settled || seq !== itemSeq) return finish();
+        if (pauseGate) return;
+        if (idx >= chunks.length) return finish();
+        utter = new SpeechSynthesisUtterance(chunks[idx++]);
         utter.lang = 'zh-CN';
         utter.rate = speed;
         if (zhVoice) utter.voice = zhVoice;
-        const detach = () => {
-          clearTimeout(watchdog);
-          utter.onend = utter.onerror = null;
-        };
         utter.onend = () => { detach(); successes++; next(); };
         utter.onerror = event => {
           detach();
+          // Some mobile browsers interrupt the utterance instead of retaining it.
+          if (pauseGate && seq === itemSeq) { idx--; return; }
           if (seq !== itemSeq || event?.error === 'canceled' || event?.error === 'interrupted') return finish();
           if (!successes && idx >= chunks.length) finish(new Error('浏览器语音朗读失败。'));
           else next();
         };
-        watchdog = setTimeout(() => {
-          detach();
-          window.speechSynthesis.cancel();
-          next();
-        }, Math.max(20000, chunks[idx - 1].length * 600 / speed));
-        window.speechSynthesis.speak(utter);
+        watch();
+        synth.speak(utter);
       }
+      resolveActivePlayback = cancel;
+      browserSpeech = {
+        pause() { clearTimeout(watchdog); synth.pause(); },
+        resume() {
+          if (utter) watch();
+          synth.resume();
+          if (!utter) next();
+        }
+      };
+      synth.cancel();
+      if (synth.paused) synth.resume();
       next();
     });
   }
 
-  async function playSingleItem(entry) {
+  async function playSingleItem(entry, seq, signal) {
     const mode = getMode?.() || 'browser';
     if (mode === 'off') {
       onError?.('语音输出已关闭，请在配置中心 → 语音输出开启。');
       return false;
     }
-    const seq = ++itemSeq;
-    activeId = entry.id;
-    activeController = new AbortController();
-    notify();
-
     const speed = Number.isFinite(Number(getSpeed?.())) ? Number(getSpeed()) : 1.05;
     try {
       if (entry.auto && canPlayAuto) {
         const allowed = await canPlayAuto();
         if (!allowed || seq !== itemSeq) return false;
       }
-      startMediaSession(mode);
+      while (pauseGate && !signal.aborted) await pauseGate.wait;
+      if (signal.aborted) return false;
       if (mode === 'browser') {
         if (hasAndroidTts()) {
-          const signal = activeController.signal;
+          nativeSpeech = true;
           let played = false;
-          for (const chunk of entry.chunks) {
-            if (signal.aborted || seq !== itemSeq) return false;
+          while (entry.chunk < entry.chunks.length) {
+            const offset = entry.offset;
+            const chunk = entry.chunks[entry.chunk].slice(offset);
             try {
-              await speakAndroidText(chunk, speed, { signal, prompt: !entry.auto });
+              await speakAndroidText(chunk, speed, { signal, prompt: !entry.auto,
+                onRange: start => { if (!signal.aborted) entry.offset = offset + start; } });
               played = true;
             } catch (error) {
-              if (signal.aborted || error.name === 'AbortError' || entry.chunks.length === 1) throw error;
+              if (!signal.aborted && error.name === 'AbortError') pause();
+              if (signal.aborted || entry.chunks.length === 1) throw error;
             }
+            if (signal.aborted) return false;
+            entry.offset = 0;
+            entry.chunk++;
           }
           if (!played) throw new Error('没有可朗读的内容。');
         } else {
@@ -722,7 +809,7 @@ export function createTtsPlayer({
         }
         // Sentence-by-sentence prefetch pipeline: fetch chunk i+1 while playing chunk i.
         let played = false, lastError;
-        let nextPromise = requestChunk(entry.chunks[0], speed, activeController.signal, { auto: entry.auto });
+        let nextPromise = requestChunk(entry.chunks[0], speed, signal, { auto: entry.auto });
         for (let i = 0; i < entry.chunks.length; i++) {
           if (seq !== itemSeq) return false;
           let blob;
@@ -733,11 +820,11 @@ export function createTtsPlayer({
           }
           if (seq !== itemSeq) return false;
           if (i + 1 < entry.chunks.length) {
-            nextPromise = requestChunk(entry.chunks[i + 1], speed, activeController.signal, { auto: entry.auto });
-            // Attach noop rejection handler so aborting current item never causes unhandled rejection.
+            nextPromise = requestChunk(entry.chunks[i + 1], speed, signal, { auto: entry.auto });
             nextPromise.catch(() => {});
           }
-          if (resumePending) await new Promise(resolve => { resumePending.resolve = resolve; });
+          while (pauseGate && !signal.aborted) await pauseGate.wait;
+          if (signal.aborted) return false;
           if (!blob) continue;
           try { await playDesktopChunk(blob, seq); played = true; }
           catch (error) {
@@ -754,34 +841,39 @@ export function createTtsPlayer({
         onError?.(error?.message || '语音播报失败。');
       }
       return false;
-    } finally {
-      if (seq === itemSeq) {
-        endMediaSession();
-        activeController = null;
-        cleanupAudio();
-      }
     }
   }
 
-  async function drainQueue() {
-    if (draining) return;
-    draining = true;
-    try {
-      while (queue.length > 0) {
-        const nextEntry = queue.shift();
-        const completed = await playSingleItem(nextEntry);
-        nextEntry.resolve(completed);
-      }
-    } finally {
-      draining = false;
-      activeId = null;
-      activeController = null;
+  function startCurrent() {
+    // Keep a bounded recent history without ever evicting an unplayed reply.
+    if (cursor > 50) {
+      entries.splice(0, cursor - 50);
+      cursor = 50;
+    }
+    const entry = entries[cursor];
+    if (!entry) { notify(); return; }
+    const seq = ++itemSeq;
+    activeController = new AbortController();
+    startMediaSession();
+    notify();
+    if (seq !== itemSeq) return;
+    void playSingleItem(entry, seq, activeController.signal).then(async completed => {
+      if (seq !== itemSeq) return;
+      while (pauseGate && seq === itemSeq) await pauseGate.wait;
+      if (seq !== itemSeq) return;
+      endMediaSession();
       cleanupAudio();
-      notify();
-    }
+      activeController = null;
+      nativeSpeech = false;
+      entry.chunk = entry.offset = 0;
+      entry.status = completed ? 'played' : 'skipped';
+      entry.resolve(completed);
+      cursor++;
+      startCurrent();
+    });
   }
 
-  function enqueue(id, rawText, { auto = false } = {}) {
+  function enqueue(id, rawText, { auto = false, origin } = {}) {
     const mode = getMode?.() || 'browser';
     if (mode === 'off') {
       if (!auto) onError?.('语音输出已关闭，请在配置中心 → 语音输出开启。');
@@ -792,52 +884,65 @@ export function createTtsPlayer({
       if (!auto) onError?.('这条消息没有可供朗读的正文内容。');
       return Promise.resolve(false);
     }
-    // Avoid duplicating or interrupting if this message is already playing or queued.
-    if (activeId === id || queue.some(entry => entry.id === id)) {
-      return Promise.resolve(true);
+    const previous = entries.findIndex(entry => entry.id === id);
+    if (previous >= cursor) return Promise.resolve(true);
+    if (previous >= 0) {
+      entries.splice(previous, 1);
+      cursor--;
     }
     let resolve;
     const done = new Promise(r => { resolve = r; });
-    queue.push({ id, text: rawText, chunks, auto: Boolean(auto), resolve });
-    notify();
-    void drainQueue();
+    entries.push({ id, chunks, auto: Boolean(auto), resolve, origin, chunk: 0, offset: 0,
+      preview: chunks[0].slice(0, 90) });
+    if (entries.length === cursor + 1) startCurrent();
+    else notify();
     return done;
   }
 
-  function play(id, rawText, options) {
-    return enqueue(id, rawText, options);
-  }
-
   function queuePosition(id) {
-    const index = queue.findIndex(entry => entry.id === id);
-    return index === -1 ? 0 : index + 1;
+    const index = entries.findIndex(entry => entry.id === id);
+    return Math.max(0, index - cursor);
   }
 
-  function toggle(id, text) {
-    if (activeId === id) {
+  function queuedIds() {
+    return entries.slice(cursor + 1).map(entry => entry.id);
+  }
+
+  function toggle(id, text, options) {
+    if (entries[cursor]?.id === id && entries[cursor]) {
+      if (pauseGate) return resume();
       skipActive();
       return false;
     }
-    if (remove(id)) {
+    if (queuePosition(id)) {
+      remove(id);
       return false;
     }
-    void enqueue(id, text);
+    void enqueue(id, text, options);
     return true;
   }
 
   return {
     enqueue,
-    play,
+    play: enqueue,
+    playFrom,
+    pause,
+    resume,
+    isPaused: () => Boolean(pauseGate),
+    playlist: () => entries.map(({ id, origin, preview, status }, index) => ({
+      id, origin, preview,
+      status: index < cursor ? status : index > cursor ? 'queued' : pauseGate ? 'paused' : 'playing'
+    })),
     stop,
     skipActive,
     remove,
     toggle,
-    activeId: () => activeId,
-    isPlaying: id => activeId !== null && activeId === id,
+    activeId: () => entries[cursor]?.id ?? null,
+    isPlaying: id => Boolean(entries[cursor]) && entries[cursor].id === id,
     isQueued: id => queuePosition(id) > 0,
     queuePosition,
-    queuedIds: () => queue.map(entry => entry.id),
-    queueLength: () => queue.length,
+    queuedIds,
+    queueLength: () => Math.max(0, entries.length - cursor - 1),
     subscribe(fn) {
       listeners.add(fn);
       return () => listeners.delete(fn);

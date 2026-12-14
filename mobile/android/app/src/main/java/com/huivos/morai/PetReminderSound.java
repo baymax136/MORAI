@@ -46,13 +46,50 @@ final class PetReminderSound {
             pool.load(context, R.raw.pet_reminder_drop, 1), pool.load(context, R.raw.pet_reminder_morning, 1)};
     }
 
-    void playEvent(String event, int fallback) {
-        String mode = context.getSharedPreferences("morai-task-sounds", 0)
-            .getString(event, "complete".equals(event) ? "jiang" : "tone");
+    private static PetReminderSound shared;
+    private static final TaskSoundHistory recent = new TaskSoundHistory();
+
+    static android.content.SharedPreferences preferences(Context context) {
+        return context.getSharedPreferences("morai-task-sounds", 0);
+    }
+
+    static File audioFile(Context context, String event) {
+        return new File(context.getFilesDir(), "task-" + event);
+    }
+
+    static String selection(Context context, String event) {
+        String mode = preferences(context).getString(event, "");
+        if (!mode.isEmpty() && !mode.equals("tone")) return mode;
+        int old = PetOverlaySettings.legacySound(context);
+        if (old == 0) return "off";
+        if (mode.isEmpty() && event.equals("complete")) return "jiang";
+        return old == CUSTOM ? "legacy" : "pet" + old;
+    }
+
+    // Both WebViews dispatch on the main thread. Keep only recent task identities.
+    static void notifyOnce(Context context, org.json.JSONObject data) {
+        String event = data.optString("event");
+        String key = data.optString("dedupKey");
+        if (!event.matches("complete|approval|error") || key.isEmpty()) return;
+        if (!recent.accept(key, android.os.SystemClock.elapsedRealtime())) return;
+        if (!preferences(context).getBoolean("enabled", true)) return;
+        if (shared == null) shared = new PetReminderSound(context.getApplicationContext());
+        shared.playEvent(event);
+    }
+
+    static void stopAlerts() {
+        if (shared != null) shared.stop();
+    }
+
+    void playEvent(String event) {
+        String mode = selection(context, event);
+        int fallback = DEFAULT;
         stop();
-        if ("off".equals(mode) || fallback == 0) return;
+        if ("off".equals(mode)) return;
+        if ("legacy".equals(mode)) { play(CUSTOM); return; }
+        if (mode.matches("pet[0-9]{1,2}")) { play(Integer.parseInt(mode.substring(3))); return; }
         if ("file".equals(mode)) {
-            playCustom(new File(context.getFilesDir(), "task-" + event), () -> play(fallback));
+            playCustom(audioFile(context, event), () -> play(fallback));
         } else if ("jiang".equals(mode)) {
             if (jiang == 0) {
                 try (var asset = context.getAssets().openFd("public/task-complete.mp3")) {

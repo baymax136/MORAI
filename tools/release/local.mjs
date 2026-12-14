@@ -2,22 +2,26 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, copyFileSync, mkdirSync, writeFileSync, statSync, renameSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { cert, files, gradle } from './version.mjs';
+import { archiveName, packageGroups, versionOf } from './plan.mjs';
+import { zipSync } from 'fflate';
+import { cert, gradle } from './version.mjs';
 
 export const env = process.env;
 const tools = env.MORAI_ANDROID_TOOLS || 'D:/Temp/morai-android-toolchain';
-export function configure() {
+export function configure(targets=['windows','android']) {
   if (process.platform !== 'win32') throw Error('请在 Windows 发布机运行');
   delete env.ELECTRON_RUN_AS_NODE;
   env.TEMP = env.TMP = 'D:\\Temp';
   env.GIT_TERMINAL_PROMPT = '0';
   env.ELECTRON_BUILDER_CACHE ||= 'D:\\Temp\\morai-electron-builder-cache';
+  if (targets.includes('windows') && !existsSync('node_modules/electron/dist/electron.exe')) throw Error('缺少 Windows Electron');
+  if (!targets.includes('android')) return;
   env.JAVA_HOME = join(tools, 'jdk21');
   env.ANDROID_HOME = join(tools, 'sdk');
   env.ANDROID_USER_HOME = join(tools, 'android-user');
   env.GRADLE_USER_HOME = join(tools, 'gradle');
   for (const path of [join(env.JAVA_HOME, 'bin/java.exe'),join(env.ANDROID_HOME,'platforms/android-36/android.jar'),
-    join(env.ANDROID_USER_HOME,'debug.keystore'),'node_modules/electron/dist/electron.exe','mobile/node_modules/@capacitor/cli']) {
+    join(env.ANDROID_USER_HOME,'debug.keystore'),'mobile/node_modules/@capacitor/cli']) {
     if (!existsSync(path)) throw Error('缺少构建依赖 ' + path);
   }
   const fingerprint = run(join(env.JAVA_HOME,'bin/keytool.exe'),['-exportcert','-keystore',join(env.ANDROID_USER_HOME,'debug.keystore'),'-alias','androiddebugkey','-storepass','android'],{encoding:null});
@@ -61,36 +65,44 @@ export function checkApk(path,version) {
   const result = run(join(env.JAVA_HOME,'bin/java.exe'),['-jar',join(bin,'lib/apksigner.jar'),'verify','--print-certs',path]);
   if (!result.includes('certificate SHA-256 digest: '+cert)) throw Error('APK 签名错误');
 }
-export function build(version,out,temp,startMac) {
+export function build(plan,out,temp,startMac) {
   const live = {stdio:'inherit'};
-  const targets = files(version);
+  const targets = packageGroups(plan);
+  mkdirSync(out,{recursive:true});
   for (const dir of Object.keys(targets)) mkdirSync(join(out,dir),{recursive:true});
   const npm = (...args) => run('cmd.exe',['/d','/c','npm.cmd',...args],live);
   run(process.execPath,['--test','--test-concurrency=3'],live);
-  npm('--prefix','mobile','run','sync');
-  run('cmd.exe',['/d','/c','gradlew.bat','testDebugUnitTest','assembleDebug'],{...live,cwd:resolve('mobile/android')});
-  const apk = 'mobile/android/app/build/outputs/apk/debug/app-debug.apk';
-  checkApk(apk,version);
-  copyFileSync(apk,join(out,'android',targets.android[0]));
-  startMac?.();
-  npm('run','build:relay');
-  const web = join(out,'MORAI-Relay-Static-'+version+'.zip');
-  run('tar.exe',['-a','-cf',web,'-C','relay-server','static']);
+  if (targets.android) {
+    npm('--prefix','mobile','run','sync');
+    run('cmd.exe',['/d','/c','gradlew.bat','testDebugUnitTest','assembleDebug'],{...live,cwd:resolve('mobile/android')});
+    const apk = 'mobile/android/app/build/outputs/apk/debug/app-debug.apk';
+    checkApk(apk,versionOf(plan.next.android));
+    copyFileSync(apk,join(out,'android',targets.android[0]));
+  }
+  if (targets.macos) startMac();
+  const archive = join(out,archiveName(plan));
+  if (plan.targets.includes('web')) {
+    npm('run','build:relay');
+    run('tar.exe',['-a','-cf',archive,'-C','relay-server','static']);
+  } else {
+    writeFileSync(archive,zipSync({'static/download.html':readFileSync('public/download.html')}));
+  }
+  if (!targets.windows) return;
   npm('run','dist:win','--','--publish','never','--config.directories.output='+temp,'--config.electronDist=node_modules/electron/dist');
   const app = join(temp,'win-unpacked/resources/app');
-  if (json(join(app,'package.json')).version!==version || sha(join(app,'public/download.html'))!==sha('public/download.html')) throw Error('Windows 安装包版本或下载页不同步');
+  if (json(join(app,'package.json')).version!==versionOf(plan.next.windows) || sha(join(app,'public/download.html'))!==sha('public/download.html')) throw Error('Windows 安装包版本或下载页不同步');
   for (const name of targets.windows) copyFileSync(join(temp,name),join(out,'windows',name));
 }
-export function manifest(version,out) {
+export function manifest(plan,out) {
   const entries=[];
   const add = (folder,name) => {
     const path=join(out,folder,name);
     const bytes=statSync(path).size;
     if (!bytes) throw Error('空文件 '+name);
-    entries.push({folder,name,path,bytes,hash:sha(path)});
+    entries.push({folder,name,path,bytes,hash:sha(path),dir:plan.next[folder||'batch']});
   };
-  for (const [platform,names] of Object.entries(files(version))) for(const name of names) add(platform,name);
-  add('','MORAI-Relay-Static-'+version+'.zip');
+  for (const [platform,names] of Object.entries(packageGroups(plan))) for(const name of names) add(platform,name);
+  add('',archiveName(plan));
   writeFileSync(join(out,'SHA256SUMS.txt'),entries.map(e=>e.hash+'  '+e.name+'\n').join(''));
   add('','SHA256SUMS.txt');
   return entries;

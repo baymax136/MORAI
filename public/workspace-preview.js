@@ -1,9 +1,10 @@
+import DOMPurify from '/vendor/dompurify.js';
 import { element, renderCodeBlock, renderMarkdown } from './message.js';
 import { fetchWorkspaceDownload } from './workspace-download.js';
 
 export function canPreview(name) {
   return /^(?:dockerfile|makefile|readme|license|gemfile|procfile)$/i.test(name) ||
-    /\.(?:pdf|docx|pptx|odt|odp|zip|txt|md|markdown|log|jsonl?|jsonc|ndjson|xml|html?|[cm]?[jt]sx?|css|scss|less|vue|svelte|py|java|kts?|go|rs|c|h|cpp|cc|hpp|cs|rb|php|sql|dart|swift|gradle|properties|toml|ya?ml|ini|env|conf|cfg|sh|bash|zsh|bat|cmd|ps1|gitignore|dockerignore|editorconfig|pbtxt|diff|patch|r|lua|m|scala|pl|jsx|tex|srt|vtt|csv|tsv|xlsx?|xlsm|xlsb|ods|png|jpe?g|gif|webp|svg|bmp|ico|avif|mp4|webm|m4v|mov|mkv|ogv|mp3|wav|m4a|ogg|flac|aac)$/i.test(name);
+    /\.(?:pdf|docx|pptx|odt|odp|zip|txt|md|markdown|log|jsonl?|jsonc|ndjson|xml|x?html?|[cm]?[jt]sx?|css|scss|less|vue|svelte|py|java|kts?|go|rs|c|h|cpp|cc|hpp|cs|rb|php|sql|dart|swift|gradle|properties|toml|ya?ml|ini|env|conf|cfg|sh|bash|zsh|bat|cmd|ps1|gitignore|dockerignore|editorconfig|pbtxt|diff|patch|r|lua|m|scala|pl|jsx|tex|srt|vtt|csv|tsv|xlsx?|xlsm|xlsb|ods|png|jpe?g|gif|webp|svg|bmp|ico|avif|mp4|webm|m4v|mov|mkv|ogv|mp3|wav|m4a|ogg|flac|aac)$/i.test(name);
 }
 
 export function setupPreviewDrawer(panel, expand, signal) {
@@ -97,7 +98,7 @@ function sourceLanguage(name, ext) {
   // Prefer an explicit language over guessing from arbitrary text or log output.
   if (/^(readme|license|procfile)$/i.test(name) || /^(txt|log|srt|vtt|gitignore|dockerignore)$/.test(ext)) return '';
   if (/^[cm]?[jt]sx?$/.test(ext)) return ext.includes('t') ? 'typescript' : 'javascript';
-  if (/^(xml|html?|vue|svelte)$/.test(ext)) return 'xml';
+  if (/^(xml|svg|x?html?|vue|svelte)$/.test(ext)) return 'xml';
   if (/^(json[lc]?|ndjson)$/.test(ext)) return 'json';
   if (/^(ini|env|conf|cfg|editorconfig)$/.test(ext)) return 'ini';
   return syntaxAliases.get(ext) || (canPreview(name) ? ext : '');
@@ -168,6 +169,126 @@ export function previewScope(box) {
   return controller;
 }
 
+function htmlPreview(box, source) {
+  const frame = element('iframe', '', 'workspace-html');
+  frame.title = 'HTML 静态预览';
+  frame.setAttribute('sandbox', '');
+  frame.referrerPolicy = 'no-referrer';
+  // Parse in an inert template. No links, forms, scripts or network resources in the isolated document.
+  const template = document.createElement('template');
+  template.innerHTML = source;
+  const clean = DOMPurify.sanitize(template.content, {
+    FORBID_TAGS: ['base', 'meta', 'link', 'form', 'iframe', 'object', 'embed', 'script', 'foreignObject'],
+    FORBID_ATTR: ['href', 'xlink:href', 'action', 'formaction', 'autofocus', 'srcset', 'target', 'ping'],
+    ADD_TAGS: ['style']
+  });
+  frame.srcdoc = '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" ' +
+    'content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:; font-src data:; base-uri \'none\'; form-action \'none\'">' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1">' + clean;
+  box.append(frame);
+}
+
+async function sourcePreview(box, name, ext, text) {
+  if (!text) return box.append(element('p', '（空文件）', 'subtext'));
+  const pre = element('pre', '', 'workspace-preview-code');
+  box.append(pre);
+  const language = sourceLanguage(name, ext);
+  await renderCodeBlock(pre, { source: text, language, file: true, wrap: !language || box.clientWidth < 540 });
+}
+
+function structuredPreview(box, ext, source) {
+  try {
+    if (ext === 'xml') {
+      if (/<!DOCTYPE/i.test(source)) throw Error();
+      const doc = new DOMParser().parseFromString(source, 'application/xml');
+      if (doc.querySelector('parsererror')) throw Error();
+      const tree = element('div', '', 'workspace-xml');
+      let count = 0;
+      function append(parent, node, depth) {
+        if (++count > 3000 || depth > 50) throw Error();
+        if (node.nodeType === 3 || node.nodeType === 4) {
+          if (node.data.trim()) parent.append(element('div', node.data));
+        } else if (node.nodeType === 1) {
+          const row = element('details');
+          row.open = depth < 3;
+          const attrs = Array.from(node.attributes, a => a.name + '="' + a.value + '"');
+          row.append(element('summary', [node.nodeName, ...attrs].join(' ')));
+          for (const child of node.childNodes) append(row, child, depth + 1);
+          parent.append(row);
+        }
+      }
+      append(tree, doc.documentElement, 0);
+      box.append(tree);
+      return;
+    }
+    // Preserve large integers, duplicate keys and original number precision.
+    const format = raw => {
+      JSON.parse(raw);
+      let depth = 0;
+      const indent = () => '\n' + '  '.repeat(Math.min(depth, 16));
+      return raw.replace(/"(?:[^"\\]|\\.)*"|\s+|[{}\[\],:]/g, token => {
+        if (token.startsWith('"')) return token;
+        if (token === ':') return ': ';
+        if (token === ',') return token + indent();
+        if (token === '{' || token === '[') { depth++; return token + indent(); }
+        if (token === '}' || token === ']') { depth--; return indent() + token; }
+        return '';
+      });
+    };
+    const formatted = ext === 'json' ? format(source) : source.split(/\r?\n/).filter(s => s.trim()).map(format).join('\n');
+    return sourcePreview(box, 'preview.json', 'json', formatted);
+  } catch {
+    box.append(element('p', '无法生成结构预览，已显示源码。', 'subtext'));
+    return sourcePreview(box, '', ext, source);
+  }
+}
+
+async function switchablePreview(box, data, ext, signal, svgBlob) {
+  const toolbar = element('div', '', 'workspace-modes');
+  const preview = element('button', '预览', 'action-button');
+  const source = element('button', '源码', 'action-button');
+  preview.type = source.type = 'button';
+  toolbar.append(preview, source);
+  const rendered = element('div', '', 'workspace-preview-content');
+  const raw = element('div', '', 'workspace-preview-content');
+  box.append(toolbar, rendered, raw);
+  let started = false;
+  async function select(showSource) {
+    preview.setAttribute('aria-pressed', String(!showSource));
+    source.setAttribute('aria-pressed', String(showSource));
+    raw.hidden = !showSource;
+    rendered.hidden = showSource;
+    if (!showSource || started) return;
+    started = true;
+    const text = svgBlob ? await svgBlob.slice(0, 256 * 1024).text() : data.text;
+    if (signal.aborted) return;
+    if (svgBlob?.size > 256 * 1024) raw.append(element('p', '仅显示前 256 KB 源码。', 'subtext'));
+    await sourcePreview(raw, data.name, ext, text);
+  }
+  preview.onclick = () => select(false);
+  source.onclick = () => select(true);
+  await select(false);
+  if (signal.aborted) return;
+  const text = data.text || '';
+  if (svgBlob) {
+    const image = element('img', '', 'workspace-preview-image');
+    image.alt = data.name;
+    image.src = URL.createObjectURL(svgBlob.slice(0, svgBlob.size, 'image/svg+xml'));
+    signal.addEventListener('abort', () => URL.revokeObjectURL(image.src), { once: true });
+    image.onerror = () => image.replaceWith(element('p', '图片加载失败，可切换到源码查看。', 'subtext'));
+    rendered.append(image);
+  } else if (/^x?html?$/.test(ext)) {
+    toolbar.append(element('span', '静态页面 · 已禁用脚本和外部资源', 'subtext'));
+    htmlPreview(rendered, text);
+  } else if (data.kind === 'markdown') {
+    const md = element('div', '', 'workspace-preview-md markdown');
+    renderMarkdown(md, text);
+    rendered.append(md);
+  } else if (ext === 'csv' || ext === 'tsv') {
+    tablePreview(rendered, { text, tsv: ext === 'tsv' }, signal);
+  } else await structuredPreview(rendered, ext, text);
+}
+
 export async function renderPreview(box, data, url, signal, cache, onProgress) {
   const ext = data.name.split('.').pop().toLowerCase();
   const documentFile = /^(pdf|docx|pptx|odt|odp|zip)$/.test(ext);
@@ -196,6 +317,7 @@ export async function renderPreview(box, data, url, signal, cache, onProgress) {
       if (signal.aborted) return;
       progress.remove();
       cache(blob);
+      if (ext === 'svg') return switchablePreview(box, data, ext, signal, blob);
       if (documentFile) {
         const { previewDocument } = await import('./workspace-document.js');
         if (!signal.aborted) await previewDocument(box, ext, blob, signal);
@@ -219,18 +341,10 @@ export async function renderPreview(box, data, url, signal, cache, onProgress) {
     };
     view.src = src;
     box.append(view);
-  } else if (data.kind === 'markdown') {
-    const md = element('div', '', 'workspace-preview-md markdown');
-    renderMarkdown(md, data.text || '');
-    box.append(md);
-  } else if (data.kind === 'text' && /^(csv|tsv)$/.test(ext)) {
-    tablePreview(box, { text: data.text || '', tsv: ext === 'tsv' }, signal);
+  } else if (data.kind === 'markdown' || data.kind === 'text' && /^(x?html?|csv|tsv|jsonl?|ndjson|xml)$/.test(ext)) {
+    await switchablePreview(box, data, ext, signal);
   } else if (data.kind === 'text') {
-    if (!data.text) return box.append(element('p', '（空文件）', 'subtext'));
-    const pre = element('pre', '', 'workspace-preview-code');
-    box.append(pre);
-    const language = sourceLanguage(data.name, ext);
-    await renderCodeBlock(pre, { source: data.text, language, file: true, wrap: !language || box.clientWidth < 540 });
+    await sourcePreview(box, data.name, ext, data.text);
   } else {
     box.append(element('p', '此格式暂不支持预览，请下载原文件。', 'subtext'));
   }

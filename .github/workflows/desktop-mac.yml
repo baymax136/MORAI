@@ -26,6 +26,8 @@ jobs:
           node-version: 24
       - run: npm ci --replace-registry-host=always --registry=https://registry.npmjs.org --no-audit --no-fund
       - run: node --test test/desktop-updates.test.mjs test/desktop-launcher.test.mjs
+      - name: 使用 macOS 独立版本
+        run: npm pkg set version="$(node -p "require('./tools/release/versions.json').macos.split('-')[0]")"
       - run: npx --no-install electron-builder --mac dmg zip --${{ matrix.arch }} --publish never
       - name: 检查应用与镜像
         run: |

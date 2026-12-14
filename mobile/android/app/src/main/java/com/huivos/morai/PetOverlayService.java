@@ -70,7 +70,6 @@ public class PetOverlayService extends Service {
     private boolean movementLocked;
     private JSONObject session = new JSONObject();
     private PetOverlaySettings settings;
-    private PetReminderSound reminderSound;
     private ValueAnimator movement;
     private boolean touching;
     private int dockSide;
@@ -106,7 +105,6 @@ public class PetOverlayService extends Service {
     static void settingsChanged() {
         if (visible == null) return;
         visible.settings = PetOverlaySettings.load(visible);
-        if (visible.reminderSound != null) visible.reminderSound.stop();
         visible.viewer.setSession(visible.session, visible.settings);
         if (!visible.settings.dockOnEdge()) {
             visible.dockSide = 0;
@@ -165,7 +163,6 @@ public class PetOverlayService extends Service {
         if (floatingPet != null) return START_NOT_STICKY;
         try {
             settings = PetOverlaySettings.load(this);
-            reminderSound = new PetReminderSound(this);
             String selection = intent == null ? null : intent.getStringExtra(PetOverlaySource.SESSION);
             JSONObject selected;
             try { selected = selection == null ? new JSONObject() : new JSONObject(selection); }
@@ -462,7 +459,6 @@ public class PetOverlayService extends Service {
         if (reminderVisible) {
             main.removeCallbacks(tuck);
             if (docked) setDocked(false);
-            if (!editingSettings && reminderSound != null) reminderSound.playEvent(event, settings.sound());
             if (!"approval".equals(event)) main.postDelayed(expireReminder, 10_000);
         } else scheduleDock();
     }
@@ -600,7 +596,6 @@ public class PetOverlayService extends Service {
     public void onDestroy() {
         cancelRoaming();
         main.removeCallbacksAndMessages(null);
-        if (reminderSound != null) reminderSound.release();
         getSystemService(AppOpsManager.class).stopWatchingMode(permissionListener);
         if (menuPosition != null && menuWindow.getParent() != null) windows.removeView(menuWindow);
         if (floatingPet != null && floatingPet.getParent() != null) windows.removeView(floatingPet);

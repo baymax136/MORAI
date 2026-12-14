@@ -18,10 +18,7 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.AppCompatSpinner;
 import androidx.appcompat.widget.SwitchCompat;
-import java.io.File;
-import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -29,16 +26,6 @@ import org.json.JSONObject;
 
 public class PetOverlayActivity extends AppCompatActivity {
     private boolean waitingForPermission;
-    private PetReminderSound previewSound;
-    private PetCustomAudio.Draft draftSound;
-    private boolean removeCustomSound;
-    private boolean importingSound;
-    private AppCompatSpinner sound;
-    private Button importSound;
-    private Button removeSound;
-    private int restoredSound = -1;
-    private final ActivityResultLauncher<String[]> soundPicker = registerForActivityResult(
-        new ActivityResultContracts.OpenDocument(), this::importCustomSound);
     private final ActivityResultLauncher<Intent> permission = registerForActivityResult(
         new ActivityResultContracts.StartActivityForResult(), result -> {
             waitingForPermission = false;
@@ -51,16 +38,6 @@ public class PetOverlayActivity extends AppCompatActivity {
         super.onCreate(saved);
         waitingForPermission = saved != null && saved.getBoolean("waitingForPermission");
         if (waitingForPermission) return;
-        if (saved != null) {
-            restoredSound = saved.getInt("selectedSound", -1);
-            removeCustomSound = saved.getBoolean("removeCustomSound");
-            String path = saved.getString("draftSoundFile");
-            String name = saved.getString("draftSoundName");
-            if (path != null && path.matches("morai-pet-audio-\\d+\\.tmp") && name != null) {
-                File file = new File(getCacheDir(), path);
-                if (file.isFile()) draftSound = new PetCustomAudio.Draft(file, name);
-            }
-        }
         String catalog = getIntent().getStringExtra(PetOverlaySource.MOTION_CATALOG);
         if (catalog != null) showSettings(catalog);
         else PetOverlayService.readMotionCatalog(this::showSettings);
@@ -91,29 +68,7 @@ public class PetOverlayActivity extends AppCompatActivity {
         AppCompatSpinner hold = addChoice(fields, "长按", PetOverlaySettings.GESTURES, PetOverlaySettings.gesture(this, "hold", 3));
         AppCompatSpinner movement = addChoice(fields, "移动轨迹", PetOverlaySettings.MOVEMENTS, settings.movement());
         AppCompatSpinner interval = addChoice(fields, "移动间隔", PetOverlaySettings.intervalLabels(), settings.interval());
-        sound = addChoice(fields, "桌宠提示音", PetReminderSound.LABELS, PetReminderSound.DEFAULT);
-        Button preview = new Button(this);
-        preview.setText("试听提示音");
-        preview.setOnClickListener(view -> {
-            if (previewSound == null) previewSound = new PetReminderSound(this);
-            File file = draftSound == null ? PetCustomAudio.savedFile(this) : draftSound.file();
-            previewSound.play(sound.getSelectedItemPosition(), file, () -> toast("无法试听所选音频。"));
-        });
-        fields.addView(preview, new LinearLayout.LayoutParams(-2, -2));
-        importSound = addButton(fields, "导入自定义音频", () -> {
-            try { soundPicker.launch(new String[]{"audio/*"}); }
-            catch (ActivityNotFoundException error) { toast("手机上没有可用的文件选择器。"); }
-        });
-        removeSound = addButton(fields, "移除自定义音频", () -> {
-            int selected = sound.getSelectedItemPosition();
-            clearDraftSound();
-            removeCustomSound = true;
-            refreshSoundChoices(selected);
-        });
-        TextView soundHint = new TextView(this);
-        soundHint.setText("可从手机选择一段音频，最长 15 秒，大小不超过 10 MB。");
-        fields.addView(soundHint);
-        refreshSoundChoices(restoredSound >= 0 ? restoredSound : settings.sound());
+        addButton(fields, "自定义提示音", () -> startActivity(new Intent(this, TaskSoundsActivity.class)));
         AppCompatSpinner animation = addChoice(fields, "未指定动作时的动画", PetOverlaySettings.ANIMATIONS, settings.animation());
         Runnable saveMotions = addMotionChoices(fields, catalog);
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("悬浮设置")
@@ -129,11 +84,9 @@ public class PetOverlayActivity extends AppCompatActivity {
                 finish();
                 return;
             }
-            String customName = customSoundName();
-            if (!saveCustomSound()) return;
             PetOverlaySettings.saveGestures(this, tap.getSelectedItemPosition(), twice.getSelectedItemPosition(), hold.getSelectedItemPosition());
             new PetOverlaySettings(movement.getSelectedItemPosition(), interval.getSelectedItemPosition(),
-                animation.getSelectedItemPosition(), dock.isChecked(), sound.getSelectedItemPosition()).save(this, customName);
+                animation.getSelectedItemPosition(), dock.isChecked()).save(this);
             saveMotions.run();
             PetOverlayService.settingsChanged();
             dialog.dismiss();
@@ -143,76 +96,6 @@ public class PetOverlayActivity extends AppCompatActivity {
         };
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(save);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(save);
-    }
-
-    private void importCustomSound(Uri uri) {
-        if (uri == null || importingSound) return;
-        importingSound = true;
-        if (importSound != null) importSound.setEnabled(false);
-        new Thread(() -> {
-            try {
-                PetCustomAudio.Draft imported = PetCustomAudio.read(getApplicationContext(), uri);
-                runOnUiThread(() -> {
-                    if (isFinishing() || isDestroyed()) {
-                        imported.file().delete();
-                        return;
-                    }
-                    clearDraftSound();
-                    draftSound = imported;
-                    removeCustomSound = false;
-                    importingSound = false;
-                    restoredSound = PetReminderSound.CUSTOM;
-                    refreshSoundChoices(restoredSound);
-                });
-            } catch (IOException | RuntimeException error) {
-                runOnUiThread(() -> {
-                    importingSound = false;
-                    if (isFinishing() || isDestroyed()) return;
-                    if (importSound != null) importSound.setEnabled(true);
-                    toast(error instanceof IOException && error.getMessage() != null ? error.getMessage() : "无法导入所选音频。");
-                });
-            }
-        }, "MORAI reminder audio import").start();
-    }
-
-    private String customSoundName() {
-        if (draftSound != null) return draftSound.name();
-        return removeCustomSound ? null : PetOverlaySettings.customSoundName(this);
-    }
-
-    private void refreshSoundChoices(int selected) {
-        if (sound == null) return;
-        String name = customSoundName();
-        String[] choices = PetReminderSound.LABELS;
-        if (name != null) {
-            choices = Arrays.copyOf(choices, choices.length + 1);
-            choices[PetReminderSound.CUSTOM] = "自定义 · " + name;
-        }
-        setChoices(sound, choices, selected >= 0 && selected < choices.length ? selected : PetReminderSound.DEFAULT);
-        importSound.setEnabled(!importingSound);
-        importSound.setText(name == null ? "导入自定义音频" : "更换自定义音频");
-        removeSound.setVisibility(name == null ? View.GONE : View.VISIBLE);
-    }
-
-    private boolean saveCustomSound() {
-        if (importingSound) {
-            toast("正在读取音频，请稍候。");
-            return false;
-        }
-        try {
-            PetCustomAudio.save(this, draftSound, removeCustomSound);
-            draftSound = null;
-            return true;
-        } catch (IOException error) {
-            toast("无法保存自定义音频，请重试。");
-            return false;
-        }
-    }
-
-    private void clearDraftSound() {
-        if (previewSound != null) previewSound.stop();
-        if (draftSound != null) draftSound.file().delete();
-        draftSound = null;
     }
 
     private Button addButton(LinearLayout fields, String title, Runnable click) {
@@ -286,7 +169,6 @@ public class PetOverlayActivity extends AppCompatActivity {
         input.setSelection(selected);
     }
 
-    private void toast(String message) { Toast.makeText(this, message, Toast.LENGTH_LONG).show(); }
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 
@@ -297,14 +179,7 @@ public class PetOverlayActivity extends AppCompatActivity {
 
     @Override protected void onPause() {
         PetOverlayService.setEditingSettings(false);
-        if (previewSound != null) previewSound.stop();
         super.onPause();
-    }
-
-    @Override protected void onDestroy() {
-        if (!isChangingConfigurations()) clearDraftSound();
-        if (previewSound != null) previewSound.release();
-        super.onDestroy();
     }
 
     private void requestOverlayPermission() {
@@ -329,11 +204,5 @@ public class PetOverlayActivity extends AppCompatActivity {
     protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putBoolean("waitingForPermission", waitingForPermission);
-        if (sound != null) state.putInt("selectedSound", sound.getSelectedItemPosition());
-        state.putBoolean("removeCustomSound", removeCustomSound);
-        if (draftSound != null) {
-            state.putString("draftSoundFile", draftSound.file().getName());
-            state.putString("draftSoundName", draftSound.name());
-        }
     }
 }

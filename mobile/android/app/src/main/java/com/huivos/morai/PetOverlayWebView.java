@@ -55,7 +55,11 @@ final class PetOverlayWebView extends WebView {
                     if (destroyed || !ready || !isMainFrame || event == null) return;
                     switch (event) {
                         case "approval", "complete", "error", "clear" -> onReminder.accept(event);
-                        default -> { }
+                        default -> {
+                            if (event.length() > 4096) return;
+                            try { PetReminderSound.notifyOnce(context, new JSONObject(event)); }
+                            catch (org.json.JSONException ignored) { }
+                        }
                     }
                 });
         }

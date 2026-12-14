@@ -29,7 +29,7 @@ final class NativeSpeechBridge {
     private static final String SPEECH_FAILED = "Android 语音朗读失败，请检查系统语音设置后重试。";
 
     private record Request(String id, String utteranceId, String text, float speed,
-                           boolean prompt, JavaScriptReplyProxy reply) {}
+                           boolean prompt, boolean reportRange, JavaScriptReplyProxy reply) {}
 
     private final AppCompatActivity activity;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -70,7 +70,7 @@ final class NativeSpeechBridge {
                         respond(reply, id, "cancelled", null);
                     } else {
                         float rate = (float) Math.max(0.6, Math.min(1.8, speed));
-                        speak(new Request(id, UUID.randomUUID().toString(), spoken, rate, data.optBoolean("prompt"), reply));
+                        speak(new Request(id, UUID.randomUUID().toString(), spoken, rate, data.optBoolean("prompt"), data.optBoolean("reportRange"), reply));
                     }
                 }
                 case "cancel" -> {
@@ -123,6 +123,15 @@ final class NativeSpeechBridge {
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
         engine.setOnUtteranceProgressListener(new UtteranceProgressListener() {
             @Override public void onStart(String id) {}
+            @Override public void onRangeStart(String id, int start, int end, int frame) {
+                main.post(() -> {
+                    if (active == null || !active.reportRange() || !active.utteranceId().equals(id)) return;
+                    try {
+                        active.reply().postMessage(new JSONObject().put("id", active.id())
+                            .put("result", "range").put("start", start).toString());
+                    } catch (JSONException ignored) { }
+                });
+            }
             @Override public void onDone(String id) { onResult(id, "done"); }
             @Override public void onStop(String id, boolean interrupted) { onResult(id, "cancelled"); }
             @Override public void onError(String id) { onError(id, TextToSpeech.ERROR); }

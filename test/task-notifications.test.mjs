@@ -26,6 +26,43 @@ test('pet stream omits content and repeated snapshots while preserving approval 
   assert.deepEqual(events, [undefined, 'approval', 'complete']);
 });
 
+test('手机聊天与桌宠生成相同的提醒标识，原生播放无需启用系统通知', t => {
+  const native = [];
+  const overlay = [];
+  const pet = createTaskAlertMonitor({ onAlert: alert => overlay.push(alert.dedupKey) });
+  const chat = createTaskAlertMonitor({ soundEnabled: () => { throw Error('手机不应读取网页音效'); } });
+  const sink = petStatusStream({ write(chunk) {
+    pet.observe(JSON.parse(chunk.split('data: ')[1]), context);
+  } });
+  t.after(() => { delete globalThis.moraiPetSounds; });
+  for (const state of [started, { ...started, approvals: [{ id: 'item' }] },
+    { ...started, active: false, turns: [{ ...running, status: 'completed', saved: true }] }]) {
+    globalThis.moraiPetSounds = { postMessage: raw => native.push(JSON.parse(raw)) };
+    chat.observe(state, context);
+    delete globalThis.moraiPetSounds;
+    sink.write('event: state\ndata: ' + JSON.stringify(state) + '\n\n');
+  }
+  assert.deepEqual(native.map(m => m.event), ['approval', 'complete']);
+  assert.deepEqual(native.map(m => m.dedupKey), overlay);
+});
+
+test('网页仅在默认提示音开启时允许浏览器通知发声', t => {
+  const silent = [];
+  globalThis.document = { hidden: true };
+  globalThis.Notification = class {
+    static permission = 'granted';
+    constructor(title, options) { silent.push(options.silent); }
+  };
+  t.after(() => { delete globalThis.Notification; delete globalThis.document; delete globalThis.localStorage; });
+  for (const mode of ['browser', 'soft', 'off', 'disabled']) {
+    globalThis.localStorage = { getItem: () => JSON.stringify({ mode }) };
+    const monitor = createTaskAlertMonitor({ systemEnabled: () => true, soundEnabled: () => mode !== 'disabled' });
+    monitor.observe(started, context);
+    monitor.observe({ ...started, approvals: [{ id: 'item' }] }, context);
+  }
+  assert.deepEqual(silent, [false, true, true, true]);
+});
+
 test('Feishu delivery uses the bot result code when HTTP succeeds', async () => {
   const config = { webhookType: 'feishu', webhookUrl: 'https://example.test/hook' };
   const botResponse = body => ({ fetchImpl: async () => Response.json(body) });

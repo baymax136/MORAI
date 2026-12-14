@@ -1,4 +1,8 @@
 const paths = {
+  pause: '<path d="M8 5v14M16 5v14" stroke-width="3"/>',
+  play: '<path d="m7 4 13 8-13 8Z" fill="currentColor" stroke="none"/>',
+  locate: '<circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>',
+  playlist: '<path d="M3 5h17M3 12h9M3 19h9m4-10 6 5-6 5Z"/>',
   'chevron-down': '<path d="m6 9 6 6 6-6"/>',
   'chevron-right': '<path d="m9 18 6-6-6-6"/>',
   'arrow-up': '<path d="M12 19V5m-6 6 6-6 6 6"/>',

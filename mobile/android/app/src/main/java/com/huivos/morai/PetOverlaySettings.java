@@ -4,7 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import org.json.JSONObject;
 
-record PetOverlaySettings(int movement, int interval, int animation, boolean dockOnEdge, int sound) {
+record PetOverlaySettings(int movement, int interval, int animation, boolean dockOnEdge) {
     static final int FIXED = 0;
     static final int EDGE = 1;
     static final String[] MOVEMENTS = {"固定位置", "沿屏幕边缘巡游", "屏幕内随机漫步"};
@@ -14,19 +14,21 @@ record PetOverlaySettings(int movement, int interval, int animation, boolean doc
 
     static PetOverlaySettings load(Context context) {
         SharedPreferences preferences = preferences(context);
-        int soundCount = PetReminderSound.LABELS.length + (PetCustomAudio.savedFile(context).isFile() ? 1 : 0);
         return new PetOverlaySettings(
             selected(preferences.getInt("movement", FIXED), MOVEMENTS.length, FIXED),
             selected(preferences.getInt("interval", 1), INTERVALS.length, 1),
             selected(preferences.getInt("animation", 0), ANIMATIONS.length, 0),
-            preferences.getBoolean("dockOnEdge", false),
-            selected(preferences.getInt("sound", PetReminderSound.DEFAULT), soundCount, PetReminderSound.DEFAULT));
+            preferences.getBoolean("dockOnEdge", false));
     }
 
-    void save(Context context, String customSoundName) {
+    void save(Context context) {
         preferences(context).edit().putInt("movement", movement).putInt("interval", interval)
-            .putInt("animation", animation).putBoolean("dockOnEdge", dockOnEdge).putInt("sound", sound)
-            .putString("customSoundName", customSoundName).apply();
+            .putInt("animation", animation).putBoolean("dockOnEdge", dockOnEdge).apply();
+    }
+
+    static int legacySound(Context context) {
+        int count = PetReminderSound.LABELS.length + (PetCustomAudio.savedFile(context).isFile() ? 1 : 0);
+        return selected(preferences(context).getInt("sound", PetReminderSound.DEFAULT), count, PetReminderSound.DEFAULT);
     }
 
     static String customSoundName(Context context) {

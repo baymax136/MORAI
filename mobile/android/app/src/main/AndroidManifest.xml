@@ -34,6 +34,7 @@
 
         </activity>
         <activity android:name=".DirectActivity" android:exported="false" android:theme="@style/AppTheme.NoActionBar" />
+        <activity android:name=".TaskSoundsActivity" android:exported="false" android:theme="@style/AppTheme.PetOverlayDialog" />
         <activity android:name=".PetOverlayActivity" android:exported="false" android:theme="@style/AppTheme.PetOverlayDialog" />
         <service android:name=".PetOverlayService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"

@@ -23,20 +23,31 @@ export function androidVersion(text, version) {
   return text.replace('versionName "' + old + '"', 'versionName "' + version + '"')
     .replace('versionCode ' + code, 'versionCode ' + (code + Number(old !== version)));
 }
-export function downloadPage(html, version, date) {
-  const dir = validate(version) + '-' + date.replaceAll('-', '');
+function full(version,date) {
+  const id=validate(version)+'-'+date.replaceAll('-','');
+  return { targets:['windows','macos','android','web'], next:{batch:id,windows:id,macos:id,android:id,web:id} };
+}
+
+export function downloadPage(html, version, date, plan=full(version,date)) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw Error('发布日期格式错误');
-  const [y,m,d] = date.split('-');
-  // 旧客户端直接扫描原始 HTML，且只接受官网路径。保留不参与渲染的兼容链接。
+  const {next} = plan;
   const links = [];
-  const result = html.replace(/  <template id="legacy-updates">[\s\S]*?<\/template>\r?\n/, '')
-    .replace(/<p>桌面版 [^<]+<\/p>/, '<p>桌面版 ' + version + ' 与安卓客户端已发布。旧版请先下载安装，支持在线更新的客户端可直接检查更新。</p>')
-    .replace(/ · v\d+\.\d+\.\d+/g, ' · v' + version)
-    .replace(/<time datetime="[^"]+">[^<]+<\/time>/g, '<time datetime="' + date + '">' + y + ' 年 ' + +m + ' 月 ' + +d + ' 日</time>')
-    .replace(/href="(?:https:\/\/oss\.xwksj\.com\/morai)?(\/downloads\/(?:windows|android|macos)\/)\d+\.\d+\.\d+-\d{8}\//g,
-      (_, prefix) => 'href="' + ossBase + prefix + dir + '/')
-    .replace(/MORAI-Android-\d+\.\d+\.\d+-Debug.apk/g, files(version).android[0]);
-  for (const [platform, names] of Object.entries(files(version))) {
+  let result = html.replace(/  <template id="legacy-updates">[\s\S]*?<\/template>\r?\n/, '')
+    .replace(/  <meta name="morai-(?:batch|web)" [^>]+>\r?\n/g,'')
+    .replace(/<head>\r?\n/, '<head>\n  <meta name="morai-batch" content="'+next.batch+'">\n  <meta name="morai-web" content="'+next.web+'">\n')
+    .replace(/<p>桌面版 [^<]+<\/p>/, '<p>各平台独立更新。旧版请先下载安装，支持在线更新的客户端可直接检查更新。</p>');
+  for (const [platform,names] of Object.entries(files(next.android.split('-')[0]))) {
+    const dir = next[platform];
+    const [v,day] = dir.split('-');
+    const y=day.slice(0,4),m=day.slice(4,6),d=day.slice(6);
+    const section=new RegExp('<section aria-labelledby="download-'+platform+'">[\\s\\S]*?</section>');
+    if (!section.test(result)) throw Error('下载页缺少平台 '+platform);
+    result=result.replace(section, block=>block
+      .replace(/ · v\d+\.\d+\.\d+/,' · v'+v)
+      .replace(/<time datetime="[^"]+">[^<]+<\/time>/,'<time datetime="'+[y,m,d].join('-')+'">'+y+' 年 '+ +m+' 月 '+ +d+' 日</time>')
+      .replace(/href="(?:https:\/\/oss\.xwksj\.com\/morai)?(\/downloads\/(?:windows|android|macos)\/)\d+\.\d+\.\d+-\d{8}\//g,
+        (_, prefix) => 'href="' + ossBase + prefix + dir + '/')
+      .replace(/MORAI-Android-\d+\.\d+\.\d+-Debug.apk/g,names[0]));
     for (const name of [...names, 'SHA256SUMS.txt']) {
       const path = '/downloads/' + platform + '/' + dir + '/' + name;
       if (!result.includes('href="' + ossBase + path + '"')) throw Error('下载页缺少 ' + name);
@@ -45,22 +56,32 @@ export function downloadPage(html, version, date) {
   }
   return result.replace('</body>', '  <template id="legacy-updates">\n'+links.join('\n')+'\n  </template>\n</body>');
 }
-export function synchronize(version, date, preview) {
+export function synchronize(version, date, preview, plan=full(version,date)) {
   const changes = new Map();
-  for (const path of ['package-lock.json','mobile/package.json','mobile/package-lock.json']) {
-    const text = readFileSync(path, 'utf8');
-    const value = JSON.parse(text);
-    value.version = version;
-    if (value.packages) value.packages[''].version = version;
-    changes.set(path, JSON.stringify(value, null, 2) + '\n');
+  const {targets,next} = plan;
+  const read = path=>readFileSync(path,'utf8');
+  function packages(prefix,platform) {
+    if (!targets.includes(platform)) return;
+    for (const file of ['package.json','package-lock.json']) {
+      const path=prefix+file;
+      const value=JSON.parse(read(path));
+      value.version=next[platform].split('-')[0];
+      if (value.packages) value.packages[''].version=value.version;
+      changes.set(path,JSON.stringify(value,null,2)+'\n');
+    }
   }
-  changes.set(gradle, androidVersion(readFileSync(gradle, 'utf8'), version));
-  changes.set('public/download.html', downloadPage(readFileSync('public/download.html', 'utf8'), version, date));
-  const community = readFileSync('public/community.html','utf8');
-  const poster = community.match(/src="\/(morai-wechat-community-\d{8}\.png)"/)?.[1];
-  if (poster) changes.set('public/community.html',community.replace(/href="[^"]*" download=/,
-    'href="'+ossBase+'/downloads/community/'+version+'-'+date.replaceAll('-','')+'/'+poster+'" download='));
-  changes.set('public/sw.js', readFileSync('public/sw.js', 'utf8').replace(/'morai-shell-v[\d.]+'/, "'morai-shell-v" + version + "'"));
+  packages('','windows');
+  packages('mobile/','android');
+  if (targets.includes('android')) changes.set(gradle,androidVersion(read(gradle),next.android.split('-')[0]));
+  changes.set('public/download.html',downloadPage(read('public/download.html'),version,date,plan));
+  if (targets.includes('web')) {
+    const community = read('public/community.html');
+    const poster = community.match(/src="\/(morai-wechat-community-\d{8}\.png)"/)?.[1];
+    if (poster) changes.set('public/community.html',community.replace(/href="[^"]*" download=/,
+      'href="'+ossBase+'/downloads/community/'+next.web+'/'+poster+'" download='));
+    changes.set('public/sw.js',read('public/sw.js').replace(/'morai-shell-v[\d.]+'/, "'morai-shell-v"+next.web.split('-')[0]+"'"));
+  }
+  if (plan.previous) changes.set('tools/release/versions.json',JSON.stringify(next,null,2)+'\n');
   if (!preview) for (const [path, text] of changes) writeFileSync(path, text);
   return changes;
 }

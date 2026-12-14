@@ -1,3 +1,4 @@
+import { summary } from './plan.mjs';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createReadStream, createWriteStream, readFileSync } from 'node:fs';
@@ -58,9 +59,10 @@ export function github() {
     const version=state.version;
     const tag='v'+version;
     const name='MORAI '+version+' 公测版';
-    const notes=process.env.MORAI_RELEASE_NOTES?.trim();
-    const body='## '+name+'\n\n'+(notes ? notes+'\n\n' : '')+'Windows、macOS 和 Android 客户端同步更新。支持在线更新的用户可直接检查更新。\n\n[主站下载](https://morai.huivos.com/download.html) · [副站下载](https://morai2.huivos.com/download.html)\n\nWindows 未签名，macOS 未经 Apple 公证，Android 沿用公测签名。请核对 SHA256SUMS.txt。';
-    const links=entries.map(e=>' - ['+e.name+']('+ossBase+'/downloads/'+(e.folder||'releases')+'/'+version+'-'+state.date.replaceAll('-','')+'/'+e.name+')');
+    const notes=state.notes ?? process.env.MORAI_RELEASE_NOTES?.trim();
+    const scope=state.plan ? summary(state.plan) : 'Windows、macOS 和 Android';
+    const body='## '+name+'\n\n'+(notes ? notes+'\n\n' : '')+'本批次更新 '+scope+'。支持在线更新的用户可直接检查更新。\n\n[主站下载](https://morai.huivos.com/download.html) · [副站下载](https://morai2.huivos.com/download.html)\n\nWindows 未签名，macOS 未经 Apple 公证，Android 沿用公测签名。请核对 SHA256SUMS.txt。';
+    const links=entries.map(e=>' - ['+e.name+']('+ossBase+'/downloads/'+(e.folder||'releases')+'/'+(e.dir || version+'-'+state.date.replaceAll('-',''))+'/'+e.name+')');
     const metadata={tag_name:tag,target_commitish:state.github,name,body:body+'\n\n### OSS 直链下载\n\n'+links.join('\n'),prerelease:true};
     if (!state.release) {
       const existing=(await call('/releases?per_page=100')).find(r=>r.tag_name===tag||r.name===name);

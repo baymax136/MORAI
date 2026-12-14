@@ -113,7 +113,7 @@ export function installChatgpt({
   let pendingFiles = new Map(); // chatId(or undefined) -> [{ id, name, kind, previewUrl }]
   const lists = new Set();
   let visible = false;
-  let selected;
+  let selected, pendingReading;
   let chooseDefault = true;
   let version = 0;
   let view;
@@ -360,6 +360,15 @@ export function installChatgpt({
     } finally { button.disabled = false; }
   }
 
+  function revealReading() {
+    if (!pendingReading || !view?.ready || !visible) return;
+    const { origin, reveal } = pendingReading;
+    pendingReading = undefined;
+    const rows = transcriptRows(view.messages, view.active);
+    const item = rows.items.find(row => row.kind === 'agentMessage' && row.id === origin.messageId);
+    if (!item || !reveal(transcript.itemView(item)?.node)) feedback('暂时未找到朗读对应的回复。', true);
+  }
+
   function renderTranscript(id = selected) {
     if (!id || !view) return;
     const rows = transcriptRows(view.messages, view.active);
@@ -464,14 +473,15 @@ export function installChatgpt({
       });
       if (prevActive && !nowActive && tts?.isAutoSpeak?.()) {
         const lastAssistant = [...(next.messages || [])].reverse().find(m => m.role === 'assistant' && m.text);
-        if (lastAssistant && lastAssistant.id !== lastSpokenId) {
-          lastSpokenId = lastAssistant.id;
+        if (lastAssistant && id + '/' + lastAssistant.id !== lastSpokenId) {
+          lastSpokenId = id + '/' + lastAssistant.id;
           tts.speak?.(lastAssistant.id, lastAssistant.text);
         }
       }
       prevActive = nowActive;
       render();
-      if (follow) scrollToEnd();
+      if (pendingReading) revealReading();
+      else if (follow) scrollToEnd();
       wait = next.active || !next.ready ? 650 : 2700;
     } catch (error) {
       if (!stillSelected()) return;
@@ -497,6 +507,7 @@ export function installChatgpt({
   }
 
   function select(id, { reopenDefault = false } = {}) {
+    pendingReading = undefined;
     selected = typeof id === 'string' && chatgptId.test(id) ? id.toLowerCase() : undefined;
     chooseDefault = reopenDefault || Boolean(id && !selected);
     version++;
@@ -1147,6 +1158,10 @@ export function installChatgpt({
 
   return {
     get id() { return selected; },
+    locateReply(origin, reveal) {
+      pendingReading = { origin, reveal };
+      revealReading();
+    },
     refreshVoice: render,
     resetHost(previous, next) {
       hostVersion++;
@@ -1191,6 +1206,7 @@ export function installChatgpt({
         feedback('');
         if (recording && recorder) { recording = false; try { recorder.stop(); } catch {} }
       }
+      if (!open) pendingReading = undefined;
       visible = open;
       panel.hidden = !open;
       if (open) {

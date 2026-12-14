@@ -1,6 +1,6 @@
 {
   "name": "morai-desktop-probe",
-  "version": "0.1.21",
+  "version": "0.1.22",
   "private": true,
   "homepage": "https://morai.huivos.com/",
   "repository": {
@@ -13,6 +13,7 @@
     "node": ">=22.13"
   },
   "scripts": {
+    "release:plan": "node tools/release/publish.mjs --plan",
     "release": "node tools/release/publish.mjs",
     "release:check": "node tools/release/publish.mjs --check",
     "start": "node server.mjs",

@@ -51,6 +51,61 @@ with tempfile.TemporaryDirectory() as tmp:
     assert r.current() == old
     r.main('activate ' + new)
     assert r.current() == new
+
+    def partial(batch, ids, update_web, extra=None):
+        old_ids = r.page_versions((r.LIVE / 'download.html').read_text())
+        html = '<meta name="morai-batch" content="{}"><meta name="morai-web" content="{}">'.format(batch, ids['web'])
+        uploads = []
+        for platform, names in r.packages(ids['android'].split('-')[0]).items():
+            for name in names + ['SHA256SUMS.txt']:
+                link = '/downloads/{}/{}/{}'.format(platform, ids[platform], name)
+                html += 'href="{}" href="https://oss.xwksj.com/morai{}"'.format(link, link)
+            if old_ids[platform] != ids[platform]:
+                uploads.extend((name, (name + batch).encode()) for name in names)
+        data = io.BytesIO()
+        with ZipFile(data, 'w') as z:
+            z.writestr('static/download.html', html)
+            if update_web:
+                for filename in ('index.html', 'app.js', 'sw.js', 'vendor/l2d.js'):
+                    z.writestr('static/' + filename, batch)
+            if extra:
+                z.writestr(extra, 'unwanted')
+        uploads.append((('MORAI-Relay-Static-' if update_web else 'MORAI-Download-') + batch.split('-')[0] + '.zip', data.getvalue()))
+        checks = []
+        for name, content in uploads:
+            sys.stdin = io.TextIOWrapper(io.BytesIO(content))
+            check = hashlib.sha256(content).hexdigest()
+            checks.append(check)
+            r.main('put {} {} {}'.format(batch, name, check))
+        args = [batch, old_ids['batch']] + [ids[p] for p in ('web', 'windows', 'macos', 'android')] + checks
+        r.main('prepare2 ' + ' '.join(args))
+        r.main('prepare2 ' + ' '.join(args))
+        assert r.current() == old_ids['batch']
+        r.main('activate ' + batch)
+        assert r.page_versions((r.LIVE / 'download.html').read_text()) == dict(ids, batch=batch)
+
+    ids = dict(windows=new, macos=new, android=new, web='0.1.16-20261215')
+    partial('0.1.16-20261215', ids, True)
+    ids['android'] = '0.2.0-20261216'
+    partial('0.1.17-20261216', ids, False)
+    assert (r.LIVE / 'app.js').read_text() == '0.1.16-20261215'
+    r.main('rollback 0.1.17-20261216')
+    assert r.current() == '0.1.16-20261215'
+    r.main('activate 0.1.17-20261216')
+    ids['windows'] = '0.1.16-20261217'
+    ids['macos'] = '0.1.18-20261217'
+    partial('0.1.18-20261217', ids, False)
+    assert (r.LIVE / 'app.js').read_text() == '0.1.16-20261215'
+    ids['web'] = '0.1.17-20261218'
+    ids['android'] = '0.2.1-20261218'
+    partial('0.1.19-20261218', ids, True)
+    for num, version, extra in [(20, '0.1.15', None), (21, '0.2.2', 'static/app.js')]:
+        try:
+            partial('0.1.{}-20261219'.format(num), dict(ids, android=version+'-20261219'), False, extra)
+            raise AssertionError('应阻止降级或夹带网页文件')
+        except ValueError:
+            pass
+    assert r.current() == '0.1.19-20261218'
     evil = r.ROOT / 'bad.zip'
     with ZipFile(str(evil), 'w') as z:
         z.writestr('static/../bad', 'bad')

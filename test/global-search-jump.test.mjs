@@ -726,3 +726,121 @@ test('follow-ups sit immediately before MCP in the same toolbar across agents an
   }
   assert.deepEqual(errors, []);
 });
+
+test('reading list keeps replies across conversations, jumps into history and replays from any row', { skip: !chrome }, async t => {
+  const threads = [{ id: 'one', title: '第一条会话' }, { id: 'two', title: '第二条会话' }];
+  const machine = { id: 'reader', name: '朗读测试', capabilities: { ttsMode: 'browser', ttsAutoSpeak: true } };
+  const chat = { id: '11111111-2222-3333-4444-555555555550', title: '另一个对话' };
+  let paged = false, currentStream;
+  const original = '第一段原文，切换会话也能继续听。';
+  const other = '第二段来自另一个会话。';
+  const reply = (text, turnId = 'turn') => ({
+    connection: 'live', historyCursor: null, active: false, canSend: true, approvals: [], questions: [],
+    turns: [{ id: turnId, saved: true, status: 'completed' }],
+    items: [{ id: 'same', kind: 'agentMessage', turnId, text }]
+  });
+  const server = createServer(async (req, res) => {
+    const { pathname } = new URL(req.url, 'http://127.0.0.1');
+    const data = value => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+    if (pathname === '/api/threads') return data({ threads, workspaces: [], machine });
+    if (pathname === '/api/chatgpt/chats') return data({ state: 'ready', source: 'desktop', chats: [chat], desktopThreadId: chat.id });
+    if (pathname.endsWith('/' + chat.id)) return data({ ...chat, ready: true, messages: [
+      { id: 'same', role: 'assistant', text: '第三段来自对话模式。' }
+    ] });
+    if (pathname.endsWith('/one/history')) return data(reply(original));
+    if (pathname.endsWith('/stream')) {
+      if (pathname.endsWith('/two/stream')) currentStream = res;
+      const state = pathname.endsWith('/two/stream') ? reply(other) : paged ?
+        { ...reply('最近的内容。'.repeat(300), 'latest'), historyCursor: 'before' } : reply(original);
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.write('event: state\ndata: ' + JSON.stringify(state) + '\n\n');
+      return;
+    }
+    if (pathname.startsWith('/api/')) return data({});
+    return serveFrontend(pathname, res);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 710 }, hasTouch: true });
+  const errors = [];
+  page.on('pageerror', err => errors.push(err.message));
+  page.setDefaultTimeout(6500);
+  await page.addInitScript(() => {
+    window.spoken = [];
+    Object.defineProperty(window, 'speechSynthesis', { value: {
+      getVoices: () => [],
+      speak(utterance) { window.currentSpeech = utterance; window.spoken.push(utterance.text); },
+      pause() { this.paused = true; }, resume() { this.paused = false; },
+      cancel() { window.currentSpeech = null; }
+    } });
+  });
+  await page.goto('http://127.0.0.1:' + server.address().port + '/?thread=one');
+  const bar = page.locator('.tts-bar');
+  const list = page.locator('#sheet .tts-row');
+  await page.locator('#messages .speak-button').click();
+  await bar.locator('.tts-toggle').click();
+  assert.equal(await page.evaluate(() => speechSynthesis.paused), true);
+  paged = true;
+  await page.locator('#thread-trigger').click();
+  await page.locator('#thread-results .thread-row').filter({ hasText: threads[1].title }).click();
+  await page.locator('#messages .speak-button').click();
+  await bar.locator('.tts-open-list').click();
+  assert.equal(await list.count(), 2);
+  assert.match(await list.first().innerText(), /已暂停/);
+  assert.match(await list.last().innerText(), /待朗读/);
+  assert.equal(await bar.evaluate(node => node.scrollWidth <= node.clientWidth), true);
+  assert.equal(await list.first().evaluate(node => node.scrollWidth <= node.clientWidth), true);
+  await list.first().locator('.tts-track').click();
+  assert.equal(await page.evaluate(() => speechSynthesis.paused), false);
+  await page.locator('#sheet-close').click();
+  await bar.getByRole('button', { name: '定位当前回复' }).click();
+  const hit = page.locator('#messages .tts-highlight');
+  await hit.waitFor();
+  assert.match(await hit.innerText(), /第一段原文/);
+  assert.equal(await hit.evaluate(node => node.getBoundingClientRect().top >= document.querySelector('#viewport').getBoundingClientRect().top), true);
+  assert.deepEqual(await page.evaluate(() => spoken), [original]);
+  await page.setViewportSize({ width: 1280, height: 840 });
+  await bar.locator('.tts-open-list').click();
+  await list.last().locator('.tts-track').click();
+  await list.first().locator('.tts-track').click();
+  await page.evaluate(() => currentSpeech.onend());
+  await page.waitForFunction(() => spoken.length === 4);
+  assert.deepEqual(await page.evaluate(() => spoken), [original, other, original, other]);
+  await list.first().locator('.tts-discard').click();
+  assert.equal(await list.count(), 1);
+  await list.first().locator('.tts-jump').click();
+  await page.locator('#messages .tts-highlight').filter({ hasText: other }).waitFor();
+  await page.evaluate(() => currentSpeech.onend());
+  await bar.waitFor({ state: 'hidden' });
+  await page.locator('#settings-trigger').click();
+  await page.locator('#quick-tts-list').click();
+  assert.match(await list.first().innerText(), /已读完/);
+  await list.first().locator('.tts-track').click();
+  await page.locator('#sheet-close').click();
+  await page.locator('#mode-chatgpt').click();
+  await page.locator('#chatgpt-messages .speak-button').click();
+  await bar.getByRole('button', { name: '移除当前朗读' }).click();
+  await page.locator('#mode-codex').click();
+  await bar.locator('.tts-target').click();
+  await page.locator('#chatgpt-messages .tts-highlight').waitFor();
+  assert.equal(await page.evaluate(() => spoken.at(-1)), '第三段来自对话模式。');
+  await bar.locator('.tts-open-list').click();
+  await page.getByRole('button', { name: '清空列表' }).click();
+  assert.equal(await list.count(), 0);
+  assert.equal(await bar.isVisible(), false);
+  await page.locator('#sheet-close').click();
+  await page.locator('#mode-codex').click();
+  await page.locator('#messages .speak-button').waitFor();
+  const next = reply(other);
+  next.turns.push({ id: 'auto', saved: true, status: 'completed' });
+  next.items.push({ id: 'new', kind: 'agentMessage', turnId: 'auto', text: '自动朗读的新消息。' });
+  currentStream.write('event: state\ndata: ' + JSON.stringify(next) + '\n\n');
+  await bar.locator('.tts-excerpt').filter({ hasText: '自动朗读的新消息' }).waitFor();
+  await bar.locator('.tts-locate').click();
+  await page.locator('#messages .tts-highlight').filter({ hasText: '自动朗读的新消息' }).waitFor();
+  assert.equal(await page.locator('#messages .speak-button[data-speaking=true]').count(), 1);
+  assert.deepEqual(errors, []);
+});

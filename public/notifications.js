@@ -1,4 +1,12 @@
 let audioCtx;
+let soundSequence = 0;
+const playing = new Set();
+
+function startSound(source, when) {
+  playing.add(source);
+  source.onended = () => playing.delete(source);
+  source.start(when);
+}
 let notificationPermission;
 const bundledCompletionSound = null;
 
@@ -18,11 +26,13 @@ export function notificationSound(kind) {
     const saved = JSON.parse(localStorage.getItem('morai:tone:' + kind));
     if (saved?.mode) return saved;
   } catch {}
-  return { mode: kind === 'complete' ? 'jiang' : 'tone' };
+  return { mode: 'browser' };
 }
 
 export async function saveNotificationSound(kind, mode, file) {
+  const previous = notificationSound(kind);
   const choice = { mode };
+  if (!file && previous.data) Object.assign(choice, { data: previous.data, name: previous.name });
   if (file) {
     if (!file.type.startsWith('audio/') || file.size > 512 * 1024) throw Error('请选择不超过 512 KB 的音频。');
     const bytes = await file.arrayBuffer();
@@ -37,37 +47,47 @@ export async function saveNotificationSound(kind, mode, file) {
     });
   }
   localStorage.setItem('morai:tone:' + kind, JSON.stringify(choice));
-  globalThis.moraiTaskNotifications?.postMessage(JSON.stringify({ action: 'sound', event: kind, ...choice }));
 }
 
 export function playNotificationTone(kind = 'complete') {
+  const sequence = ++soundSequence;
+  for (const source of playing) source.stop();
+  playing.clear();
   const ctx = getAudioContext();
   if (!ctx) return;
   const { mode, data } = notificationSound(kind);
   if (mode === 'off') return;
-  if (mode === 'jiang' || data) {
+  if (mode === 'jiang' || mode === 'file' && data) {
     void (async () => {
-      const encoded = data || bundledCompletionSound;
+      const encoded = mode === 'file' ? data : bundledCompletionSound;
       const audio = encoded ? Uint8Array.from(atob(encoded), ch => ch.charCodeAt(0)).buffer
         : await (await fetch('/task-complete.mp3')).arrayBuffer();
       const source = ctx.createBufferSource();
       source.buffer = await ctx.decodeAudioData(audio);
+      if (sequence !== soundSequence) return;
       source.connect(ctx.destination);
-      source.start();
-    })().catch(() => playTone(ctx, kind));
+      startSound(source, 0);
+    })().catch(() => { if (sequence === soundSequence) playTone(ctx, kind); });
     return;
   }
-  playTone(ctx, kind);
+  playTone(ctx, mode === 'tone' || mode === 'browser' ? kind : mode);
 }
 
 function playTone(ctx, kind) {
   try {
     const now = ctx.currentTime;
-    const notes = kind === 'approval'
+    const melodies = {
+      bell: [[1046.5, 0, 0.38], [1568, 0.12, 0.4]],
+      soft: [[392, 0, 0.26], [523.25, 0.22, 0.36]],
+      short: [[880, 0, 0.12]],
+      rise: [[523.25, 0, 0.16], [659.25, 0.12, 0.16], [784, 0.24, 0.32]],
+      drop: [[988, 0, 0.16], [659.25, 0.18, 0.22]]
+    };
+    const notes = melodies[kind] || (kind === 'approval'
       ? [[659.25, 0, 0.13], [880, 0.14, 0.18], [659.25, 0.34, 0.15]]
       : kind === 'error'
         ? [[440, 0, 0.14], [349.23, 0.16, 0.22]]
-        : [[587.33, 0, 0.12], [880, 0.13, 0.22]];
+        : [[587.33, 0, 0.12], [880, 0.13, 0.22]]);
     for (const [freq, offset, dur] of notes) {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
@@ -78,7 +98,7 @@ function playTone(ctx, kind) {
       gain.gain.exponentialRampToValueAtTime(0.001, now + offset + dur);
       osc.connect(gain);
       gain.connect(ctx.destination);
-      osc.start(now + offset);
+      startSound(osc, now + offset);
       osc.stop(now + offset + dur + 0.02);
     }
   } catch {
@@ -109,10 +129,10 @@ export async function requestTaskNotificationPermission() {
   }
 }
 
-function showBrowserNotification(title, body) {
+function showBrowserNotification(title, body, silent) {
   if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false;
   try {
-    const note = new Notification(title, { body, silent: true, icon: '/morai-icon-192.png', tag: 'morai-task-alert', renotify: true });
+    const note = new Notification(title, { body, silent, icon: '/morai-icon-192.png', tag: 'morai-task-alert', renotify: true });
     note.onclick = () => {
       window.focus();
       note.close();
@@ -197,7 +217,14 @@ export function createTaskAlertMonitor({
       if (finished && triggered?.event !== 'approval') run = undefined;
 
       if (triggered) {
-        if (soundEnabled?.()) playNotificationTone(triggered.event);
+        const dedupKey = [agent || 'codex', threadId, triggered.event,
+          triggered.event === 'approval' ? newApproval : lastTurn.desktopTurnId || lastTurn.id].join(':');
+        const webSound = !globalThis.moraiPetSounds && soundEnabled?.();
+        let useDefaultSound = false;
+        if (globalThis.moraiPetSounds) {
+          try { globalThis.moraiPetSounds.postMessage(JSON.stringify({ action: 'play', event: triggered.event, dedupKey })); }
+          catch { /* The native window closed. */ }
+        }
         if (systemEnabled?.()) {
           const bridge = globalThis.moraiTaskNotifications;
           if (bridge) {
@@ -207,11 +234,13 @@ export function createTaskAlertMonitor({
               }));
             } catch { /* The WebView may have closed. */ }
           } else if (document.hidden || triggered.event === 'approval') {
-            showBrowserNotification(triggered.title, `${threadTitle ? threadTitle + ' · ' : ''}${triggered.detail}`);
+            const audible = webSound && notificationSound(triggered.event).mode === 'browser';
+            useDefaultSound = showBrowserNotification(triggered.title, `${threadTitle ? threadTitle + ' · ' : ''}${triggered.detail}`, !audible) && audible;
           }
         }
+        if (webSound && !useDefaultSound) playNotificationTone(triggered.event);
         onAlert?.({
-          dedupKey: `${agent || 'codex'}:${threadId}:${triggered.event}:${triggered.event === 'approval' ? newApproval : lastTurn?.id}`,
+          dedupKey,
           event: triggered.event,
           agentLabel,
           threadTitle,

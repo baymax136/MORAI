@@ -41,15 +41,30 @@ final class TaskNotificationBridge {
 
     void attach(WebView view, String origin, boolean relay) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return;
+        WebViewCompat.addWebMessageListener(view, "moraiPetSounds", Collections.singleton(origin),
+            (webView, message, sourceOrigin, isMainFrame, reply) -> {
+                String text = message.getData();
+                if (!isMainFrame || activity.isFinishing() || text == null || text.length() > 4096) return;
+                try {
+                    JSONObject data = new JSONObject(text);
+                    switch (data.optString("action")) {
+                        case "settings" -> activity.startActivity(new Intent(activity, TaskSoundsActivity.class));
+                        case "play" -> PetReminderSound.notifyOnce(activity, data);
+                        case "init" -> {
+                            var prefs = PetReminderSound.preferences(activity);
+                            if (!prefs.contains("enabled")) prefs.edit().putBoolean("enabled", data.optBoolean("enabled", true)).apply();
+                        }
+                    }
+                } catch (JSONException ignored) { }
+            });
         WebViewCompat.addWebMessageListener(view, "moraiTaskNotifications", Collections.singleton(origin),
             (webView, message, sourceOrigin, isMainFrame, reply) -> {
                 if (!isMainFrame || activity.isFinishing()) return;
                 String text = message.getData();
-                if (text == null || text.length() > 710000) return;
+                if (text == null || text.length() > 8192) return;
                 try {
                     JSONObject data = new JSONObject(text);
                     switch (data.optString("action")) {
-                        case "sound" -> saveSound(data);
                         case "permission" -> requestPermission(reply);
                         case "show" -> show(origin, relay, data);
                     }
@@ -64,21 +79,6 @@ final class TaskNotificationBridge {
         } else {
             reply.postMessage(manager.areNotificationsEnabled() ? "granted" : "denied");
         }
-    }
-
-    private void saveSound(JSONObject data) {
-        String event = data.optString("event");
-        String mode = data.optString("mode");
-        if (!event.matches("complete|approval|error") || !mode.matches("jiang|tone|off|file")) return;
-        java.io.File file = new java.io.File(activity.getFilesDir(), "task-" + event);
-        if ("file".equals(mode)) {
-            try {
-                byte[] audio = android.util.Base64.decode(data.getString("data"), android.util.Base64.DEFAULT);
-                if (audio.length == 0 || audio.length > 524288) return;
-                try (java.io.FileOutputStream stream = new java.io.FileOutputStream(file)) { stream.write(audio); }
-            } catch (Exception ignored) { return; }
-        } else file.delete();
-        activity.getSharedPreferences("morai-task-sounds", 0).edit().putString(event, mode).apply();
     }
 
     private void show(String origin, boolean relay, JSONObject data) throws JSONException {
@@ -112,6 +112,7 @@ final class TaskNotificationBridge {
             .setContentText(detail)
             .setContentIntent(open)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setSilent(true)
             .setAutoCancel(true)
             .build();
         manager.notify(target.toString() + '#' + event, 0, notification);

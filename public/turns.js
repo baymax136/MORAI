@@ -29,6 +29,7 @@ function reconcile(container, entries, views, create) {
   }
   for (const [key, view] of views) {
     if (keys.has(key)) continue;
+    view.dispose?.();
     view.node.remove();
     views.delete(key);
   }
@@ -695,6 +696,7 @@ export function createTranscript(container, request, tts, onPromote, onHandoff) 
       return views.get(item.turnId)?.itemView(item);
     },
     clear() {
+      for (const view of views.values()) view.dispose?.();
       views.clear();
       container.replaceChildren();
     },
@@ -712,6 +714,7 @@ export function createTranscript(container, request, tts, onPromote, onHandoff) 
         read.url = (id, query) => request.url(threadId, id, query);
         return {
           node,
+          dispose() { for (const block of blocks.values()) block.dispose?.(); },
           itemView(item) {
             const key = item.kind + ':' + item.id;
             const direct = blocks.get(key);

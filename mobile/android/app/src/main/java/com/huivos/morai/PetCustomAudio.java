@@ -48,14 +48,9 @@ final class PetCustomAudio {
         }
     }
 
-    static void save(Context context, Draft draft, boolean remove) throws IOException {
-        File saved = savedFile(context);
-        if (draft != null) {
-            try { Os.rename(draft.file().getPath(), saved.getPath()); }
-            catch (ErrnoException error) { throw new IOException(error); }
-        } else if (remove && saved.exists() && !saved.delete()) {
-            throw new IOException("无法移除自定义音频。");
-        }
+    static void save(File saved, Draft draft) throws IOException {
+        try { Os.rename(draft.file().getPath(), saved.getPath()); }
+        catch (ErrnoException error) { throw new IOException(error); }
     }
 
     private static int duration(File file) throws IOException {

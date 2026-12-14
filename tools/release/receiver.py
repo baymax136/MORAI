@@ -78,6 +78,9 @@ def unpack(archive, directory):
 def current():
     page = LIVE / 'download.html'
     require(not LIVE.is_symlink() and not page.is_symlink())
+    html = page.read_text(encoding='utf8')
+    if '<meta name="morai-batch"' in html:
+        return page_versions(html)['batch']
     return re.search(r'/downloads/windows/(' + VERSION + r'-\d{8})/', page.read_text(encoding='utf8')).group(1)
 
 
@@ -88,17 +91,71 @@ def exchange(other):
         raise OSError(ctypes.get_errno(), '静态目录交换失败')
 
 
-def prepare(folder, release, groups, web, expected):
+
+def page_versions(html):
+    pattern = VERSION + r'-\d{8}'
+    ids = {}
+    for platform in ('windows', 'macos', 'android'):
+        matches = set(re.findall('/downloads/' + platform + '/(' + pattern + ')/', html))
+        require(len(matches) == 1)
+        ids[platform] = matches.pop()
+    for key in ('batch', 'web'):
+        matches = re.findall('<meta name="morai-' + key + '" content="(' + pattern + ')">', html)
+        require(len(matches) <= 1)
+        ids[key] = matches[0] if matches else ids['windows']
+    return ids
+
+
+def newer_id(left, right):
+    return tuple(map(int, left.split('-')[0].split('.'))) > tuple(map(int, right.split('-')[0].split('.')))
+
+
+def prepare_selected(folder, release, args):
+    require(len(args) >= 6)
+    previous, web_id, windows, macos, android = args[:5]
+    for value in args[:5]:
+        require(re.fullmatch(VERSION + r'-\d{8}', value))
+    old = page_versions((LIVE / 'download.html').read_text(encoding='utf8'))
+    require(old['batch'] == previous)
+    ids = dict(web=web_id, windows=windows, macos=macos, android=android)
+    changed = [p for p in ids if ids[p] != old[p]]
+    require(changed and all(newer_id(ids[p], old[p]) for p in changed))
+    groups = packages(android.split('-')[0])
+    selected = {p: names for p, names in groups.items() if p in changed}
+    archive = ('MORAI-Relay-Static-' if 'web' in changed else 'MORAI-Download-') + release.split('-')[0] + '.zip'
+    prepare(folder, release, selected, archive, args[5:], ids)
+
+
+def prepare(folder, release, groups, web, expected, ids=None):
     paths = [n for names in groups.values() for n in names] + [web]
     require(len(expected) == len(paths))
     for name, check in zip(paths, expected):
         require(digest(folder / name) == check)
     with tempfile.TemporaryDirectory(dir=str(folder)) as temp:
         stage = Path(temp)
-        unpack(folder / web, stage)
+        if web.startswith('MORAI-Download-'):
+            # Only the download page may change in a client-only batch.
+            with zipfile.ZipFile(str(folder / web)) as archive:
+                require(archive.namelist() == ['static/download.html'])
+                require(archive.infolist()[0].file_size < 4 * 1024 ** 2)
+                require(not any(p.is_symlink() for p in LIVE.rglob('*')))
+                shutil.copytree(str(LIVE), str(stage / 'static'))
+                (stage / 'static/download.html').write_bytes(archive.read('static/download.html'))
+        else:
+            unpack(folder / web, stage)
         html = (stage / 'static/download.html').read_text(encoding='utf8')
+        if ids:
+            require(page_versions(html) == dict(ids, batch=release))
+            for platform, names in packages(ids['android'].split('-')[0]).items():
+                for name in names + ['SHA256SUMS.txt']:
+                    path = '/downloads/{}/{}/{}'.format(platform, ids[platform], name)
+                    require('href="' + path + '"' in html)
+                    require('href="https://oss.xwksj.com/morai' + path + '"' in html)
+                    if platform not in groups:
+                        require((ROOT / path[1:]).is_file())
         for platform, names in groups.items():
-            dest = ROOT / 'downloads' / platform / release
+            directory = ids[platform] if ids else release
+            dest = ROOT / 'downloads' / platform / directory
             require(not dest.parent.is_symlink() and not dest.is_symlink())
             pkg = stage / platform
             pkg.mkdir(mode=0o755)
@@ -108,7 +165,7 @@ def prepare(folder, release, groups, web, expected):
                 sums += expected[paths.index(name)] + '  ' + name + '\n'
             (pkg / 'SHA256SUMS.txt').write_text(sums, encoding='ascii')
             for item in pkg.iterdir():
-                require('href="/downloads/{}/{}/{}"'.format(platform, release, item.name) in html)
+                require('href="/downloads/{}/{}/{}"'.format(platform, directory, item.name) in html)
                 if dest.exists():
                     require(digest(dest / item.name) == digest(item))
             if not dest.exists():
@@ -129,7 +186,7 @@ def main(command):
     lock = (STORE / 'lock').open('a')
     fcntl.flock(lock, fcntl.LOCK_EX)
     if command == 'status':
-        print('MORAI/1', current())
+        print('MORAI/2', current())
         return
     op, release, *args = command.split()
     require(re.fullmatch(VERSION + r'-\d{8}', release))
@@ -149,14 +206,19 @@ def main(command):
     else:
         require(tuple(map(int, version.split('.'))) > tuple(map(int, current().split('-')[0].split('.'))))
         if op in ('has', 'put'):
-            require(len(args) == 2 and args[0] in names)
+            require(len(args) == 2)
+            require(args[0] in names or args[0] == 'MORAI-Download-' + version + '.zip' or
+                    re.fullmatch(r'MORAI-Android-' + VERSION + r'-Debug\.apk', args[0]))
             target = folder / args[0]
             if op == 'has':
                 print('OK' if target.exists() and digest(target) == args[1] else 'MISSING')
                 return
             folder.mkdir(mode=0o700, exist_ok=True)
             receive(target, args[1])
+        elif op == 'prepare2':
+            prepare_selected(folder, release, args)
         elif op == 'prepare':
+            require('<meta name="morai-batch"' not in (LIVE / 'download.html').read_text(encoding='utf8'))
             prepare(folder, release, groups, web, args)
         else:
             raise ValueError('操作不支持')

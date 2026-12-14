@@ -801,7 +801,7 @@ export function createMessage(item, loadText, threadId, tts, onPromote, onHandof
     } finally { more.disabled = false; }
   }
   more.addEventListener('click', () => void loadMore());
-  let speakButton;
+  let speakButton, unsubscribeSpeak;
   let speakId = item.id;
   let syncSpeak = () => {};
   if (translatable) {
@@ -839,16 +839,18 @@ export function createMessage(item, loadText, threadId, tts, onPromote, onHandof
     speakButton = iconButton('volume', '朗读回复', 'icon-button speak-button');
     speakButton.setAttribute('aria-pressed', 'false');
     syncSpeak = () => {
-      const active = tts.isPlaying(speakId);
-      const queuedPos = tts.queuePosition ? tts.queuePosition(speakId) : 0;
+      const active = tts.isPlaying(speakId, currentItem);
+      const paused = active && tts.isPaused?.();
+      const queuedPos = tts.queuePosition ? tts.queuePosition(speakId, currentItem) : 0;
       const queued = queuedPos > 0;
       speakButton.setAttribute('aria-pressed', String(active || queued));
-      speakButton.dataset.speaking = String(active);
+      speakButton.dataset.speaking = String(active && !paused);
+      speakButton.dataset.paused = String(Boolean(paused));
       speakButton.dataset.queued = String(queued);
       if (queued) speakButton.dataset.queuePos = String(queuedPos);
       else delete speakButton.dataset.queuePos;
       const label = active
-        ? '停止当前朗读'
+        ? (paused ? '继续朗读' : '停止当前朗读')
         : queued
           ? `排队朗读中（第 ${queuedPos} 位，点击取消排队）`
           : '朗读回复（播放中将自动排队）';
@@ -856,10 +858,10 @@ export function createMessage(item, loadText, threadId, tts, onPromote, onHandof
       speakButton.setAttribute('aria-label', label);
     };
     speakButton.addEventListener('click', () => {
-      tts.toggle(speakId, activeDisplayedText());
+      tts.toggle(speakId, activeDisplayedText(), currentItem);
       syncSpeak();
     });
-    tts.subscribe(() => { if (speakButton.isConnected) syncSpeak(); });
+    unsubscribeSpeak = tts.subscribe(() => { if (speakButton.isConnected) syncSpeak(); });
     syncSpeak();
     metadata.append(queueStatus, promoteButton, time, translateButton, speakButton, copyButton(() => activeDisplayedText()));
   } else if (translatable) {
@@ -875,6 +877,7 @@ export function createMessage(item, loadText, threadId, tts, onPromote, onHandof
   return {
     node,
     loadMore,
+    dispose() { unsubscribeSpeak?.(); },
     searchText: () => lastText,
     update(next) {
       currentItem = next;

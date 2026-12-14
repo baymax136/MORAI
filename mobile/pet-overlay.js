@@ -4,7 +4,9 @@ import { connectPetRelay, installOverlayAssets } from './relay-transport.js';
 
 const builtins = new Set(BUILTIN_PETS.map(pet => pet.id));
 const status = document.getElementById('overlay-status');
-const monitor = createTaskAlertMonitor();
+const monitor = createTaskAlertMonitor({ notifyInitialApprovals: true, onAlert({ event, dedupKey }) {
+  window.moraiOverlayEvents?.postMessage(JSON.stringify({ event, dedupKey }));
+} });
 const connectionFetch = installOverlayAssets();
 window.fetch = connectionFetch;
 const BrowserEventSource = window.EventSource;
@@ -190,10 +192,15 @@ function followSession() {
       if (state.reconnecting || state.writerReconnect || state.activation === 'opening' || !['live', 'history'].includes(state.connection)) return;
       lastState = state;
       animateState(state);
-      const alert = monitor.observe(state, { threadId: thread, agentLabel: agent });
+      const alert = monitor.observe(state, { threadId: thread, agent, agentLabel: agent });
       if (alert) showReminder(alert.event);
       else if (state.approvals?.length || state.questions?.length || state.otherRequests > 0) {
-        if (status.dataset.event !== 'approval') showReminder('approval');
+        if (status.dataset.event !== 'approval') {
+          showReminder('approval');
+          if (state.otherRequests > 0) window.moraiOverlayEvents?.postMessage(JSON.stringify({
+            event: 'approval', dedupKey: [agent, thread, 'approval', state.turns?.at(-1)?.id, state.otherRequests].join(':')
+          }));
+        }
       } else if (status.dataset.event === 'approval' || status.dataset.event === 'offline') notice('', '');
     } catch { /* Wait for the next complete snapshot. */ }
   });

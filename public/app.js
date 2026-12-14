@@ -3,7 +3,8 @@ import { initRelayTransport } from './relay-transport.js?v=relay-machines-1';
 import { copyText, element, formatTime, transcriptSearchContent } from './message.js';
 import { installPairing } from './pairing.js?v=pwa-colors-1';
 import { installVoice } from './voice.js';
-import { createAutoSpeakTracker, createTtsPlayer, markSpokenRows, selectAutoSpeakReplies } from './tts-player.js';
+import { createAutoSpeakTracker, createTtsPlayer, markSpokenRows, selectAutoSpeakReplies, speechFingerprint } from './tts-player.js';
+import { installTtsControls } from './tts-controls.js';
 import { attachmentType, imageFilename, imageFormat, maxAttachments, maxAttachmentBytes, maxDocumentBytes } from './attachment-types.js';
 import { installTaskPanels } from './task-panels.js';
 import { countTranscriptKeywords, createTranscript, highlightTranscriptKeywords } from './turns.js';
@@ -17,7 +18,7 @@ import { showRemoteControl } from './remote-control.js';
 import { createSendQueue, reconcileOptimisticRows } from './send-queue.js';
 import { dismissibleError, localizeError, localizeErrorMessage } from './error-text.js';
 import { createUsageCircle, exhaustedQuotaInfo, formatQuotaCountdown } from './usage-circles.js';
-import { createTaskAlertMonitor, notificationSound, saveNotificationSound, playNotificationTone, requestTaskNotificationPermission } from './notifications.js?v=local-notifications-1';
+import { createTaskAlertMonitor, notificationSound, saveNotificationSound, playNotificationTone, requestTaskNotificationPermission } from './notifications.js?v=local-notifications-2';
 import * as workspaceDownloads from './workspace-download.js';
 import { downloadWorkspaceLink, openWorkspaceFilesSheet, setDownloadMachine, showDownloads } from './workspace-files.js?v=resume-1';
 import { openWebTerminalSheet } from './web-terminal.js';
@@ -462,9 +463,11 @@ const ttsPlayer = createTtsPlayer({
   },
   onError: message => showFeedback(message, true, false, 'tts')
 });
+// Older Android direct connections can supply a bundled player without playlist support.
+const pauseTts = ttsPlayer.pause ?? ttsPlayer.stop;
 ttsChannel?.addEventListener('message', event => {
   if (event?.data?.type === 'claim' && event.data.clientId && event.data.clientId !== ttsClientId) {
-    ttsPlayer.stop();
+    pauseTts();
   }
 });
 // Focusing another desktop tab must not stop a reply already playing.
@@ -474,21 +477,38 @@ if (!isDesktopViewport) {
     if (!document.hidden) claimTtsClient(false);
   });
 }
-const ttsBridge = {
-  toggle: (id, text) => {
-    if (!ttsPlayer.isPlaying(id) && !ttsPlayer.isQueued(id)) claimTtsClient(true);
-    return ttsPlayer.toggle(id, text);
-  },
-  enqueue: (id, text) => {
-    claimTtsClient(true);
-    return ttsPlayer.enqueue(id, text);
-  },
-  isPlaying: id => ttsPlayer.isPlaying(id),
-  isQueued: id => ttsPlayer.isQueued(id),
-  queuePosition: id => ttsPlayer.queuePosition(id),
-  isEnabled: () => ttsEnabled(),
-  subscribe: fn => ttsPlayer.subscribe(fn)
-};
+function speechBridge(isChat = false) {
+  const thread = () => isChat ? chatgpt.id : selected;
+  const agent = () => isChat ? 'chatgpt' : activeAgent;
+  // Message IDs may repeat across agents, conversations and turns.
+  const key = (id, item) => JSON.stringify([agent(), thread(), isChat ? '' : item?.turnId || '', id || speechFingerprint(item?.text)]);
+  function origin(messageId, text, item) {
+    const threadId = thread();
+    const title = isChat ? chatgpt.title() : threads.find(row => row.id === threadId)?.title || state?.title;
+    return {
+      agent: agent(), threadId, messageId, turnId: item?.turnId,
+      title: (isChat ? 'ChatGPT' : agentLabel()) + ' · ' + (title || '当前会话'),
+      excerpt: speechFingerprint(item?.text || text)
+    };
+  }
+  return {
+    toggle(id, text, item) {
+      const uid = key(id, item);
+      if ((!ttsPlayer.isPlaying(uid) || ttsPlayer.isPaused?.()) && !ttsPlayer.isQueued(uid)) claimTtsClient(true);
+      return ttsPlayer.toggle(uid, text, { origin: origin(id, text, item) });
+    },
+    enqueue(id, text, item) {
+      return ttsPlayer.enqueue(key(id, item), text, { auto: true, origin: origin(id, text, item) });
+    },
+    isPlaying: (id, item) => ttsPlayer.isPlaying(key(id, item)),
+    isPaused: () => ttsPlayer.isPaused?.(),
+    queuePosition: (id, item) => ttsPlayer.queuePosition(key(id, item)),
+    isEnabled: () => ttsEnabled(),
+    subscribe: fn => ttsPlayer.subscribe(fn)
+  };
+}
+const ttsBridge = speechBridge();
+const chatTts = speechBridge(true);
 
 function itemUrl(threadId, id, query, base = agentBase()) {
   return base + '/threads/' + threadId + '/items/' + encodeURIComponent(id) + '?' + new URLSearchParams(query);
@@ -685,7 +705,7 @@ function drawHistory(next, { allowAutoSpeak = false } = {}) {
     if (toSpeak.length && autoSpeakEnabled() && (isDesktopViewport || document.visibilityState === 'visible') &&
         configPage.hidden && conversationMode === 'codex') {
       for (const entry of toSpeak) {
-        void ttsPlayer.enqueue(entry.id, entry.text, { auto: true });
+        void ttsBridge.enqueue(entry.id, entry.text, entry);
       }
     }
   }
@@ -746,6 +766,7 @@ function clearHistoryHit(hit) {
 }
 
 function clearSearchJump() {
+  clearTimeout(historyFeed?.search?.timeout);
   historyFeed?.search?.controller.abort();
   if (historyFeed) delete historyFeed.search;
   clearHistoryHit(searchNavigation?.hit);
@@ -756,8 +777,60 @@ function clearSearchJump() {
   syncSearchNavigation();
 }
 
+let highlightedReply, replyHighlightTimer;
+function revealSpeechNode(node) {
+  if (!node?.isConnected) return false;
+  clearTimeout(replyHighlightTimer);
+  highlightedReply?.classList.remove('tts-highlight');
+  highlightedReply = node;
+  node.classList.add('tts-highlight');
+  scrollToHistoryHit(node);
+  replyHighlightTimer = setTimeout(() => {
+    node.classList.remove('tts-highlight');
+    highlightedReply = undefined;
+  }, 2500);
+  return true;
+}
+
+async function locateSpeech(origin) {
+  const { agent, threadId } = origin;
+  if (sheet.open) sheet.close();
+  clearSearchJump();
+  if (agent === 'chatgpt') {
+    if (conversationMode !== 'chatgpt' || chatgpt.id !== threadId) changeMode('chatgpt', threadId);
+    chatgpt.locateReply(origin, revealSpeechNode);
+    return;
+  }
+  if (activeAgent !== agent) {
+    await switchAgent(agent, threadId, '朗读对应的会话暂不可用。');
+  } else {
+    if (conversationMode !== 'codex') changeMode('codex');
+    if (selected !== threadId) select(threadId);
+  }
+  if (historyFeed?.id !== threadId || agent !== activeAgent || conversationMode !== 'codex') return;
+  const feed = historyFeed;
+  const target = { speech: origin, base: agentBase(), controller: new AbortController() };
+  feed.search = target;
+  // Some desktop adapters do not report a history cursor until the first saved turn.
+  target.timeout = setTimeout(() => {
+    if (historyFeed !== feed || feed.search !== target || target.running) return;
+    clearSearchJump();
+    showFeedback('暂时未找到朗读对应的回复。', true);
+  }, 12000);
+  locateSearchHit(feed);
+}
+
 function searchHistoryItems(rows, target) {
   const items = [...rows].flatMap(row => row.items).reverse();
+  if (target.speech) {
+    const { turnId, messageId, excerpt } = target.speech;
+    const replies = items.filter(item => item.kind === 'agentMessage');
+    const item = replies.find(row => messageId && row.id === messageId && (!turnId || row.turnId === turnId));
+    if (item) return { item };
+    // A live reply can be assigned a new ID when it is saved to history.
+    const saved = replies.find(row => excerpt && speechFingerprint(row.text) === excerpt);
+    return saved ? { item: saved, fallback: saved.turnId !== turnId } : undefined;
+  }
   let fallback;
   for (const item of items) {
     const text = item.text || '';
@@ -1062,7 +1135,7 @@ function locateSearchHit(feed) {
         seen.add(feed.cursor);
         if (!loading) {
           loading = feed.loading = true;
-          olderMessages.textContent = '正在定位搜索结果…';
+          olderMessages.textContent = target.speech ? '正在定位朗读原文…' : '正在定位搜索结果…';
           olderMessages.disabled = true;
         }
         const page = await requestHistoryPage(target.base, feed.id, feed.cursor, target.controller.signal);
@@ -1077,15 +1150,20 @@ function locateSearchHit(feed) {
       if (feed.cursor === undefined && !match) return;
       delete feed.search;
       if (changed) drawHistory(state);
-      if (!match || !showHistorySearchItem(feed, match.item, match.needle, target)) {
+      if (target.speech) {
+        if (!match || !revealSpeechNode(replies.itemView(match.item)?.node)) {
+          showFeedback('暂时未找到朗读对应的回复。', true);
+        }
+      } else if (!match || !showHistorySearchItem(feed, match.item, match.needle, target)) {
         showFeedback('找不到这条搜索结果在会话中的位置。', true);
       }
     } catch (error) {
       if (!current()) return;
       delete feed.search;
       if (changed) drawHistory(state);
-      showFeedback(localizeError(error, '定位搜索结果失败，请重试。'), true);
+      showFeedback(localizeError(error, target.speech ? '定位朗读原文失败，请重试。' : '定位搜索结果失败，请重试。'), true);
     } finally {
+      if (feed.search !== target) clearTimeout(target.timeout);
       target.running = false;
       if (loading) {
         feed.loading = false;
@@ -1145,7 +1223,6 @@ async function readOlderMessages(feed, reveal) {
 
 function resetHistory(id) {
   clearSearchJump();
-  ttsPlayer.stop();
   scrollTop = 0;
   lastSessionMcpSignature = '';
   if (sessionMcpBanner) {
@@ -1254,8 +1331,8 @@ const voice = installVoice(byId('voice'), input, (text, error, persistent) => sh
   polishText: polishSpeechText
 });
 
-byId('voice')?.addEventListener('pointerdown', () => ttsPlayer.stop());
-byId('voice')?.addEventListener('click', () => ttsPlayer.stop());
+byId('voice')?.addEventListener('pointerdown', () => pauseTts());
+byId('voice')?.addEventListener('click', () => pauseTts());
 polishDraft?.addEventListener('click', async () => {
   const raw = input.value;
   if (!raw.trim() || polishDraft.disabled) return;
@@ -1467,6 +1544,15 @@ function updateSend() {
 }
 
 let dismissSheetContent;
+const openTtsList = ttsPlayer.playlist && installTtsControls({
+  player: ttsPlayer,
+  claim: () => claimTtsClient(true),
+  locate: locateSpeech,
+  openList: render => {
+    const content = showSheet('朗读列表');
+    dismissSheetContent = render(content);
+  }
+});
 function dismissSheet() {
   const dismiss = dismissSheetContent;
   dismissSheetContent = undefined;
@@ -3523,14 +3609,14 @@ const chatgpt = installChatgpt({
     showFeedback(`已加入 ChatGPT 对话附件到 ${agentLabel()}。`);
   },
   tts: {
-    ...ttsBridge,
+    ...chatTts,
     isAutoSpeak: () => autoSpeakEnabled(),
     canSpeakInBackground: () => isDesktopViewport && autoSpeakEnabled(),
     speak: (id, text) => {
       if (!document.hidden) claimTtsClient(true);
-      return ttsPlayer.enqueue(id, text, { auto: true });
+      return chatTts.enqueue(id, text);
     },
-    stop: () => ttsPlayer.stop()
+    stop: () => pauseTts()
   },
   getMachineCapabilities: () => machine?.capabilities || {},
   onStateChange: next => {
@@ -3959,7 +4045,7 @@ function resetSession(nextAgent) {
   activeAgent = nextAgent;
 }
 
-async function switchAgent(nextAgent, requestedThread) {
+async function switchAgent(nextAgent, requestedThread, missingMessage) {
   if (nextAgent === activeAgent && conversationMode === 'codex' && !requestedThread) return;
   const switched = nextAgent !== activeAgent;
   if (switched) resetSession(nextAgent);
@@ -3979,7 +4065,7 @@ async function switchAgent(nextAgent, requestedThread) {
     } else if (requestedThread) {
       updateSession();
       notice.hidden = false;
-      notice.textContent = '目标会话暂不可用。重新打开该会话后将继续发送队列中的交接。';
+      notice.textContent = missingMessage || '目标会话暂不可用。重新打开该会话后将继续发送队列中的交接。';
     } else showEmptyThreads();
     if (configPage.hidden && !threadTrigger.disabled) syncChatPath();
   } catch (error) {
@@ -3995,7 +4081,6 @@ function changeMode(mode, chatId) {
     !threadTrigger.disabled && machine?.capabilities?.remoteControl;
   if (mode !== conversationMode) {
     clearSearchJump();
-    ttsPlayer.stop();
     if (sheet.open) sheet.close();
     referenceSuggestions.close();
     if (isChatgpt) voice.cancel();
@@ -4061,7 +4146,7 @@ function syncConfigRoute() {
   );
   if (open) {
     voice.cancel();
-    ttsPlayer.stop();
+    pauseTts();
     resetFeedback();
     if (sheet.open) sheet.close();
     configuration.open();
@@ -4241,19 +4326,38 @@ byId('quick-auto-speak')?.addEventListener('change', event => {
   const checked = event.target.checked;
   savePreference('auto-speak', String(checked));
   if (checked) claimTtsClient(true);
-  else ttsPlayer.stop();
+  else pauseTts();
   showFeedback(checked ? '已开启：收到 AI 回复后自动语音播报。' : '已关闭自动语音播报。');
 });
+if (globalThis.moraiPetSounds) {
+  byId('quick-notify-sound')?.closest('label')?.remove();
+  globalThis.moraiPetSounds.postMessage(JSON.stringify({ action: 'init', enabled: preference('notify-sound', 'true') !== 'false' }));
+}
+if (!openTtsList) byId('quick-tts-list')?.setAttribute('hidden', '');
+byId('quick-tts-list')?.addEventListener('click', () => {
+  closeSettingsMenu();
+  openTtsList?.();
+});
 byId('task-sounds')?.addEventListener('click', () => {
+  if (globalThis.moraiPetSounds) {
+    closeSettingsMenu();
+    globalThis.moraiPetSounds.postMessage(JSON.stringify({ action: 'settings' }));
+    return;
+  }
   closeSettingsMenu();
   const content = showSheet('自定义提示音');
-  content.append(element('p', '每类提醒可单独设置。自定义音频仅保存在本机，最长 15 秒，最大 512 KB。', 'subtext'));
+  content.append(element('p', '默认使用浏览器通知声，前台和试听时使用对应事件的电子音。可导入最长 15 秒、最大 512 KB 的本机音频。', 'subtext'));
   for (const [kind, title] of [['complete', '任务完成'], ['approval', '需要审批或回答'], ['error', '执行出错']]) {
     const field = choiceField(title);
     const note = element('p', '', 'subtext');
     const refresh = () => {
       const choice = notificationSound(kind);
-      const options = [{ id: 'jiang', name: '酱酱' }, { id: 'tone', name: '内置铃声' }, { id: 'off', name: '静音' }];
+      const options = [
+        { id: 'browser', name: '浏览器默认提示音' }, { id: 'tone', name: '按事件区分的电子音' }, { id: 'bell', name: '清脆铃声' },
+        { id: 'soft', name: '柔和双音' }, { id: 'short', name: '短促提示' },
+        { id: 'rise', name: '上扬三音' }, { id: 'drop', name: '水滴双响' },
+        { id: 'jiang', name: '酱酱' }, { id: 'off', name: '静音' }
+      ];
       if (choice.data) options.push({ id: 'file', name: choice.name });
       setChoices(field.control, options, choice.mode);
     };
@@ -4283,7 +4387,7 @@ byId('quick-notify-sound')?.addEventListener('change', event => {
   const checked = event.target.checked;
   savePreference('notify-sound', String(checked));
   if (checked) playNotificationTone('complete');
-  showFeedback(checked ? '已开启任务完成与审批提示音。' : '已关闭提示音。');
+  showFeedback(checked ? '已开启任务提示音。' : '已关闭提示音。');
 });
 byId('quick-notify-browser')?.addEventListener('change', async event => {
   const checked = event.target.checked;
@@ -5892,6 +5996,7 @@ setInterval(() => {
 }, 15_000);
 
 function requirePairing(message) {
+  ttsPlayer.stop();
   paired = false;
   byId('quota').hidden = true;
   referenceCatalog = undefined;
@@ -6275,6 +6380,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 async function switchAndroidHost(hostId, previousId) {
+  ttsPlayer.stop();
   const generation = ++hostGeneration;
   if (sheet.open) sheet.close();
   if (machine && paired && previousId) cachedHosts.set(previousId, { machine, threads, workspaces, activeAgent });

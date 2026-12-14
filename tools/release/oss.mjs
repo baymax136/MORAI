@@ -55,21 +55,23 @@ export async function checkOss(auth,id) {
   await request(auth,'/morai/downloads/releases/'+id+'/SHA256SUMS.txt','HEAD');
 }
 
-export function objects(id,entries) {
+export function objects(id,entries,plan) {
   if (!/^\d+\.\d+\.\d+-\d{8}$/.test(id)) throw Error('OSS 版本目录错误');
   const list = [...entries];
   for (const folder of new Set(entries.map(e=>e.folder).filter(Boolean))) {
     const data = Buffer.from(entries.filter(e=>e.folder===folder).map(e=>e.hash+'  '+e.name+'\n').join(''));
-    list.push({folder,name:'SHA256SUMS.txt',data,bytes:data.length,hash:hash(data)});
+    list.push({folder,dir:entries.find(e=>e.folder===folder).dir,name:'SHA256SUMS.txt',data,bytes:data.length,hash:hash(data)});
   }
   const poster = readFileSync('public/community.html','utf8').match(/src="\/(morai-wechat-community-\d{8}\.png)"/)?.[1];
-  if (poster) {
+  if (poster && (!plan || plan.targets.includes('web'))) {
     const data = readFileSync('public/'+poster);
-    list.push({folder:'community',name:poster,data,bytes:data.length,hash:hash(data)});
+    list.push({folder:'community',dir:plan?.next.web,name:poster,data,bytes:data.length,hash:hash(data)});
   }
   return list.map(e=>{
     if (!/^(windows|macos|android|community)?$/.test(e.folder) || !/^[a-zA-Z0-9][\w.-]+$/.test(e.name)) throw Error('OSS 文件路径错误');
-    const url = ossBase+'/downloads/'+(e.folder||'releases')+'/'+id+'/'+e.name;
+    const dir=e.dir||id;
+    if (!/^\d+\.\d+\.\d+-\d{8}$/.test(dir)) throw Error('OSS 版本目录错误');
+    const url = ossBase+'/downloads/'+(e.folder||'releases')+'/'+dir+'/'+e.name;
     return {...e,url,key:new URL(url).pathname};
   });
 }
@@ -112,8 +114,8 @@ async function verify(e) {
   console.log('OSS 已校验',e.url);
 }
 
-export async function publishOss(auth,id,entries) {
-  const queue = objects(id,entries);
+export async function publishOss(auth,id,entries,plan) {
+  const queue = objects(id,entries,plan);
   async function worker() {
     while (queue.length) {
       const e = queue.shift();

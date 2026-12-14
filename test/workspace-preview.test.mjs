@@ -28,6 +28,9 @@ test('消息文件先预览，支持 Markdown、源代码、图像、视频、�
     '4 0 obj << /Type /Page /Parent 2 0 R >> endobj\n' +
     '5 0 obj << /Length 21 >> stream\n0 0 200 300 re f\nendstream\nendobj\ntrailer << /Root 1 0 R /Size 6 >>\n%%EOF';
   const contents = {
+    'demo.html':'<!DOCTYPE html><html><head><style>h1{color:rgb(11,22,33)}</style><meta http-equiv="refresh" content="0;url=/preview-leak"></head><body><h1 onclick="bad()">静态页面测试</h1><img src="/preview-leak"><script>bad()</script><a href="/preview-leak">链接</a></body></html>',
+    'vector.svg':'<svg xmlns="http://www.w3.org/2000/svg" width="80" height="50"></svg>',
+    'data.xml':'<root><item>正文</item></root>',
     'pages.pdf':pdf, 'bad.pdf':'not a pdf',
     'word.docx':archive('word/document.xml','<w:p xmlns:w="word"><w:r><w:t>文档正文</w:t></w:r></w:p>'),
     'slides.pptx':archive('ppt/slides/slide1.xml','<p><t>幻灯片</t></p>'),
@@ -81,6 +84,33 @@ test('消息文件先预览，支持 Markdown、源代码、图像、视频、�
     }
   },Object.keys(contents));
   const dialog=page.getByRole('dialog');
+  const outbound = [];
+  await page.route('**/preview-leak*', route => { outbound.push(route.request().url()); return route.abort(); });
+  for (const name of ['demo.html', 'vector.svg', 'data.xml', 'note.md', 'table.csv', 'config.json']) {
+    await page.getByRole('link', { name, exact: true }).click();
+    const modes = dialog.locator('.workspace-modes');
+    const preview = modes.getByRole('button', { name: '预览' });
+    await preview.waitFor({ timeout: 5000 });
+    assert.equal(await preview.getAttribute('aria-pressed'), 'true');
+    if (name === 'demo.html') {
+      const frame = dialog.frameLocator('iframe');
+      await frame.getByText('静态页面测试').waitFor({timeout:3000});
+      assert.equal(await frame.locator('h1').evaluate(el=>getComputedStyle(el).color), 'rgb(11, 22, 33)');
+      assert.equal(await frame.locator('script, [onclick], [href], meta[http-equiv="refresh"]').count(), 0);
+      assert.equal(await dialog.locator('iframe').getAttribute('sandbox'), '');
+    }
+    if (name === 'vector.svg') await page.waitForFunction(()=>document.querySelector('dialog img')?.naturalWidth===80);
+    if (name === 'data.xml') await dialog.locator('summary').first().waitFor();
+    await modes.getByRole('button', { name: '源码' }).click();
+    const code = dialog.locator('.workspace-preview-content:not([hidden]) > .code-block code');
+    await code.waitFor({timeout:3000});
+    assert.equal((await code.locator('.code-line').allTextContents()).join('\n'), contents[name]);
+    await preview.click();
+    assert.equal(await preview.getAttribute('aria-pressed'), 'true');
+    assert.equal(await dialog.locator('.workspace-modes ~ .workspace-preview-content').last().isVisible(), false);
+    await dialog.getByText('关闭').click();
+  }
+  assert.deepEqual(outbound, []);
   await page.getByRole('link',{name:'pages.pdf'}).click();
   await dialog.getByText('1 / 2').waitFor({timeout:8000});
   const canvas = dialog.locator('canvas');
@@ -236,7 +266,7 @@ test('手机菜单可设置分事件音效，消息中的本地路径可以打�
   await page.goto('http://127.0.0.1:' + port + '/?view=home');
   await page.evaluate(() => document.getElementById('task-sounds').click());
   assert.deepEqual(errors, []);
-  assert.equal(await page.getByLabel('任务完成', { exact: true }).inputValue(), 'jiang');
+  assert.equal(await page.getByLabel('任务完成', { exact: true }).inputValue(), 'browser');
   await page.getByLabel('执行出错', { exact: true }).selectOption('off');
   await page.locator('#sheet input[type=file]').nth(1).setInputFiles(join(process.cwd(), 'assets', '酱酱.mp3'));
   await page.locator('#sheet').getByText('已保存', { exact: true }).nth(1).waitFor();
@@ -253,7 +283,19 @@ test('手机菜单可设置分事件音效，消息中的本地路径可以打�
     }
     return { paths, sounds: ['complete', 'approval', 'error'].map(kind => notificationSound(kind).mode) };
   });
-  assert.deepEqual(result, { paths: ['结果', '其他 文件'], sounds: ['jiang', 'file', 'off'] });
+  assert.deepEqual(result, { paths: ['结果', '其他 文件'], sounds: ['browser', 'file', 'off'] });
+  const approval = page.getByLabel('需要审批或回答', { exact: true });
+  await approval.selectOption('bell');
+  await approval.selectOption('file');
+  assert.ok(await approval.locator('option').count() >= 9);
+  await page.addInitScript(() => {
+    window.messages = [];
+    window.moraiPetSounds = { postMessage: raw => window.messages.push(JSON.parse(raw)) };
+  });
+  await page.reload();
+  await page.evaluate(() => document.getElementById('task-sounds').click());
+  assert.deepEqual(await page.evaluate(() => window.messages.map(m => m.action)), ['init', 'settings']);
+  assert.equal(await page.locator('#quick-notify-sound').count(), 0);
   assert.deepEqual(errors, []);
 });
 

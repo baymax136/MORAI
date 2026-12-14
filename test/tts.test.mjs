@@ -709,3 +709,128 @@ test('desktop speech that finishes synthesizing in the background uses Web Audio
   assert.equal(sources[1].stopped, true);
   assert.equal(contexts[0].state, 'closed');
 });
+
+test('reading list holds a pending audio request while paused, discards stale responses, and keeps replay order', async t => {
+  const original = globalThis.Audio;
+  const audio = [];
+  globalThis.Audio = class extends EventTarget {
+    constructor() { super(); audio.push(this); }
+    play() { this.paused = false; return Promise.resolve(); }
+    pause() { this.paused = true; }
+  };
+  const pending = [];
+  const player = createTtsPlayer({
+    getMode: () => 'cloud',
+    fetchAudio: (text, speed, signal) => new Promise(resolve => {
+      pending.push({ text, signal, finish: () => resolve(new Blob([text])) });
+    })
+  });
+  t.after(() => {
+    player.stop();
+    if (original === undefined) delete globalThis.Audio;
+    else globalThis.Audio = original;
+  });
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  const origin = { threadId: 'alpha', messageId: 'a' };
+  const first = player.enqueue('a', '第一条。', { origin });
+  const second = player.enqueue('b', '第二条。');
+  const third = player.enqueue('c', '第三条。');
+  assert.equal(player.pause(), true);
+  pending[0].finish();
+  await tick();
+  assert.equal(audio.length, 0);
+  assert.equal(player.playlist()[0].origin, origin);
+  assert.deepEqual(player.playlist().map(item => item.status), ['paused', 'queued', 'queued']);
+  assert.equal(player.remove('a'), true);
+  assert.equal(await first, false);
+  assert.equal(player.isPaused(), true);
+  assert.equal(player.activeId(), 'b');
+  assert.equal(pending.length, 1);
+  assert.equal(player.playFrom('b'), true);
+  assert.equal(pending[1].text, '第二条。');
+  assert.equal(player.playFrom('c'), true);
+  assert.equal(await second, false);
+  assert.equal(pending[1].signal.aborted, true);
+  pending[1].finish();
+  pending[2].finish();
+  await tick();
+  assert.equal(audio.length, 1);
+  assert.deepEqual(player.playlist().map(item => item.status), ['skipped', 'playing']);
+  audio[0].dispatchEvent(new Event('ended'));
+  assert.equal(await third, true);
+  assert.equal(player.activeId(), null);
+  assert.equal(player.playFrom('b'), true);
+  assert.deepEqual(player.queuedIds(), ['c']);
+  pending[3].finish();
+  await tick();
+  audio[1].dispatchEvent(new Event('ended'));
+  await tick();
+  assert.equal(pending[4].text, '第三条。');
+  assert.equal(player.remove('b'), true);
+  assert.equal(player.activeId(), 'c');
+  player.stop();
+  pending[4].finish();
+  await tick();
+  assert.equal(audio.length, 2);
+  assert.deepEqual(player.playlist(), []);
+});
+
+test('Android reading resumes at the last range, ignores late callbacks and replays full replies after a jump', async t => {
+  const before = globalThis.moraiNativeTts;
+  const bridge = new EventTarget();
+  const calls = [];
+  bridge.postMessage = message => calls.push(JSON.parse(message));
+  const reply = (call, result, start) => bridge.dispatchEvent(new MessageEvent('message', {
+    data: JSON.stringify({ id: call.id, result, start })
+  }));
+  globalThis.moraiNativeTts = bridge;
+  const player = createTtsPlayer();
+  t.after(() => {
+    player.stop();
+    if (before === undefined) delete globalThis.moraiNativeTts;
+    else globalThis.moraiNativeTts = before;
+  });
+  const first = player.enqueue('first', '第一条。');
+  const second = player.enqueue('second', '下一条从这里继续读。');
+  reply(calls[0], 'done');
+  assert.equal(await first, true);
+  assert.equal(calls[1].reportRange, true);
+  reply(calls[1], 'range', 4);
+  player.pause();
+  assert.deepEqual(calls[2], { action: 'cancel', id: calls[1].id });
+  reply(calls[1], 'done');
+  player.resume();
+  assert.equal(calls[3].text, '这里继续读。');
+  reply(calls[3], 'range', 2);
+  player.pause();
+  player.resume();
+  assert.equal(calls[5].text, '继续读。');
+  player.pause();
+  player.playFrom('first');
+  assert.equal(calls[7].text, '第一条。');
+  reply(calls[7], 'done');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls[8].text, '下一条从这里继续读。');
+  // Older voices report no range. A background cancellation keeps the current segment paused.
+  reply(calls[8], 'cancelled');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(player.isPaused(), true);
+  player.resume();
+  assert.equal(calls[9].text, calls[8].text);
+  reply(calls[9], 'done');
+  assert.equal(await second, true);
+  assert.deepEqual(player.playlist().map(entry => entry.status), ['played', 'played']);
+});
+
+test('the reading list bounds completed history without dropping upcoming replies', async t => {
+  const player = createTtsPlayer({ getMode: () => 'local', fetchAudio: () => new Promise(() => {}) });
+  t.after(() => player.stop());
+  const pending = Array.from({ length: 65 }, (_, i) => player.enqueue(String(i), '回复 ' + i));
+  player.playFrom('60');
+  assert.equal(player.playlist().length, 55);
+  assert.equal(player.playlist()[0].id, '10');
+  assert.deepEqual(player.queuedIds(), ['61', '62', '63', '64']);
+  assert.equal(player.playFrom('0'), false);
+  player.stop();
+  assert.equal((await Promise.all(pending)).every(value => !value), true);
+});

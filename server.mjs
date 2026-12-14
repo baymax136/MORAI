@@ -631,6 +631,7 @@ const staticFiles = new Map([
   ['/machine-directory.js', './public/machine-directory.js', 'text/javascript'],
   ['/voice.js', './public/voice.js', 'text/javascript'],
   ['/voice-worklet.js', './public/voice-worklet.js', 'text/javascript'],
+  ['/tts-controls.js', './public/tts-controls.js', 'text/javascript'],
   ['/tts-player.js', './public/tts-player.js', 'text/javascript'],
   ['/tts-request.js', './public/tts-request.js', 'text/javascript'],
   ['/attachment-types.js', './public/attachment-types.js', 'text/javascript'],
@@ -3036,7 +3037,7 @@ async function handleRequest(request, response) {
   response.setHeader('Cache-Control', 'no-store');
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('Referrer-Policy', 'no-referrer');
-  response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' ws: wss: blob: data:; img-src 'self' blob: data:; media-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+  response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss: blob: data:; img-src 'self' blob: data:; media-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
   const endpoint = access.byHost.get(request.headers.host?.toLowerCase());
   if (!endpoint) return json(response, 421, { error: '请使用管理页中已启用的访问地址' });
   const { pathname: rawPathname, searchParams } = new URL(request.url, endpoint.origin);
