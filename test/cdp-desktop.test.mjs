@@ -119,6 +119,7 @@ test('CDP uses the native sidebar rename action and verifies the updated title',
         <button aria-haspopup="menu" aria-controls="options" onclick="options.hidden=false">更多</button>
       </div>
     </nav>
+    <textarea id="draft">用户正在输入</textarea>
     <div id="options" role="menu" hidden>
       <button role="menuitem" onclick="options.hidden=true; renameBox.showModal()">重命名</button>
     </div>
@@ -129,6 +130,21 @@ test('CDP uses the native sidebar rename action and verifies the updated title',
   const desktop = createCdpDesktop(origin, { connect: async () => browser, isPage: url => url === origin });
   assert.equal(await desktop.renameVisibleThread(id, '同步后的名称'), true);
   assert.equal((await desktop.snapshot(id)).title, '同步后的名称');
+  // A user-supplied name visible only in the renderer must veto RPC fallback.
+  assert.equal(await desktop.renameVisibleThread(id, '自动标题', name => name === '新会话'), null);
+  assert.equal(await page.locator('#options').isVisible(), false);
+  await page.evaluate(() => row.setAttribute('data-app-action-sidebar-thread-title', '新会话'));
+  await page.locator('#draft').focus();
+  assert.equal(await desktop.renameVisibleThread(id, '自动标题', name => name === '新会话'), false);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'draft');
+  await page.locator('#draft').blur();
+  // The edit field still has the newer manual name.
+  assert.equal(await desktop.renameVisibleThread(id, '自动标题', name => name === '新会话'), null);
+  await page.locator('#renameBox').waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('#newName').inputValue(), '同步后的名称');
+  await page.evaluate(() => { newName.value = '新会话'; });
+  assert.equal(await desktop.renameVisibleThread(id, '自动标题', name => name === '新会话'), true);
+  assert.equal((await desktop.snapshot(id)).title, '自动标题');
 });
 
 test('desktop effort options take precedence over the full model catalog', () => {
@@ -493,6 +509,67 @@ test('CDP keeps local threads in their project and acts only on the matching con
   assert.equal((await desktop.snapshot(second)).items.at(-1).text, mobileText);
   assert.equal(await page.locator('[data-local-conversation-user-anchor]').last().getAttribute('data-files'), '');
   assert.equal(await page.getByRole('button', { name: 'Remove Existing document' }).count(), 0);
+  await draft.evaluate(node => {
+    node.innerHTML = '<span plugin-mention-name="test" plugin-mention-path="plugin://test@fixture">Test</span> 桌面原稿';
+  });
+  await page.evaluate(() => addAttachment('Keep me'));
+  const staleAttachment = await desktop.draftConflict(second);
+  await page.getByRole('button', { name: 'Remove Keep me' }).evaluate(node => node.setAttribute('aria-label', 'Remove Changed'));
+  await assert.rejects(desktop.sendDraft(second, staleAttachment.token), /草稿已变化/);
+  await page.getByRole('button', { name: 'Remove Changed' }).evaluate(node => node.setAttribute('aria-label', 'Remove Keep me'));
+  const native = await desktop.draftConflict(second);
+  await assert.rejects(desktop.sendDraft(second, 'wrong-token'), /草稿已变化/);
+  const desktopOnly = await desktop.sendDraft(second, native.token);
+  assert.equal(desktopOnly.text, '桌面原稿');
+  assert.equal(desktopOnly.mentions[0].path, 'plugin://test@fixture');
+  assert.equal(await page.locator('[data-local-conversation-user-anchor]').last().getAttribute('data-files'), 'Remove Keep me');
+  await assert.rejects(desktop.sendDraft(second, native.token), /草稿已变化/);
+  await draft.fill('不能误判为成功');
+  const unrelated = await desktop.draftConflict(second);
+  await page.getByRole('button', { name: 'Send', exact: true }).evaluate(button => {
+    button.addEventListener('click', event => {
+      event.stopImmediatePropagation();
+      const bubble = document.createElement('div');
+      bubble.setAttribute('data-user-message-bubble', '');
+      bubble.textContent = '另一条消息';
+      document.querySelector('[data-turn-key]').append(bubble);
+    }, { once: true, capture: true });
+  });
+  await assert.rejects(desktop.sendDraft(second, unrelated.token), /尚未确认/);
+  assert.equal(await draft.innerText(), '不能误判为成功');
+
+  await draft.fill('恢复的草稿');
+  const restored = await desktop.draftConflict(second);
+  await draft.evaluate(node => node.addEventListener('input', () => { node.textContent = '恢复的草稿'; }, { once: true }));
+  await desktop.send(second, { text: '替换内容', draftCheck: { protect: true, token: restored.token } });
+  assert.equal((await desktop.snapshot(second)).items.at(-1).text, '替换内容');
+  await draft.fill('已确认的草稿');
+  const interrupted = await desktop.draftConflict(second);
+  await draft.evaluate(node => node.addEventListener('input', () => { node.textContent = '刚刚在桌面输入'; }, { once: true }));
+  await assert.rejects(desktop.send(second, { text: '不能覆盖新输入', draftCheck: { protect: true, token: interrupted.token } }),
+    { beforeSend: true });
+  assert.equal(await draft.innerText(), '刚刚在桌面输入');
+
+  await draft.evaluate(dom => {
+    const state = {
+      doc: dom.pmViewDesc.node,
+      schema: { nodes: { paragraph: { create: (_, line) => line ?? '' } }, text: line => line },
+      tr: { replaceWith: (from, to, blocks) => ({ setMeta: () => ({ from, to, blocks }) }) }
+    };
+    const view = { dom, state, dispatch({ from, to, blocks }) {
+      if (from !== 0 || to !== state.doc.content.size) throw new Error('Incomplete replacement');
+      dom.innerText = blocks.join('\n');
+      state.doc = { ...dom.pmViewDesc.node, textBetween: () => blocks.join('\n') };
+      dom.dataset.nativeWrite = 'true';
+    } };
+    dom.closest('[data-composer-input]').__reactFiber$fixture = { memoizedProps: { composerController: { view } } };
+  });
+  const confirmed = await desktop.draftConflict(second);
+  const mergedText = confirmed.text + '\n\n保留换行';
+  await desktop.send(second, { text: mergedText, draftCheck: { protect: true, token: confirmed.token } });
+  assert.equal(await draft.getAttribute('data-native-write'), 'true');
+  assert.equal((await desktop.snapshot(second)).items.at(-1).text, mergedText);
+  await draft.evaluate(dom => { delete dom.closest('[data-composer-input]').__reactFiber$fixture; });
   const answer = { question: '保留历史流水吗？', answer: '保留历史流水，拦截删除' };
   const answerRows = [{
     questionItemId: JSON.stringify(['request_user_input_async', 'fixture', 0]), ...answer
@@ -1399,7 +1476,20 @@ test('CDP confirms creation and question replies through the scoped desktop conn
     publish({ type: 'mcp-request', request: { id: 8, method: 'item/tool/requestUserInput', params: {
       threadId: 'another', questions: [{ id: 'name', question: 'Another conversation' }]
     } } });
+    publish({ type: 'mcp-request', request: { id: 9, method: 'item/commandExecution/requestApproval', params: {
+      threadId: 'background', command: 'private command'
+    } } });
   }, id);
+  await page.waitForFunction(() => window[Symbol.for('morai.cdp.pending-input')].has(9));
+  const { activity } = await desktop.index();
+  assert.equal(activity.another.pending, 'question');
+  assert.equal(activity.background.pending, 'approval');
+  assert.equal(JSON.stringify(activity).includes('private command'), false);
+  await page.evaluate(() => publish({ type: 'mcp-notification', message: {
+    method: 'serverRequest/resolved', params: { threadId: 'background', requestId: 9 }
+  } }));
+  await page.waitForFunction(() => !window[Symbol.for('morai.cdp.pending-input')].has(9));
+  assert.equal((await desktop.index()).activity.background?.pending, undefined);
   const { questions } = await desktop.snapshot(id);
   assert.equal(questions.length, 1);
   await desktop.answer(id, { key: questions[0].key, answers: { name: 'Green' } });
@@ -1536,7 +1626,7 @@ test('CDP reads a numbered request without duplicating the options and footer in
           </div>
           <div data-request-input-other-row>
             <textarea aria-label="或自行撰写回复"></textarea>
-            <button id="skip">跳过</button><button id="submit" disabled>发送</button>
+            <button id="skip">跳过</button><button id="submit" disabled>发送<kbd>↵</kbd></button>
           </div>
         </div>
       </section>
@@ -1562,6 +1652,7 @@ test('CDP reads a numbered request without duplicating the options and footer in
   });
   let panel = await read();
   assert.equal(panel.question, true);
+  assert.equal(panel.multiple, false);
   assert.equal(panel.heading, '问题');
   assert.deepEqual(panel.text.split(/\n+/), ['检查完测试记录了吗？', '有问题时请保留提示。']);
   assert.deepEqual(panel.controls.filter(c => c.number).map(({ title, number, description, checked }) =>
@@ -1574,6 +1665,10 @@ test('CDP reads a numbered request without duplicating the options and footer in
   [panel] = await act(panel, panel.controls[1]);
   assert.equal(panel.controls[1].checked, true);
   assert.equal(panel.controls.find(c => c.title === '发送').disabled, undefined);
+  await page.click('#ready');
+  await assert.rejects(act(panel, panel.controls.find(c => c.title === '发送')), /请求或菜单已经变化/);
+  await page.click('#problem');
+  panel = await read();
   assert.deepEqual(await act(panel, panel.controls.find(c => c.title === '发送')), []);
   assert.equal(await page.evaluate(() => window.answer), 'problem');
 
@@ -1587,6 +1682,16 @@ test('CDP reads a numbered request without duplicating the options and footer in
   panel = await read();
   assert.deepEqual(await act(panel, panel.controls.find(c => c.title === '跳过')), []);
   assert.equal(await page.evaluate(() => window.answer), 'skip');
+
+  await page.reload();
+  await page.locator('#ready').evaluate(node => {
+    node.setAttribute('role', 'checkbox');
+    node.removeAttribute('aria-checked');
+    node.setAttribute('data-state', 'checked');
+  });
+  panel = await read();
+  assert.equal(panel.multiple, true);
+  assert.equal(panel.controls[0].checked, true);
 });
 
 test('CDP uses native steering when legacy requests are unavailable and preserves existing drafts and queued items', {

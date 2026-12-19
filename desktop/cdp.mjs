@@ -5,12 +5,15 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { threadActivity } from '../lib/thread-activity.mjs';
 import { codexInstall } from '../lib/platform.mjs';
-import { desktopExecutable, runningAppProcess, runningAppProcessesBatch, runningDesktop } from '../lib/desktop-process.mjs';
+import { desktopExecutable, desktopProcessRunning, runningAppProcess, runningAppProcessesBatch, runningDesktop } from '../lib/desktop-process.mjs';
 import { defaultAntigravityHome, detectAntigravityInstall } from '../lib/providers/antigravity/platform.mjs';
 import { runningAntigravityTasks } from '../lib/providers/antigravity/index-store.mjs';
 import { defaultKimiHome, detectKimiCli, detectKimiDesktopInstall, kimiDataExists } from '../lib/providers/kimi/platform.mjs';
 import { desktopCdpPort, verifyDesktopCdp } from '../scripts/cdp-port.mjs';
 import { localizeError } from '../public/error-text.js';
+import { engineCatalog } from '../lib/engine-selection.mjs';
+import { desktopChatInstall, desktopChatLabels } from '../lib/providers/desktop-chat/platform.mjs';
+import { launchWithCdp } from '../lib/desktop-recovery.mjs';
 
 export { runningAntigravityTasks };
 
@@ -93,7 +96,33 @@ export async function detectCodexCdp() {
   return finalizeCdpResult({ supported: true, running: false, cdp: false }, desktop);
 }
 
-export async function detectDesktopCdpStates(previous = {}) {
+// Discovery only checks installation paths. It must not connect, start an app or read its conversations.
+export function discoverDesktopEngines() {
+  return engineCatalog.map(entry => {
+    let installed = false;
+    try {
+      if (entry.id === 'codex') installed = Boolean(cachedCodexDesktopPath(true));
+      else if (entry.id === 'antigravity') installed = Boolean(cachedAntigravityInstall(true));
+      else if (entry.id === 'kimi') {
+        const kimi = cachedKimiInstall(true);
+        installed = Boolean(kimi.desktop || kimi.cli || kimi.hasData);
+      } else installed = Boolean(desktopChatInstall(entry.id));
+    } catch { /* Missing installations remain listed in the picker only. */ }
+    return { ...entry, installed };
+  });
+}
+
+export async function startDesktopChat(id) {
+  const app = desktopChatInstall(id);
+  if (!app) throw new Error('未找到该桌面应用，请安装后重新检测。');
+  const current = await runningAppProcess(app.desktopPath, [app.desktopName]);
+  if (current?.multiple || !current && await desktopProcessRunning(app.desktopName)) throw new Error('无法确认桌面进程，请在电脑上检查。');
+  if (current?.port) return verifyDesktopCdp(current.port, current, AbortSignal.timeout(4500));
+  if (current) throw new Error('请先保存工作，从托盘或应用菜单退出 ' + desktopChatLabels[id] + '，再点「启动并接入」。');
+  await launchWithCdp(app);
+}
+
+export async function detectDesktopCdpStates(previous = {}, engines = []) {
   if (!['win32', 'darwin'].includes(process.platform)) {
     return {
       codex: { supported: false, running: false, cdp: false },
@@ -104,12 +133,12 @@ export async function detectDesktopCdpStates(previous = {}) {
 
   let codexPath = '';
   let codexError = '';
-  try { codexPath = cachedCodexDesktopPath(); }
+  try { if (engines.includes('codex')) codexPath = cachedCodexDesktopPath(); }
   catch (error) { codexError = error.message; }
 
-  const agyInstall = cachedAntigravityInstall();
-  const kimiInstall = cachedKimiInstall();
-  let codexResult = codexError
+  const agyInstall = engines.includes('antigravity') && cachedAntigravityInstall();
+  const kimiInstall = engines.includes('kimi') ? cachedKimiInstall() : {};
+  let codexResult = !codexPath
     ? { supported: true, running: false, cdp: false, error: codexError }
     : null;
   let agyResult = !agyInstall
@@ -125,6 +154,15 @@ export async function detectDesktopCdpStates(previous = {}) {
   if (agyAlive) agyResult = { ...previous.antigravity, installed: true };
 
   const batchTargets = [];
+  const chats = {};
+  for (const id of engines.filter(id => Object.hasOwn(desktopChatLabels, id))) {
+    const app = desktopChatInstall(id);
+    chats[id] = { installed: Boolean(app), running: false, cdp: false };
+    if (!app) continue;
+    const old = previous.chats?.[id];
+    if (old?.cdp && await probeCdpPort(old.port)) chats[id] = old;
+    else batchTargets.push({ key: id, desktopPath: app.desktopPath, processNames: [app.desktopName] });
+  }
   if (!codexResult && codexPath) {
     batchTargets.push({ key: 'codex', desktopPath: codexPath, processNames: ['ChatGPT.exe', 'Codex.exe'] });
   }
@@ -145,6 +183,9 @@ export async function detectDesktopCdpStates(previous = {}) {
       agyResult = await finalizeCdpResult({ supported: true, installed: true, running: false, cdp: false }, procs.antigravity);
     }
     kimiProc = procs.kimi || null;
+    for (const id of Object.keys(chats)) {
+      if (procs[id]) chats[id] = await finalizeCdpResult(chats[id], procs[id]);
+    }
   }
 
   const kimiResult = {
@@ -160,7 +201,7 @@ export async function detectDesktopCdpStates(previous = {}) {
   return {
     codex: codexResult || { supported: true, running: false, cdp: false },
     antigravity: agyResult || { supported: true, installed: Boolean(agyInstall), running: false, cdp: false },
-    kimi: kimiResult
+    kimi: kimiResult, chats
   };
 }
 

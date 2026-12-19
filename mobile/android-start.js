@@ -10,9 +10,34 @@
   window.__moraiAndroid = {
     ready,
     relayOrigin,
+    setStatusBarTheme: scheme => {
+      // Capacitor names the style after the background, not the icons.
+      window.Capacitor.nativePromise('SystemBars', 'setStyle', {
+        bar: 'StatusBar', style: scheme === 'dark' ? 'DARK' : 'LIGHT'
+      }).catch(error => console.warn('无法设置状态栏主题', error));
+    },
     dictationAvailable: async () => (await native('dictationAvailable')).available,
-    allowDictation: async () => (await native('requestPermissions', { permissions: ['microphone'] })).microphone === 'granted',
-    dictate: async () => (await native('dictate')).text,
+    allowDictation: async () => (await native('checkPermissions')).microphone === 'granted' ||
+      (await native('requestPermissions', { permissions: ['microphone'] })).microphone === 'granted',
+    speechModels: () => native('speechModels'),
+    warmSpeechModel: model => native('warmSpeechModel', { model }),
+    manageSpeechModel: (action, model) => native('manageSpeechModel', { action, model }),
+    listenLocal: async (options, message) => {
+      const id = crypto.randomUUID();
+      const listener = window.Capacitor.addListener('Morai', 'phoneSpeech', event => {
+        if (event?.id === id) message(event);
+      });
+      try { return await native('listenLocal', { ...options, id }); }
+      finally { listener.remove(); }
+    },
+    dictate: async ({ partial, hotwords = [] } = {}) => {
+      const id = crypto.randomUUID();
+      const listener = partial && window.Capacitor.addListener('Morai', 'dictationPartial', event => {
+        if (event?.id === id && event.text) partial(event.text);
+      });
+      try { return (await native('dictate', { id, partial: Boolean(partial), hotwords })).text; }
+      finally { listener?.remove(); }
+    },
     stopDictation: cancel => native('stopDictation', { cancel }),
     measureRelay: async origin => (await native('measureRelay', { origin })).ms,
     deviceVoice: async (machine, value) => (await native('deviceVoice', { machine, value })).value,
@@ -27,6 +52,18 @@
       return new Blob([Uint8Array.from(atob(result.data), c => c.charCodeAt(0))], { type: 'audio/mpeg' });
     },
     openDirect: url => native('openDirect', { url }),
+    directActivity: origin => native('directActivity', { origin }),
+    streamDirectActivity(origin, receive, lost) {
+      const id = crypto.randomUUID();
+      const listener = window.Capacitor.addListener('Morai', 'activity:' + id, event => receive(event.data));
+      void native('directActivity', { origin, id }).then(lost, lost);
+      return {
+        close() {
+          void listener.remove();
+          void native('stopDirectActivity', { origin, id }).catch(() => {});
+        }
+      };
+    },
     scan: async () => {
       const result = await window.Capacitor.nativePromise('CapacitorBarcodeScanner', 'scanBarcode', {
         hint: 0, scanInstructions: '扫描电脑 MORAI 的配对二维码', cameraDirection: 1, scanOrientation: 1,

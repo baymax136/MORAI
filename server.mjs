@@ -7,7 +7,7 @@ import { stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { isIP } from 'node:net';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
@@ -25,10 +25,13 @@ import { listenerHosts, matchingIpv6, normalizeHost } from './lib/listen-address
 import { changeLongPairing, loadLongPairing, longPairingPath, longPairingSummary, moraiData, readLongPairing } from './lib/long-pairing.mjs';
 import { availableSettings, createSettingsCatalog, validateThreadSettings } from './lib/settings-catalog.mjs';
 import { createThreadReads } from './lib/thread-reads.mjs';
+import { sharedThreadAccounts } from './public/activity-threads.js';
+import { codexPendingAction, createActivityFeed, createConversationActivity, createReplyTracker } from './lib/conversation-activity.mjs';
+import { createActivityAccess } from './lib/activity-access.mjs';
 import { prepareCodexCatalog, isSubagent } from './lib/codex-catalog.mjs';
 import { buildThreadIndex, desktopSidebar, mergeThreadIndex, pathKey, resolveWorkspace } from './lib/thread-index.mjs';
 import { applyThreadPins, setPinnedThread, setThreadPinOverride } from './lib/thread-pins.mjs';
-import { codexThreadTitle, createCodexThreadNaming, createThreadAutoNamer } from './lib/thread-titles.mjs';
+import { codexPlaceholderName, codexThreadTitle, createCodexThreadNaming, createThreadAutoNamer } from './lib/thread-titles.mjs';
 import { threadActivity } from './lib/thread-activity.mjs';
 import { openDesktopChat, readCodexTurnPage, readCodexTurns, sharedCodexEndpoint, usingCodexServer, usingSharedCodexServer, workspaceDirectory, workspaceFolders } from './lib/create-native.mjs';
 import { loadCustomWorkspaces, saveCustomWorkspace } from './lib/custom-workspaces.mjs';
@@ -39,12 +42,18 @@ import { attachmentStore, composeDocumentInput } from './lib/attachments.mjs';
 import { codexInstall } from './lib/platform.mjs';
 import { machineIdentity } from './lib/machine.mjs';
 import { openSendLedger, sendRequestId } from './lib/send-ledger.mjs';
+import { takeQueuedMessage } from './lib/queued-message.mjs';
 import { cdpSendUnconfirmed, savedSendFingerprint, savedSendRecorded } from './lib/saved-send.mjs';
 import { createReferenceCatalog, enabledReferences, publicReference, referenceId, referenceIds, resolveReferences, selectedReferences } from './lib/references.mjs';
 import { readReferenceIcon } from './lib/reference-icons.mjs';
 import { maxRecordingBytes, testCloudSpeech, transcribe } from './lib/speech.mjs';
 import { polishWithLlm, testPolishLlm } from './lib/speech-polish.mjs';
-import { loadSpeechConfig, normalizeSpeechConfig, publicSpeechConfig, writeSpeechConfig } from './lib/speech-config.mjs';
+import { safeSpeechRevision, protectLiterals } from './public/speech-text.js';
+import { projectSpeechTerms, selectHotwords } from './lib/speech-hotwords.mjs';
+import { allowsCloudRefine, canPolishSpeech, isLocalPolish, loadSpeechConfig, normalizeSpeechConfig, publicSpeechConfig, writeSpeechConfig } from './lib/speech-config.mjs';
+import { activeVendor, openVendorUtterance } from './lib/speech-vendors.mjs';
+import { phoneVerification } from './lib/speech-phone.mjs';
+import { speechTestStore, testRecordingLimit } from './lib/speech-test.mjs';
 import { createLocalStreamingAsr, polishTranscript, stripPunctuationForRepunctuate } from './lib/local-streaming-asr.mjs';
 import { loadTtsConfig, normalizeTtsConfig, publicTtsConfig, writeTtsConfig } from './lib/tts-config.mjs';
 import { createLocalTts, synthesizeAzureTts, synthesizeCloudTts } from './lib/tts-engine.mjs';
@@ -58,16 +67,21 @@ import { defaultCapabilities, normalizeAgentId } from './lib/providers/base.mjs'
 import { createProviderRegistry } from './lib/providers/registry.mjs';
 import { createAntigravityProvider } from './lib/providers/antigravity/index.mjs';
 import { createDesktopChatProvider } from './lib/providers/desktop-chat/index.mjs';
+import { enabledEngines, providersForEngines } from './lib/engine-selection.mjs';
 import { desktopChatInstall, desktopChatLabels } from './lib/providers/desktop-chat/platform.mjs';
 import { defaultAntigravityHome, detectAntigravityInstall } from './lib/providers/antigravity/platform.mjs';
 import { desktopExecutable } from './lib/desktop-process.mjs';
 import { createDesktopRecovery } from './lib/desktop-recovery.mjs';
 import { closeCodexDesktop, closeAntigravityDesktop, runningCodexTasks, runningAntigravityTasks } from './desktop/cdp.mjs';
 import { createCodexAccountProvider } from './lib/providers/codex/index.mjs';
+import { codexPoolId, createCodexPool } from './lib/providers/codex/pool.mjs';
+import { createAccountPool } from './lib/providers/account-pool.mjs';
+import { createContinuityProvider } from './lib/providers/continuity.mjs';
+import { createWorkspaceCopy } from './lib/workspace-copy.mjs';
 import { createKimiProvider } from './lib/providers/kimi/index.mjs';
 import { defaultKimiHome } from './lib/providers/kimi/platform.mjs';
 import { checkAccountAuthStatus, CLIENT_DISPLAY_NAMES, createAccountAuthManager, createAccountStore, syncKimiSharedSessionsLink } from './lib/accounts.mjs';
-import { loadClientDefaults, normalizeClientDefaults, publicClientDefaults, writeClientDefaults } from './lib/client-defaults.mjs';
+import { applyCodexDesktopDefaults, codexStartSettings, loadClientDefaults, normalizeClientDefaults, publicClientDefaults, writeClientDefaults } from './lib/client-defaults.mjs';
 import { createMcpManager, listConfiguredMcpForClient } from './lib/mcp-manager.mjs';
 import { createNotificationDispatcher, loadNotificationConfig, normalizeNotificationConfig, publicNotificationConfig, sendWebhookNotification, writeNotificationConfig } from './lib/notifications.mjs';
 import { createDesktopTaskNotifications, petStatusStream } from './lib/task-notifications.mjs';
@@ -120,6 +134,9 @@ let configRevision = randomUUID();
 const speechConfigPath = join(moraiData, 'speech-config.json');
 let speechConfig = loadSpeechConfig(speechConfigPath);
 const localAsr = createLocalStreamingAsr({ dataDir: moraiData });
+const speechTests = speechTestStore({dataDir:moraiData,decoder:localAsr.testDecoder});
+speechTests.start();
+let receivingSpeechTest = false;
 const ttsConfigPath = join(moraiData, 'tts-config.json');
 let ttsConfig = loadTtsConfig(ttsConfigPath, speechConfig);
 const localTts = createLocalTts({ dataDir: moraiData });
@@ -165,26 +182,30 @@ function updateLongPairing(next, { logCode = true } = {}) {
   if (logCode) console.log(longPairingSummary(next));
 }
 const codexHome = options['codex-home'];
-const cdpEndpoint = cdpDesktopEndpoint(process.env.MORAI_CDP_ENDPOINT);
-const cdp = (cdpEndpoint || process.env.MORAI_CODEX_RECOVERY === '1') && createCdpDesktop(cdpEndpoint);
-const shared = sharedCodexEndpoint(process.env.MORAI_SHARED_APP_SERVER_URL, process.env.MORAI_SHARED_APP_SERVER_TOKEN);
+const engines = enabledEngines();
+const codexEnabled = engines.includes('codex');
+const cdpEndpoint = codexEnabled ? cdpDesktopEndpoint(process.env.MORAI_CDP_ENDPOINT) : undefined;
+const cdp = codexEnabled && (cdpEndpoint || process.env.MORAI_CODEX_RECOVERY === '1') ? createCdpDesktop(cdpEndpoint) : undefined;
+const shared = codexEnabled ? sharedCodexEndpoint(process.env.MORAI_SHARED_APP_SERVER_URL, process.env.MORAI_SHARED_APP_SERVER_TOKEN) : undefined;
 if (cdp && shared) throw new Error('桌面 CDP 模式和共享 App Server 模式需要分别启动。');
-const controlEndpoint = cdpDesktopEndpoint(process.env.MORAI_DESKTOP_CONTROL_ENDPOINT);
+const controlEndpoint = codexEnabled ? cdpDesktopEndpoint(process.env.MORAI_DESKTOP_CONTROL_ENDPOINT) : undefined;
 const remoteDesktop = cdp || (controlEndpoint && createCdpDesktop(controlEndpoint));
+const mayOpenDesktop = pathKey(codexHome) === pathKey(process.env.CODEX_HOME || join(homedir(), '.codex'));
 delete process.env.MORAI_SHARED_APP_SERVER_TOKEN;
 const fixedBinary = options['codex-bin'] && resolve(options['codex-bin']);
-if (!cdp && fixedBinary && !(await stat(fixedBinary).catch(() => null))?.isFile()) {
+if (codexEnabled && !cdp && fixedBinary && !(await stat(fixedBinary).catch(() => null))?.isFile()) {
   throw new Error('找不到指定的 Codex CLI 可执行文件。');
 }
 let installation;
 
 function codexBinary() {
+  if (!codexEnabled) throw new Error('电脑端未允许接入 Codex。');
   if (fixedBinary) return fixedBinary;
   if (!installation || !existsSync(installation.binary)) installation = codexInstall(options.archive);
   return installation.binary;
 }
 
-if (!cdp) {
+if (codexEnabled && !cdp) {
   try {
     installation = codexInstall(options.archive);
   } catch (error) {
@@ -194,8 +215,8 @@ if (!cdp) {
 const appServer = shared ? (work, onEvent) => usingSharedCodexServer(shared, work, onEvent) :
   (work, onEvent) => usingCodexServer(codexBinary, codexHome, work, onEvent);
 let quotaCache;
-async function readQuota() {
-  if (quotaCache?.until > Date.now()) return quotaCache.promise;
+async function readQuota(force = false) {
+  if (!force && quotaCache?.until > Date.now()) return quotaCache.promise;
   const promise = appServer(request => request('account/rateLimits/read')).then(remainingQuota);
   quotaCache = { until: Date.now() + 60_000, promise };
   try { return await promise; }
@@ -205,6 +226,7 @@ async function readQuota() {
   }
 }
 const machine = machineIdentity(moraiData, options['machine-name']);
+machine.allowedEngines = engines;
 if (cdp) machine.capabilities.cdp = true;
 machine.capabilities.remoteControl = Boolean(remoteDesktop);
 const relayConfigPath = join(moraiData, 'relay-config.json');
@@ -228,12 +250,27 @@ const clientDefaultsPath = join(moraiData, 'client-defaults.json');
 let clientDefaults = loadClientDefaults(clientDefaultsPath);
 const threadReads = createThreadReads(join(moraiData, 'thread-reads.sqlite'));
 
+function decorateThreadList(agent, index) {
+  const shared = sharedThreadAccounts(providerRegistry.list()).get(agent);
+  return threadReads.decorate(agent, index, { shared });
+}
+
 async function acknowledgeResult(request, response, agent, threadId) {
   const body = await readJson(request, 1024);
   if (!threadReads.mark(agent, threadId, body?.resultAt)) {
     return json(response, 400, { error: '无效的会话结果时间。' });
   }
+  activityFeed.changed();
   return json(response, 200, { ok: true });
+}
+
+// Don't rescan every account for individual text deltas in a streaming reply.
+function onActivity(track, state) {
+  const key = JSON.stringify([state.active, state.resultAt, state.approvals?.[0]?.id,
+    state.questions?.[0]?.key, Boolean(state.desktopPrompt), state.otherRequests]);
+  if (key === track.activityKey) return;
+  track.activityKey = key;
+  activityFeed.changed();
 }
 
 const uiPreferencesPath = join(moraiData, 'ui-preferences.json');
@@ -247,31 +284,32 @@ const getClientDefaults = client => clientDefaults[client] || null;
 const cachedClientModels = { codex: [], antigravity: [], kimi: [] };
 const sends = openSendLedger(join(moraiData, 'send-requests.sqlite'));
 const sendingThreads = new Set();
-const antigravityCdpEndpoint = parseCdpEndpoint(options['antigravity-cdp']);
-const antigravityCandidate = createAntigravityProvider({
+const antigravityCandidate = engines.includes('antigravity') && createAntigravityProvider({
+  onActivity,
   home: options['antigravity-home'],
-  cdpEndpoint: antigravityCdpEndpoint,
+  cdpEndpoint: parseCdpEndpoint(options['antigravity-cdp']),
   moraiData,
   uploads,
   getClientDefaults
 });
-const antigravity = antigravityCandidate.isAvailable() ? antigravityCandidate : null;
-if (!antigravity) void antigravityCandidate.close();
-const kimiCandidate = createKimiProvider({
+const antigravity = antigravityCandidate && antigravityCandidate.isAvailable() ? antigravityCandidate : null;
+if (antigravityCandidate && !antigravity) void antigravityCandidate.close();
+const kimiCandidate = engines.includes('kimi') && createKimiProvider({
+  onActivity,
   home: options['kimi-home'],
   cliPath: options['kimi-cli'],
   moraiData,
   uploads,
   getClientDefaults
 });
-const kimi = kimiCandidate.isAvailable() ? kimiCandidate : null;
-if (!kimi) void kimiCandidate.close();
+const kimi = kimiCandidate && kimiCandidate.isAvailable() ? kimiCandidate : null;
+if (kimiCandidate && !kimi) void kimiCandidate.close();
 const codexProviderDescriptor = {
   id: 'codex',
   client: 'codex',
   createThread: createChat,
   ...createCodexThreadNaming({ findThread: id => findThread(id), getTrack: id => tracks.get(id),
-    connect: connectForNaming, connectManual: operation => connectForNaming(operation, { manual: true }), push }),
+    connect: appServer, desktop: mayOpenDesktop && remoteDesktop, push }),
   label: 'Codex',
   accountLabel: '默认',
   isDefaultAccount: true,
@@ -290,22 +328,31 @@ const codexProviderDescriptor = {
 };
 const accountStore = createAccountStore(moraiData);
 const mcpManager = createMcpManager({
-  codexHome,
-  antigravityHome: options['antigravity-home'],
-  kimiHome: options['kimi-home'],
+  codexHome: codexEnabled ? codexHome : undefined,
+  antigravityHome: engines.includes('antigravity') ? options['antigravity-home'] : undefined,
+  kimiHome: engines.includes('kimi') ? options['kimi-home'] : undefined,
+  listWorkspaces: () => {
+    const files = new Set();
+    if (codexEnabled) files.add('workspaces-codex-shared.json');
+    if (engines.includes('antigravity')) files.add('workspaces-antigravity.json');
+    for (const acc of accountStore.load()) {
+      if (engines.includes(acc.client) && acc.workspaceMode !== 'shared') files.add(`workspaces-${acc.id}.json`);
+    }
+    return [...files].flatMap(file => loadCustomWorkspaces(join(moraiData, file)));
+  },
   listSecondaryHomes: () => {
     const grouped = { codex: [], kimi: [], antigravity: [] };
     for (const acc of accountStore.load()) {
-      if (acc.homeDir && grouped[acc.client]) grouped[acc.client].push(acc.homeDir);
+      if (engines.includes(acc.client) && acc.homeDir && grouped[acc.client]) grouped[acc.client].push(acc.homeDir);
     }
     return grouped;
   }
 });
 let codexMcpCache = { at: 0, servers: [] };
-function readCodexMcpServers() {
+function readCodexMcpServers(cwd) {
   const now = Date.now();
-  if (now - codexMcpCache.at < 8000) return codexMcpCache.servers;
-  codexMcpCache = { at: now, servers: listConfiguredMcpForClient('codex', codexHome) };
+  if (codexMcpCache.cwd === cwd && now - codexMcpCache.at < 8000) return codexMcpCache.servers;
+  codexMcpCache = { at: now, cwd, servers: listConfiguredMcpForClient('codex', codexHome, cwd) };
   return codexMcpCache.servers;
 }
 const accountAuth = createAccountAuthManager({
@@ -316,11 +363,13 @@ const accountAuth = createAccountAuthManager({
 });
 
 function instantiateAccountProvider(account) {
+  if (!engines.includes(account.client)) return null;
   const clientName = CLIENT_DISPLAY_NAMES[account.client] || account.client;
   const displayLabel = `${clientName} · ${account.label}`;
   const workspaceMode = account.workspaceMode === 'shared' ? 'shared' : 'isolated';
   if (account.client === 'codex') {
     return createCodexAccountProvider({
+      onActivity,
       id: account.id,
       label: displayLabel,
       accountLabel: account.label,
@@ -338,6 +387,7 @@ function instantiateAccountProvider(account) {
     try { syncKimiSharedSessionsLink(account.homeDir, options['kimi-home'], workspaceMode); }
     catch (err) { console.warn(`Kimi 账号 ${account.id} 工作区链接检查失败：${err.message}`); }
     return createKimiProvider({
+      onActivity,
       id: account.id,
       label: displayLabel,
       accountLabel: account.label,
@@ -353,6 +403,7 @@ function instantiateAccountProvider(account) {
   }
   if (account.client === 'antigravity') {
     return createAntigravityProvider({
+      onActivity,
       id: account.id,
       label: displayLabel,
       accountLabel: account.label,
@@ -370,11 +421,89 @@ function instantiateAccountProvider(account) {
 }
 
 const extraAccountProviders = accountStore.load().map(instantiateAccountProvider).filter(Boolean);
-const desktopChats = Object.keys(desktopChatLabels).filter(id => desktopChatInstall(id)).map(id => createDesktopChatProvider(id));
+const desktopChats = engines.filter(id => Object.hasOwn(desktopChatLabels, id) && desktopChatInstall(id)).map(id => createDesktopChatProvider(id, { onActivity }));
 const providerRegistry = createProviderRegistry(
-  [codexProviderDescriptor, ...(antigravity ? [antigravity] : []), ...(kimi ? [kimi] : []), ...desktopChats, ...extraAccountProviders],
-  'codex'
+  providersForEngines(engines, [codexProviderDescriptor, antigravity, kimi, ...desktopChats, ...extraAccountProviders]),
+  engines[0]
 );
+const codexPool = codexEnabled ? createCodexPool({
+  moraiData, binary: codexBinary,
+  accounts: () => [{ id: 'codex', client: 'codex', label: '默认', homeDir: codexHome }, ...accountStore.load()],
+  readQuota: (id, force) => id === 'codex' ? readQuota(force) : providerRegistry.get(id)?.readQuota?.({ force })
+}) : null;
+const pools = new Map();
+if (codexPool) pools.set('codex', codexPool);
+for (const client of ['kimi', 'antigravity']) {
+  if (!engines.includes(client)) continue;
+  pools.set(client, createAccountPool({
+    moraiData, client, accounts: () => {
+      const stored = new Map(accountStore.load().map(a => [a.id, a]));
+      return accountsView().filter(a => a.client === client).map(a => ({ ...stored.get(a.id), ...a }));
+    },
+    readQuota: (id, force) => providerRegistry.get(id)?.readQuota?.({ force })
+  }));
+}
+const poolViews = () => Object.fromEntries([...pools].map(([client, pool]) => [client, pool.view()]));
+const poolForMember = id => [...pools.values()].find(pool => pool.includes(id));
+let copiedCodex;
+function nativeAccount(id) {
+  if (id !== 'codex') return providerRegistry.get(id);
+  if (!codexEnabled) return;
+  return copiedCodex ??= createCodexAccountProvider({
+    id: 'codex', isDefaultAccount: true, home: codexHome, codexBinary, moraiData, uploads, getClientDefaults
+  });
+}
+function registerPool(client) {
+  const pool = pools.get(client);
+  if (!pool?.enabled()) return;
+  providerRegistry.register(client === 'codex' ? createCodexAccountProvider({
+    id: codexPoolId, label: 'Codex · 聚合', accountLabel: '聚合', pool,
+    home: pool.home, workspaceMode: 'shared', sharedHome: codexHome,
+    codexBinary, moraiData, uploads, onActivity, getClientDefaults
+  }) : createContinuityProvider({ client, pool, moraiData, lookup: nativeAccount, uploads, onActivity }));
+}
+function inbox(client) {
+  return providerRegistry.get(client + '-inbox') ?? providerRegistry.register(
+    createContinuityProvider({ client, moraiData, lookup: nativeAccount, uploads, onActivity }));
+}
+for (const client of pools.keys()) {
+  registerPool(client);
+  if (existsSync(join(moraiData, client + '-inbox', 'threads.json'))) inbox(client);
+}
+const workspaceCopy = createWorkspaceCopy({
+  machineId: machine.id,
+  privateDirs: [moraiData, codexHome, options['kimi-home'], options['antigravity-home']],
+  source(agent) {
+    if (agent !== 'codex') return providerRegistry.get(agent);
+    if (!codexEnabled) return;
+    const pages = new Map();
+    return {
+      client: 'codex', listThreads: () => availableThreads({ overview: true }), findThread: key => findThread(key),
+      async readHistoryPage(key, cursor) {
+        const page = await savedPage({ id: key }, cursor);
+        if (!page) return;
+        for (const turn of page.turns) for (const item of turn.items ?? []) pages.set(item.id, item);
+        return { ...page.view, cursor: page.cursor };
+      },
+      async readItemPage(key, itemId, file, offset) {
+        const item = pages.get(itemId);
+        return item && replyItemPage(item, file, offset);
+      },
+      async readCommandDetail(key, itemId) {
+        return commandDetail({ turns: [{ items: [pages.get(itemId)].filter(Boolean) }] }, itemId);
+      }
+    };
+  },
+  targets: client => providerRegistry.summaries().filter(a => a.client === client && !a.id.endsWith('-inbox'))
+    .map(({ id, label }) => ({ id, label })),
+  async register(client, account, conversations, cwd) {
+    const dest = inbox(client);
+    const ids = dest.importConversations(conversations, account);
+    if (!ids.length) await dest.createWorkspace({ path: cwd, name: basename(cwd) || '接收的项目' });
+    currentMachine();
+    return { agent: dest.id, label: dest.label, ids };
+  }
+});
 machine.defaultAgent = providerRegistry.defaultId();
 machine.agents = providerRegistry.summaries();
 const desktopTargets = Object.create(null);
@@ -402,23 +531,23 @@ machine.capabilities.desktopRecovery = Object.keys(desktopTargets);
 const desktopChatgpt = remoteDesktop && createDesktopChatgpt(remoteDesktop);
 const browserChatgpt = !desktopChatgpt && createChatgptBridge(join(moraiData, 'chatgpt-browser'));
 const chatgpt = desktopChatgpt || browserChatgpt;
+const chatReplies = createReplyTracker(() => activityFeed.changed());
 if (browserChatgpt) chatgptPhoneLogin = createChatgptPhoneLogin(browserChatgpt);
 let uploading = 0;
 let transcribing = 0;
 let recommending = 0;
 const settingsCatalog = createSettingsCatalog(codexBinary, codexHome);
 const referenceCatalog = createReferenceCatalog(codexBinary, codexHome);
-const mayOpenDesktop = pathKey(codexHome) === pathKey(process.env.CODEX_HOME || join(homedir(), '.codex'));
 let catalog;
 function threadCatalog() {
+  if (!codexEnabled) return;
   if (catalog) return catalog;
   let db;
   try {
     db = new DatabaseSync(join(codexHome, 'state_5.sqlite'), { readOnly: true });
-    const { listThreads, listSubagents } = prepareCodexCatalog(db);
+    const { listThreads, listSubagents, findThread } = prepareCodexCatalog(db);
     const listProjects = db.prepare('SELECT id, name, updated_at_ms FROM projects');
     const listProjectRoots = db.prepare('SELECT project_id, path FROM project_roots ORDER BY position');
-    const findThread = db.prepare('SELECT id, name, title, first_user_message, cwd, rollout_path FROM threads WHERE id = ? AND archived = 0');
     return catalog = { db, listThreads, listProjects, listProjectRoots, findThread, listSubagents };
   } catch (error) {
     db?.close();
@@ -452,7 +581,8 @@ function threadIndex(includeActivity = true, live) {
       if (isSubagent(row)) continue;
       const track = tracks.get(row.id);
       row.liveTitle = liveTitles?.get(row.id) || track?.cdpView?.title;
-      const state = track?.managed || track?.owner ? track.state : undefined;
+      const state = managed.state(row.id) ?? (track?.managed || track?.owner ? track.state : undefined);
+      Object.assign(row, codexPendingAction(state, track));
       const activity = threadActivity(row.rollout_path);
       row.running = state ? threadRunning(state) : activity.running;
       row.resultAt = activity.resultAt;
@@ -472,10 +602,18 @@ function threadIndex(includeActivity = true, live) {
   return result;
 }
 
-async function availableThreads({ includeDesktopSelection = false } = {}) {
+async function availableThreads({ includeDesktopSelection = false, overview = false } = {}) {
   let desktopError;
   const live = cdp && await cdp.index().catch(error => { desktopError = error; });
   const index = threadIndex(true, live);
+  if (overview && !cdp && remoteDesktop) {
+    const desktop = await remoteDesktop.index().catch(() => null);
+    for (const row of index.threads) {
+      const info = desktop?.activity?.[row.id];
+      if (info?.pending) Object.assign(row, { pending: info.pending, requestKey: info.requestKey });
+      if (info?.active) row.running = true;
+    }
+  }
   if (desktopError && !catalog && !index.workspaces.length && !desktopTargets.codex) throw desktopError;
   if (!cdp && includeDesktopSelection && remoteDesktop) {
     const id = await remoteDesktop.activeThreadId().catch(() => undefined);
@@ -501,35 +639,6 @@ function createOnce(kind, body, operation) {
   });
   creations.set(key, entry);
   return entry.promise;
-}
-
-async function connectForNaming(operation, { manual } = {}) {
-  const desktop = mayOpenDesktop && remoteDesktop;
-  return operation(async (method, params) => {
-    const { threadId, name } = params;
-    const visible = manual && desktop && await desktop.renameVisibleThread(threadId, name).catch(failure => {
-      if (failure.status === 503) return false;
-      throw failure;
-    });
-    if (!visible) {
-      const native = desktop && await desktop.appRequester().catch(() => undefined);
-      if (native) {
-        try { await native(method, params); }
-        catch (failure) {
-          if (failure.code !== 'CDP_LEGACY_REQUEST_UNSUPPORTED') throw failure;
-          await appServer(rpc => rpc(method, params));
-        }
-      } else await appServer(rpc => rpc(method, params));
-    }
-    for (let i = 0; i < 15; i++) {
-      if (findThread(threadId)?.name === name) return;
-      await delay(100);
-    }
-    const check = await appServer(rpc => rpc('thread/read', { threadId, includeTurns: false }));
-    if (check?.thread?.id !== threadId || check.thread.name !== name) {
-      throw Object.assign(new Error('Codex 尚未确认新名称，请刷新后检查。'), { status: 409 });
-    }
-  });
 }
 
 async function createOnHost(operation) {
@@ -587,40 +696,34 @@ async function createChat(body, creation) {
     const key = 'project:' + project.id;
     return workspace?.id === key || workspace?.aliases?.includes(key);
   })?.id;
-  const codexDefaults = getClientDefaults('codex');
+  const codexDefaults = creation.defaults ??= getClientDefaults('codex');
   const id = await createOnHost(async request => {
     if (!creation.threadId) {
-      const startParams = { cwd, historyMode: 'paginated', ephemeral: false, projectId };
-      if (codexDefaults?.model) startParams.model = codexDefaults.model;
+      const startParams = { cwd, historyMode: 'paginated', ephemeral: false, projectId, ...codexStartSettings(codexDefaults) };
       const { thread } = await request('thread/start', startParams);
       creation.threadId = thread.id;
     }
     // Empty threads are not persisted by Codex until a name is set.
-    await request('thread/name/set', { threadId: creation.threadId, name: body.name || '新会话' });
+    await request('thread/name/set', { threadId: creation.threadId, name: body.name || codexPlaceholderName });
     return creation.threadId;
   });
+  if (!cdp) managed.rememberInitialModel(id, codexDefaults);
+  let defaultsWarning;
   if (mayOpenDesktop) {
+    const desktopDefaults = cdp ? codexDefaults : { model: codexDefaults?.model, effort: codexDefaults?.effort };
     try {
       await openDesktopChat(id);
-      if (cdp && codexDefaults) {
-        if (codexDefaults.permissionMode) {
-          await cdp.setPermissionMode(id, {
-            permissionMode: codexDefaults.permissionMode,
-            confirmFullAccess: codexDefaults.permissionMode === 'full-access'
-          }).catch(() => {});
-        }
-        if (codexDefaults.model || codexDefaults.effort) {
-          await settingsCatalog(cwd).then(catalog => cdp.setModelSettings(id, {
-            ...(codexDefaults.model ? { model: codexDefaults.model } : {}),
-            ...(codexDefaults.effort ? { effort: codexDefaults.effort } : {}),
-            confirmUltra: codexDefaults.effort === 'ultra'
-          }, catalog)).catch(() => {});
-        }
+      if (remoteDesktop && desktopDefaults) {
+        defaultsWarning = await applyCodexDesktopDefaults(remoteDesktop, id, desktopDefaults, () => settingsCatalog(cwd));
       }
+    } catch (error) {
+      if (remoteDesktop && (desktopDefaults?.model || desktopDefaults?.effort || desktopDefaults?.permissionMode)) {
+        defaultsWarning = '未能确认桌面默认设置，请打开新会话核对。';
+      }
+      console.warn('新建会话已保存，暂未确认桌面状态。', error.message);
     }
-    catch { console.log('新建会话已保存。手机可以继续尝试接通。'); }
   }
-  return { threadId: id };
+  return { threadId: id, defaultsWarning };
 }
 
 const katexRoot = new URL('./node_modules/katex/dist/', import.meta.url);
@@ -630,15 +733,26 @@ const staticFiles = new Map([
   ['/', './public/index.html', 'text/html'],
   ['/settings', './public/index.html', 'text/html'],
   ['/configuration.js', './public/configuration.js', 'text/javascript'],
+  ['/configuration-mcp.js', './public/configuration-mcp.js', 'text/javascript'],
   ['/configuration-transfer.js', './public/configuration-transfer.js', 'text/javascript'],
+  ['/workspace-copy.js', './public/workspace-copy.js', 'text/javascript'],
+  ['/copy-receiver.html', './public/copy-receiver.html', 'text/html'],
+  ['/copy-receiver.js', './public/copy-receiver.js', 'text/javascript'],
   ['/configuration.css', './public/configuration.css', 'text/css'],
   ['/app.css', './public/app.css', 'text/css'],
+  ['/quick-settings.css', './public/quick-settings.css', 'text/css'],
+  ['/quick-settings.js', './public/quick-settings.js', 'text/javascript'],
+  ['/setting-controls.js', './public/setting-controls.js', 'text/javascript'],
   ['/landing.css', './public/landing.css', 'text/css'],
   ['/guide.html', './public/guide.html', 'text/html'],
   ['/community.html', './public/community.html', 'text/html'],
   ['/community.js', './public/community.js', 'text/javascript'],
   ['/morai-wechat-community-20261218.png', './public/morai-wechat-community-20261218.png', 'image/png'],
   ['/app.js', './public/app.js', 'text/javascript'],
+  ['/conversation-activity.js', './public/conversation-activity.js', 'text/javascript'],
+  ['/activity-threads.js', './public/activity-threads.js', 'text/javascript'],
+  ['/activity-access.html', './public/activity-access.html', 'text/html'],
+  ['/activity-access.js', './public/activity-access.js', 'text/javascript'],
   ['/conversation-selection.js', './public/conversation-selection.js', 'text/javascript'],
   ['/i18n.js', './public/i18n.js', 'text/javascript'],
   ['/translator.js', './public/translator.js', 'text/javascript'],
@@ -657,7 +771,21 @@ const staticFiles = new Map([
   ['/pairing.js', './public/pairing.js', 'text/javascript'],
   ['/machines.js', './public/machines.js', 'text/javascript'],
   ['/machine-directory.js', './public/machine-directory.js', 'text/javascript'],
+  ['/speech-text.js', './public/speech-text.js', 'text/javascript'],
+  ['/speech-numbers.js', './public/speech-numbers.js', 'text/javascript'],
+  ['/speech-consensus.js', './public/speech-consensus.js', 'text/javascript'],
+  ['/speech-arbitration.js', './public/speech-arbitration.js', 'text/javascript'],
+  ['/speech-intent.js', './public/speech-intent.js', 'text/javascript'],
+  ['/speech-lite.js', './public/speech-lite.js', 'text/javascript'],
+  ['/speech-lite-model.js', './public/speech-lite-model.js', 'text/javascript'],
+  ['/speech-format.js', './public/speech-format.js', 'text/javascript'],
+  ['/speech-diagnostics.js', './public/speech-diagnostics.js', 'text/javascript'],
+  ['/speech-tools.js', './public/speech-tools.js', 'text/javascript'],
   ['/voice.js', './public/voice.js', 'text/javascript'],
+  ['/voice-stream.js', './public/voice-stream.js', 'text/javascript'],
+  ['/phone-speech.js', './public/phone-speech.js', 'text/javascript'],
+  ['/speech-sample.js', './public/speech-sample.js', 'text/javascript'],
+  ['/speech-recovery.js', './public/speech-recovery.js', 'text/javascript'],
   ['/voice-focus.js', './public/voice-focus.js', 'text/javascript'],
   ['/voice-worklet.js', './public/voice-worklet.js', 'text/javascript'],
   ['/tts-controls.js', './public/tts-controls.js', 'text/javascript'],
@@ -671,6 +799,7 @@ const staticFiles = new Map([
   ['/workspace-files.js', './public/workspace-files.js', 'text/javascript'],
   ['/workspace-document.js', './public/workspace-document.js', 'text/javascript'],
   ['/workspace-preview.js', './public/workspace-preview.js', 'text/javascript'],
+  ['/preview-zoom.js', './public/preview-zoom.js', 'text/javascript'],
   ['/workspace-html.js', './public/workspace-html.js', 'text/javascript'],
   ['/workspace-runner.html', './public/workspace-runner.html', 'text/html; charset=utf-8'],
   ['/sheet-worker.js', './public/sheet-worker.js', 'text/javascript'],
@@ -903,6 +1032,8 @@ function appendDeferredCodex(result, threadId) {
         queueState: 'queued',
         queueStatus: entry.blocked || (active ? '已排队 · 等待当前回复完成' : '正在发送…'),
         queueAction: entry.blocked ? 'retry' : undefined,
+        requestId: entry.clientId,
+        canCancel: true,
         canPromote: active || Boolean(entry.blocked)
       }))
     ]
@@ -938,7 +1069,7 @@ function baseView(track, row) {
     return { threadId: track.id, cdp: true, shared: Boolean(shared), connection: 'connecting', ...live,
       active: isCodexTrackActive(track),
       tokenUsage: live?.tokenUsage ?? activity.tokenUsage, ...history, questions,
-      mcpServers: readCodexMcpServers(), mcpSource: 'client',
+      mcpServers: readCodexMcpServers(row?.cwd), mcpSource: 'client',
       resultAt: activity.resultAt, subagentCount: listCodexSubagents(track.id).length,
       goalEditable: live?.connection === 'live' && live.goal !== undefined,
       ...(feed ? { turns: feed.turns, items } : {}),
@@ -953,7 +1084,7 @@ function baseView(track, row) {
     const opening = attempt && !attempt.failed && attempt.until > Date.now();
     const activation = opening || managed.pending(track.id) ? 'opening' : track.needsActivation ? 'available' : undefined;
     return { connection: saved ? 'history' : track.waiting, threadId: track.id, error: track.error, activation,
-      mcpServers: readCodexMcpServers(), mcpSource: 'client',
+      mcpServers: readCodexMcpServers(row?.cwd), mcpSource: 'client',
       resultAt: activity.resultAt, subagentCount: listCodexSubagents(track.id).length,
       ...(saved ? { ...saved.view, title: saved.title, active: savedActive } : {}), ...subscription, ...history };
   }
@@ -966,7 +1097,7 @@ function baseView(track, row) {
     activation: !live ? managed.pending(track.id) ? 'opening' : shared ? undefined : 'available' : undefined,
     threadId: track.id, revision: track.revision, ...data, ...feed, tokenUsage: data.tokenUsage ?? activity.tokenUsage,
     turns: recordedTurnStatuses(feed.turns, activity), ...history,
-    mcpServers: readCodexMcpServers(), mcpSource: 'client',
+    mcpServers: readCodexMcpServers(row?.cwd), mcpSource: 'client',
     resultAt: activity.resultAt, subagentCount: listCodexSubagents(track.id).length,
     ...subscription,
     collaborationMode: track.desktopIndicators?.collaborationMode ?? data.collaborationMode,
@@ -1105,7 +1236,9 @@ function push(track) {
 
 function stateEvent(track) {
   try {
-    return `event: state\ndata: ${JSON.stringify(view(track))}\n\n`;
+    const state = view(track);
+    onActivity(track, state);
+    return `event: state\ndata: ${JSON.stringify(state)}\n\n`;
   } catch (error) {
     console.error(`会话快照生成失败 · ${track.id.slice(0, 8)}`, error);
     const waiting = { threadId: track.id, connection: 'waiting', reconnecting: true, error: '会话状态暂时不可用，正在重新连接。' };
@@ -1381,6 +1514,27 @@ async function drainDeferredCodex(threadId) {
   }
 }
 
+function cancelDeferredCodex(threadId, { itemId }) {
+  const entry = takeQueuedMessage(deferredCodexSends, threadId, itemId, drainingDeferredCodex.has(threadId));
+  const track = tracks.get(threadId);
+  if (track) push(track);
+  return { ...entry.body, requestId: entry.clientId };
+}
+
+async function cancelQueuedSend(request, response, endpoint, threadId, provider) {
+  const { itemId } = await readJson(request, 1024) ?? {};
+  const cancel = provider ? provider.cancelQueued : cancelDeferredCodex;
+  if (!cancel || !itemId || typeof itemId !== 'string') throw invalidSend('无法取消这条排队消息。');
+  const { requestId, text, attachments = [], references = [] } = await cancel(threadId, { itemId });
+  if (requestId) sends.cancelQueued(provider ? provider.id + ':' + threadId : threadId, requestId);
+  const files = await Promise.all(attachments.map(async id => {
+    const file = await uploads.find(threadId, id).catch(() => null);
+    return file ? { id, name: file.name, kind: file.kind, size: file.size } : { id };
+  }));
+  logEvent(endpoint, `已取消排队消息 · 会话 ${threadId.slice(0, 8)}`);
+  return json(response, 200, { ok: true, threadId, requestId, text, files, references });
+}
+
 async function promoteDeferredCodex(threadId, body) {
   const queue = deferredCodexSends.get(threadId);
   const itemId = typeof body?.itemId === 'string' ? body.itemId : '';
@@ -1392,7 +1546,11 @@ async function promoteDeferredCodex(threadId, body) {
   try {
     const desktop = cdp || (track?.writerDesktop && remoteDesktop);
     const draft = desktop && await desktop.draftConflict(threadId);
-    if (draft && draft.token !== body.draftToken) return { draft };
+    if (draft && draft.token !== body.draftToken) {
+      entry.blocked = '手机消息已保留，请手动重试发送。';
+      return { draft };
+    }
+    if (!draft && body.draftToken) throw invalidSend('桌面草稿已不存在，请重新核对后发送。');
     const text = draft?.plain && body.merge ? draft.text + '\n' + entry.body.text : entry.body.text;
     await sendMessage(threadId, { ...entry.body, text, draftToken: draft?.token, delivery: 'immediate' }, entry.clientId);
     removeDeferredCodex(threadId, entry);
@@ -1416,6 +1574,7 @@ function removeDeferredCodex(threadId, entry) {
 async function sendMessage(threadId, body, clientId) {
   const track = tracks.get(threadId);
   if (body?.delivery === 'queue' && (isCodexTrackActive(track) || deferredCodexSends.get(threadId)?.length)) {
+    if (body.draftToken) throw invalidSend('桌面会话状态已变化，请重新核对草稿后发送。');
     const text = typeof body?.text === 'string' ? body.text.trim() : '';
     const queue = deferredCodexSends.get(threadId) ?? [];
     queue.push({
@@ -1430,6 +1589,7 @@ async function sendMessage(threadId, body, clientId) {
     return;
   }
   const connection = cdp || (track?.writerDesktop && remoteDesktop);
+  if (!connection && body?.draftToken) throw invalidSend('桌面会话已切换，请重新核对草稿后发送。');
   if (!connection) return mutate(threadId, 'send', body, clientId);
   const files = await uploads.resolve(threadId, body?.attachments).catch(error => {
     throw invalidSend(error.message);
@@ -1488,12 +1648,14 @@ async function sendResult(threadId, id) {
     if (confirmation && (confirmation.submitted || result.message === cdpSendUnconfirmed || legacy) &&
         await savedSendRecorded(findThread(threadId)?.rollout_path, confirmation)) {
       sends.finish(threadId, id, 'confirmed');
+      autoNames.sent(codexProviderDescriptor, threadId, findThread(threadId)?.first_user_message);
       return sends.lookup(threadId, id);
     }
     if (legacy) return { ...result, message: cdpSendUnconfirmed };
   }
   if (result && ['sending', 'uncertain'].includes(result.status) && hasUserMessage(tracks.get(threadId)?.state, id)) {
     sends.finish(threadId, id, 'confirmed');
+    autoNames.sent(codexProviderDescriptor, threadId, findThread(threadId)?.first_user_message);
     return sends.lookup(threadId, id);
   }
   return result;
@@ -1526,11 +1688,16 @@ async function queueSend(request, response, threadId, endpoint) {
     return json(response, 409, { code: 'SEND_WAIT', error: '等待会话就绪，这条消息已保存在手机队列。' });
   }
   const desktop = cdp || (track.writerDesktop && remoteDesktop);
-  if (desktop && !(normalizedDelivery === 'queue' && (isCodexTrackActive(track) || deferredCodexSends.get(threadId)?.length))) {
+  const defer = normalizedDelivery === 'queue' && (isCodexTrackActive(track) || deferredCodexSends.get(threadId)?.length);
+  if (body.draftToken && (!desktop || defer)) {
+    return json(response, 409, { error: '桌面会话状态已变化，请重新核对草稿后发送。' });
+  }
+  if (desktop && !defer) {
     const draft = await desktop.draftConflict(threadId);
     if (draft && draft.token !== body.draftToken) {
       return json(response, 409, { code: 'DESKTOP_DRAFT', error: '桌面有未发送的草稿。', draft });
     }
+    if (body.draftToken && !draft) return json(response, 409, { error: '桌面草稿已不存在，请重新核对后发送。' });
     if (draft) content.draftToken = draft.token;
     if (sendingThreads.has(threadId)) return json(response, 409, { code: 'SEND_WAIT', error: '正在发送上一条消息。' });
   }
@@ -1568,7 +1735,7 @@ async function policyCatalog(cwd) {
 
 function accountsView() {
   const defaults = [
-    {
+    ...(codexEnabled ? [{
       id: 'codex',
       client: 'codex',
       label: '默认',
@@ -1578,7 +1745,7 @@ function accountsView() {
       mode: codexProviderDescriptor.modeLabel(),
       auth: checkAccountAuthStatus({ client: 'codex', homeDir: codexHome }),
       activeLogin: accountAuth.getStatus('codex')
-    },
+    }] : []),
     ...(kimi ? [{
       id: 'kimi',
       client: 'kimi',
@@ -1605,7 +1772,7 @@ function accountsView() {
       activeLogin: null
     }] : [])
   ];
-  const customs = accountStore.load().map(account => {
+  const customs = accountStore.load().filter(account => engines.includes(account.client)).map(account => {
     const provider = providerRegistry.get(account.id);
     const cdpConnected = Boolean(provider?.remoteDesktop);
     return {
@@ -1637,6 +1804,7 @@ async function refreshClientDefaultModels() {
   readKimiDefaultModels();
   await Promise.allSettled([
     (async () => {
+      if (!codexEnabled) return;
       const cat = await settingsCatalog().catch(() => null);
       if (cat?.models?.length) {
         cachedClientModels.codex = cat.models.map(m => ({
@@ -1684,7 +1852,7 @@ function relayView() {
 function configurationView() {
   readKimiDefaultModels();
   return {
-    machine: machine.name, config, revision: configRevision, ipv6Mode, ipv6Host, listenHosts, port,
+    machine: machine.name, allowedEngines: engines, config, revision: configRevision, ipv6Mode, ipv6Host, listenHosts, port,
     restartRequired: config.ipv6Mode !== ipv6Mode || config.ipv6Mode === 'manual' && config.ipv6Address !== ipv6Host,
     endpoints: access.endpoints.map(({ label, origin }) => ({
       label, origin, pairingCode: longPairing?.enabled ? longPairing.code : ''
@@ -1697,6 +1865,8 @@ function configurationView() {
     mcp: mcpManager.list(),
     notifications: publicNotificationConfig(notificationConfig),
     accounts: accountsView(),
+    codexPool: codexPool?.view(),
+    pools: poolViews(),
     agents: providerRegistry.summaries(),
     relay: relayView()
   };
@@ -1710,6 +1880,10 @@ function hasManagementAccess(cookies, endpoint, request) {
 }
 
 function phoneCapabilities(endpoint) {
+  if (!codexEnabled) return {
+    mode: machine.agents.map(agent => agent.label).join('、') || '尚未选择引擎',
+    remoteControl: false, operations: []
+  };
   return {
     mode: cdp ? '桌面 CDP' : shared ? '共享 App Server' : 'App Server',
     remoteControl: Boolean(remoteDesktop),
@@ -1776,14 +1950,26 @@ async function control(request, response, endpoint, cookies, pathname) {
 }
 
 function currentMachine() {
+  machine.defaultAgent = providerRegistry.defaultId();
   machine.agents = providerRegistry.summaries();
   machine.capabilities.nativeRemoteCapture = Boolean(remoteDesktop && windowsCaptureBinary());
   const localReady = speechConfig.mode === 'local-stream' && localAsr.isReady(speechConfig.localModel);
   machine.capabilities.streamingTranscription = localReady;
-  machine.capabilities.cloudTranscriptionReady = Boolean(speechConfig.apiKey && speechConfig.baseUrl && speechConfig.model);
+  machine.capabilities.phoneStream = localReady;
+  machine.capabilities.speechSample = localReady && localAsr.testDecoder.available();
+  machine.capabilities.speechProvider = localReady && activeVendor(speechConfig) || '';
+  machine.capabilities.cloudTranscriptionReady = speechConfig.mode === 'cloud' || allowsCloudRefine(speechConfig);
+  machine.capabilities.localSpeechPolish = Boolean(canPolishSpeech(speechConfig) && isLocalPolish(speechConfig));
+  machine.capabilities.dictationFormat = {
+    autoClean: speechConfig.autoCleanSpeech !== false,
+    normalizeNumbers: speechConfig.normalizeNumbers !== false,
+    autoPunctuation: speechConfig.autoPunctuation !== false,
+    autoFormat: speechConfig.autoFormat !== false,
+    autoFixTypos: speechConfig.autoFixTypos !== false
+  };
   machine.capabilities.serverTranscription = localReady || speechConfig.mode === 'cloud' ||
     (process.platform === 'win32' && speechConfig.mode !== 'disabled');
-  machine.capabilities.speechPolish = Boolean(speechConfig.polishEnabled);
+  machine.capabilities.speechPolish = Boolean(canPolishSpeech(speechConfig));
   const localTtsReady = ttsConfig.mode === 'local' && localTts.isReady(ttsConfig.localModel);
   machine.capabilities.ttsMode = ttsConfig.mode === 'local' && !localTtsReady ? 'browser' : ttsConfig.mode;
   machine.capabilities.ttsReady = ttsConfig.mode === 'browser' || ttsConfig.mode === 'cloud' || ttsConfig.mode === 'azure' || localTtsReady;
@@ -1806,7 +1992,7 @@ async function handleProviderRequest(provider, subPath, request, response, endpo
     return await controlTarget(provider.remoteDesktop, provider.label, request, response, endpoint, cookies, '/api' + subPath);
   }
   if (request.method === 'GET' && subPath === '/threads') {
-    return json(response, 200, { ...threadReads.decorate(provider.id, await provider.listThreads()), machine: currentMachine() });
+    return json(response, 200, { ...decorateThreadList(provider.id, await provider.listThreads()), machine: currentMachine() });
   }
   if (request.method === 'GET' && subPath === '/search') {
     const q = searchParams.get('q') || '';
@@ -1857,7 +2043,7 @@ async function handleProviderRequest(provider, subPath, request, response, endpo
     const body = await readJson(request);
     if (typeof body?.pinned !== 'boolean') throw new Error('请选择置顶或取消置顶。');
     const updated = await provider.setPin(threadId, body.pinned);
-    return json(response, 200, { ...threadReads.decorate(provider.id, updated), ok: true, pinned: body.pinned });
+    return json(response, 200, { ...decorateThreadList(provider.id, updated), ok: true, pinned: body.pinned });
   }
   if (action === 'rename' && request.method === 'POST' && fileId === undefined) {
     if (typeof provider.renameThread !== 'function') {
@@ -1879,7 +2065,8 @@ async function handleProviderRequest(provider, subPath, request, response, endpo
     return json(response, 200, { ...updated, ok: true, deleted: threadId });
   }
   if (action === 'stream' && request.method === 'GET' && fileId === undefined) {
-    if (!provider.findThread(threadId) && !provider.remoteDesktop) {
+    const row = provider.findThread(threadId);
+    if (!row && !provider.remoteDesktop) {
       return json(response, 404, { error: `找不到该 ${provider.label} 会话。` });
     }
     logEvent(endpoint, `开始订阅 ${provider.label} 会话 ${threadId.slice(0, 8)}`);
@@ -1890,6 +2077,9 @@ async function handleProviderRequest(provider, subPath, request, response, endpo
       response.once('close', () => longStreams.delete(response));
     }
     taskNotifications.watch(provider, threadId);
+    if (provider.client === 'codex' && searchParams.get('view') !== 'pet') {
+      void autoNames.resumeCodex(provider, row, provider.home, sends);
+    }
     return provider.stream(threadId, searchParams.get('view') === 'pet' ? petStatusStream(response) : response);
   }
   if (action === 'history' && request.method === 'GET' && fileId === undefined) {
@@ -2017,6 +2207,7 @@ async function handleProviderRequest(provider, subPath, request, response, endpo
     }
   }
   if (request.method === 'POST' && fileId === undefined) {
+    if (action === 'cancel-queued') return await cancelQueuedSend(request, response, endpoint, threadId, provider);
     if (action === 'slash-commands') {
       if (!hasManagementAccess(cookies, endpoint, request)) return json(response, 403, { error: '请使用长效配对码或解锁配置中心，再打开桌面斜杠命令。' });
       const body = await readJson(request, 4096) ?? {};
@@ -2167,7 +2358,8 @@ function planBackupRestore(backup, devices, remote) {
     }
     if (settings.launcher && launcherSettingsPath) {
       if (!launcherModes().some(mode => mode.id === settings.launcher.mode)) throw new Error('备份中的启动器模式无效。');
-      putFile(launcherSettingsPath, JSON.stringify({ mode: settings.launcher.mode, closeAction: validCloseAction(settings.launcher.closeAction) }));
+      putFile(launcherSettingsPath, JSON.stringify({ mode: settings.launcher.mode, closeAction: validCloseAction(settings.launcher.closeAction),
+        engines }));
       skipped.push('启动器设置将在下次打开 MORAI 时生效。');
     }
   }
@@ -2340,6 +2532,14 @@ async function configure(request, response, endpoint, pathname, searchParams) {
   const hasAccess = () => hasManagementAccess(cookies, endpoint, request);
   const locked = () => json(response, 401, { error: '请打开启动窗口中的管理链接，或输入当前启用的长效配对码。' });
   if (!hasAccess()) return locked();
+  const copyRoute = post && pathname.match(/^\/api\/configuration\/copy\/(prepare|read|targets|folders|begin|write|cancel)$/);
+  if (copyRoute) {
+    const body = await readJson(request, copyRoute[1] === 'write' ? 2 * 1024 * 1024 : 32768);
+    if (!hasAccess()) return locked();
+    const result = await workspaceCopy.request(copyRoute[1], body);
+    if (result.ids) logEvent(endpoint, '收到跨电脑副本 · ' + result.ids.length + ' 条会话');
+    return json(response, 200, result);
+  }
   if (post && pathname === backupPath) return handleConfigurationBackup(request, response, endpoint, hasAccess, fromStartup);
   if (pathname === '/api/configuration/transfer') {
     const current = () => ({ ui: uiPreferences, clientDefaults, speech: speechConfig, tts: ttsConfig, translation: translationConfig });
@@ -2445,12 +2645,20 @@ async function configure(request, response, endpoint, pathname, searchParams) {
       if (!localAsr.isReady(next.localModel)) {
         return json(response, 409, { error: '所选本地流式模型尚未下载完成，请先点击「一键部署并启用」。' });
       }
+      if (['sensevoice', 'qwen3'].includes(next.refineMode) && !localAsr.isRefinerReady(next.refineMode)) {
+        return json(response, 409, { error: '请先下载所选的本地精修模型。' });
+      }
+      if (next.neuralVad && !localAsr.isRefinerReady('silero')) {
+        return json(response, 409, { error: '请先下载 Silero 语音活动检测模型。' });
+      }
       await localAsr.ensureRecognizer(next.localModel);
     }
     if (speechConfig !== previous) return json(response, 409, { error: '语音转写配置已变更，请重新载入后编辑。' });
     writeSpeechConfig(speechConfigPath, next);
     speechConfig = next;
     currentMachine();
+    if (next.refineMode === 'qwen-gpu') void localAsr.warmup(next.localModel, next);
+    else if (previous.refineMode === 'qwen-gpu') localAsr.releaseGpu();
     if (next.mode === 'local-stream' && next.autoPunctuation !== false) void localAsr.ensurePunctuator().catch(() => {});
     logEvent(endpoint, next.mode === 'local-stream'
       ? `已切换本地开源流式语音 · ${next.localModel}`
@@ -2482,6 +2690,27 @@ async function configure(request, response, endpoint, pathname, searchParams) {
       }
     });
     return json(response, 202, { speech: publicSpeechConfig(speechConfig, status) });
+  }
+  if (post && pathname === '/api/configuration/speech/local/refine-install') {
+    const body = await readJson(request);
+    if (!hasAccess()) return locked();
+    const id = body?.modelId ?? 'sensevoice';
+    if (!['sensevoice', 'qwen3', 'silero'].includes(id)) return json(response, 400, { error: '无效的语音模型。' });
+    const status = localAsr.startInstall(speechConfig.localModel, { refine: id });
+    return json(response, 202, { speech: publicSpeechConfig(speechConfig, status) });
+  }
+  if (post && pathname === '/api/configuration/speech/local/refine-delete') {
+    const body = await readJson(request);
+    if (!hasAccess()) return locked();
+    const id = body?.modelId ?? 'sensevoice';
+    localAsr.deleteRefiner(id);
+    if (speechConfig.refineMode === id || (id === 'silero' && speechConfig.neuralVad)) {
+      const next = normalizeSpeechConfig(id === 'silero' ? { neuralVad: false } : { refineMode: 'off' }, speechConfig);
+      writeSpeechConfig(speechConfigPath, next);
+      speechConfig = next;
+      currentMachine();
+    }
+    return json(response, 200, { speech: publicSpeechConfig(speechConfig, localAsr.getStatus(speechConfig.localModel)) });
   }
   if (post && pathname === '/api/configuration/speech/local/punct-install') {
     await readJson(request);
@@ -2517,7 +2746,7 @@ async function configure(request, response, endpoint, pathname, searchParams) {
     const modelId = typeof body?.modelId === 'string' && body.modelId.trim() ? body.modelId.trim() : speechConfig.localModel;
     localAsr.deleteModel(modelId);
     if (speechConfig.mode === 'local-stream' && speechConfig.localModel === modelId) {
-      const fallbackMode = speechConfig.apiKey ? 'cloud' : 'windows-offline';
+      const fallbackMode = 'windows-offline';
       const next = normalizeSpeechConfig({ mode: fallbackMode, revision: randomUUID() }, speechConfig);
       writeSpeechConfig(speechConfigPath, next);
       speechConfig = next;
@@ -2683,11 +2912,29 @@ async function configure(request, response, endpoint, pathname, searchParams) {
     });
   }
   if (request.method === 'GET' && pathname === '/api/configuration/accounts') {
-    return json(response, 200, { accounts: accountsView(), agents: providerRegistry.summaries() });
+    return json(response, 200, { accounts: accountsView(), agents: providerRegistry.summaries(), codexPool: codexPool?.view(), pools: poolViews() });
+  }
+  const poolRoute = post && pathname.match(/^\/api\/configuration\/(codex|kimi|antigravity)-pool$/);
+  if (poolRoute) {
+    const client = poolRoute[1];
+    const pool = pools.get(client);
+    if (!pool) return json(response, 403, { error: '电脑端未允许接入该引擎。' });
+    const body = await readJson(request, 8192);
+    if (!hasAccess()) return locked();
+    const existing = providerRegistry.get(pool.id);
+    if (existing?.busy()) return json(response, 409, { error: '请等待聚合任务及排队消息结束后再调整账号池。' });
+    pool.save(body);
+    providerRegistry.unregister(pool.id);
+    registerPool(client);
+    currentMachine();
+    await existing?.close();
+    logEvent(endpoint, CLIENT_DISPLAY_NAMES[client] + (pool.enabled() ? ' 已更新聚合模式' : ' 已停用聚合模式'));
+    return json(response, 200, { codexPool: codexPool?.view(), pools: poolViews(), accounts: accountsView(), agents: providerRegistry.summaries() });
   }
   if (post && pathname === '/api/configuration/accounts') {
     const body = await readJson(request);
     if (!hasAccess()) return locked();
+    if (!engines.includes(body?.client)) return json(response, 403, { error: '请先在电脑端允许接入该引擎。' });
     const account = accountStore.create({
       client: body?.client,
       label: body?.label,
@@ -2711,6 +2958,7 @@ async function configure(request, response, endpoint, pathname, searchParams) {
     if (!nextMode) return json(response, 400, { error: '工作区模式无效。' });
     const account = accountStore.find(id);
     if (!account) return json(response, 404, { error: '找不到该账号。' });
+    if (!engines.includes(account.client)) return json(response, 403, { error: '电脑端未允许接入该引擎。' });
     if (account.client === 'kimi') {
       syncKimiSharedSessionsLink(account.homeDir, options['kimi-home'], nextMode);
     }
@@ -2727,6 +2975,7 @@ async function configure(request, response, endpoint, pathname, searchParams) {
     const body = await readJson(request);
     if (!hasAccess()) return locked();
     const id = typeof body?.id === 'string' ? body.id.trim() : '';
+    if (!engines.includes(accountStore.find(id)?.client)) return json(response, 403, { error: '电脑端未允许接入该引擎。' });
     const updated = accountStore.rename(id, body?.label);
     const existing = providerRegistry.unregister(id);
     if (existing) await existing.close?.().catch(() => {});
@@ -2740,6 +2989,8 @@ async function configure(request, response, endpoint, pathname, searchParams) {
     const body = await readJson(request);
     if (!hasAccess()) return locked();
     const id = typeof body?.id === 'string' ? body.id.trim() : '';
+    if (!engines.includes(accountStore.find(id)?.client)) return json(response, 403, { error: '电脑端未允许接入该引擎。' });
+    if (poolForMember(id)) return json(response, 409, { error: '请先在聚合设置中移除此账号并保存。' });
     accountAuth.cancel(id);
     const existing = providerRegistry.unregister(id);
     if (existing) await existing.close?.().catch(() => {});
@@ -2752,6 +3003,9 @@ async function configure(request, response, endpoint, pathname, searchParams) {
     const body = await readJson(request);
     if (!hasAccess()) return locked();
     const id = typeof body?.id === 'string' ? body.id.trim() : '';
+    if (poolForMember(id) && providerRegistry.get(poolForMember(id).id)?.busy()) {
+      return json(response, 409, { error: '请等待聚合任务结束后再更换此账号的登录。' });
+    }
     const custom = accountStore.find(id);
     const target = custom || (id === 'codex'
       ? { id: 'codex', client: 'codex', label: '默认', homeDir: codexHome }
@@ -2759,6 +3013,7 @@ async function configure(request, response, endpoint, pathname, searchParams) {
         ? { id: 'kimi', client: 'kimi', label: '默认', homeDir: options['kimi-home'], region: body?.region || 'mainland-cn' }
         : null);
     if (!target) return json(response, 404, { error: '找不到该账号。' });
+    if (!engines.includes(target.client)) return json(response, 403, { error: '电脑端未允许接入该引擎。' });
     let login;
     if (target.client === 'codex') {
       if (body?.method === 'api-key') {
@@ -2808,7 +3063,7 @@ async function configure(request, response, endpoint, pathname, searchParams) {
     return json(response, 200, { ok: true, clientDefaults: publicClientDefaults(clientDefaults, cachedClientModels) });
   }
   if (request.method === 'GET' && pathname === '/api/configuration/mcp') {
-    return json(response, 200, { mcp: mcpManager.list() });
+    return json(response, 200, { mcp: mcpManager.list({ projectId: searchParams.get('projectId') ?? '' }) });
   }
   if (post && pathname === '/api/configuration/mcp/save') {
     const body = await readJson(request);
@@ -2835,9 +3090,9 @@ async function configure(request, response, endpoint, pathname, searchParams) {
     return json(response, 200, { ok: true, mcp });
   }
   if (post && pathname === '/api/configuration/mcp/sync-accounts') {
-    await readJson(request);
+    const body = await readJson(request);
     if (!hasAccess()) return locked();
-    const mcp = mcpManager.syncSecondaryAccounts();
+    const mcp = mcpManager.syncSecondaryAccounts(body);
     codexMcpCache.at = 0;
     logEvent(endpoint, '已同步 MCP 配置到多账号目录');
     return json(response, 200, { ok: true, mcp });
@@ -3013,6 +3268,9 @@ async function handleChatgpt(request, response, endpoint, cookies, pathname, sea
       result = await chatgpt.list(searchParams.get('refresh') === '1');
     } else if (get && resource === 'chats' && chatgptId.test(id) && action === undefined) {
       result = await chatgpt.read(id.toLowerCase(), searchParams.get('refresh') === '1');
+      if (result.ready || result.active) result.resultAt = chatReplies.observe(id.toLowerCase(), Boolean(result.active), result.title);
+    } else if (post && resource === 'chats' && chatgptId.test(id) && !extra.length && action === 'read') {
+      return acknowledgeResult(request, response, 'chatgpt', id.toLowerCase());
     } else if (del && resource === 'chats' && chatgptId.test(id) && action === undefined) {
       if (typeof chatgpt.deleteChat !== 'function') return json(response, 405, { error: '当前 ChatGPT 模式暂不支持删除对话。' });
       result = await chatgpt.deleteChat(id.toLowerCase());
@@ -3060,6 +3318,13 @@ async function handleChatgpt(request, response, endpoint, cookies, pathname, sea
         logEvent(endpoint, `已删除 ChatGPT 对话 ${id.slice(0, 8)}`);
       } else return json(response, 404, { error: '找不到该 ChatGPT 操作。' });
     } else return json(response, 404, { error: '找不到该 ChatGPT 操作。' });
+    if (resource === 'chats') {
+      if (del || action === 'delete') chatReplies.forget(id.toLowerCase());
+      else if (post && (!id || action === 'send' || action === 'regenerate')) {
+        const target = id || result?.id;
+        if (chatgptId.test(target)) chatReplies.observe(target.toLowerCase(), true, result?.title);
+      }
+    }
     return authorized() ? json(response, 200, result ?? { ok: true }) : locked();
   } catch (error) {
     if (!authorized()) return locked();
@@ -3090,7 +3355,7 @@ async function handleRequest(request, response) {
   const [, api, resource, threadId, action, fileId, ...extra] = pathname.split('/');
   const threadRoute = api === 'api' && resource === 'threads' && threadIdPattern.test(threadId) && !extra.length;
   const agentUpload = Boolean(routedAgent && routedAgent !== 'codex' && /^\/threads\/[^/]+\/upload$/.test(agentSubPath));
-  const binary = pathname === '/api/transcribe' || pathname === '/api/pets/live2d/file' || pathname === '/api/chatgpt/upload' || (threadRoute && action === 'upload' && fileId === undefined) || agentUpload;
+  const binary = pathname === '/api/transcribe' || pathname === '/api/transcribe/sample' || pathname === '/api/pets/live2d/file' || pathname === '/api/chatgpt/upload' || (threadRoute && action === 'upload' && fileId === undefined) || agentUpload;
   const contentType = request.headers['content-type']?.split(';', 1)[0].trim().toLowerCase();
   if (request.method === 'POST' && (request.headers.origin !== endpoint.origin ||
       contentType !== (binary ? 'application/octet-stream' : 'application/json'))) {
@@ -3124,6 +3389,16 @@ async function handleRequest(request, response) {
       if (!provider) return json(response, 404, { error: '未启用该桌面助手。' });
       return await handleProviderRequest(provider, agentSubPath, request, response, endpoint, cookies, searchParams, long);
     }
+    if (!codexEnabled) {
+      // Older clients bootstrap from this route. Pairing must still work with an empty list.
+      if (pathname === '/api/threads' && request.method === 'GET') {
+        return json(response, 200, { threads: [], workspaces: [], machine: currentMachine() });
+      }
+      if (threadRoute || /^\/api\/(?:threads|workspaces|search|rate-limits|capabilities)(?:\/|$)/.test(pathname) ||
+          (pathname.startsWith('/api/control/') && pathname !== '/api/control/cdp')) {
+        return json(response, 403, { error: '电脑端未允许接入 Codex。' });
+      }
+    }
     if (request.method === 'GET' && pathname === '/api/client-defaults') {
       readKimiDefaultModels();
       return json(response, 200, publicClientDefaults(clientDefaults, cachedClientModels));
@@ -3137,14 +3412,43 @@ async function handleRequest(request, response) {
       return json(response, 200, { ok: true, clientDefaults: publicClientDefaults(clientDefaults, cachedClientModels) });
     }
     if (request.method === 'GET' && pathname === '/api/machine') {
-      await antigravity?.ensureCdp?.();
       return json(response, 200, currentMachine());
+    }
+    if (request.method === 'GET' && pathname === '/api/activity') {
+      return json(response, 200, await conversationActivity(hasManagementAccess(cookies, endpoint, request)));
+    }
+    if (request.method === 'GET' && pathname === '/api/activity/events') {
+      const includeChatgpt = Boolean(hasManagementAccess(cookies, endpoint, request));
+      const allowed = () => access.endpoints.includes(endpoint) &&
+        (fromRelay || cookies.includes(endpoint.session) ||
+          longPairing?.enabled && cookies.includes(longSession(endpoint, longPairing.revision))) &&
+        (!includeChatgpt || hasManagementAccess(cookies, endpoint, request));
+      response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'X-Accel-Buffering': 'no' });
+      response.flushHeaders();
+      const unsubscribe = activityFeed.subscribe(includeChatgpt, {
+        allowed,
+        send(payload) {
+          if (response.writableNeedDrain) return response.destroy();
+          response.write('data: ' + payload + '\n\n');
+        },
+        close: () => response.end()
+      });
+      response.once('close', unsubscribe);
+      return;
+    }
+    if (request.method === 'POST' && rawPathname === '/api/activity/grant') {
+      const { source } = await readJson(request, 1024);
+      if (fromRelay || !longPairing?.enabled || !cookies.includes(longSession(endpoint, longPairing.revision))) {
+        return json(response, 403, { error: '请先用长效配对码配对目标电脑。' });
+      }
+      return json(response, 200, activityAccess.grant(endpoint, source));
     }
     if (request.method === 'GET' && pathname === '/api/capabilities') return json(response, 200, phoneCapabilities(endpoint));
     if (request.method === 'GET' && pathname === '/api/rate-limits') return json(response, 200, await readQuota());
     if (request.method === 'GET' && pathname === '/api/quotas') {
       const force = searchParams.get('refresh') === '1';
-      const providers = providerRegistry.list();
+      const requested = new Set(searchParams.getAll('agent'));
+      const providers = providerRegistry.list().filter(provider => !requested.size || requested.has(provider.id));
       const entries = await Promise.all(providers.map(async provider => {
         const task = provider.id === 'codex'
           ? readQuota()
@@ -3190,7 +3494,7 @@ async function handleRequest(request, response) {
     }
     if (request.method === 'GET' && pathname === '/api/threads') {
       await antigravity?.ensureCdp?.();
-      return json(response, 200, { ...threadReads.decorate('codex', await availableThreads({ includeDesktopSelection: searchParams.get('selection') === '1' })),
+      return json(response, 200, { ...decorateThreadList('codex', await availableThreads({ includeDesktopSelection: searchParams.get('selection') === '1' })),
         machine: currentMachine() });
     }
     if (request.method === 'GET' && pathname === '/api/search') {
@@ -3330,7 +3634,7 @@ async function handleRequest(request, response) {
       const body = await readJson(request);
       if (typeof body?.pinned !== 'boolean') throw new Error('请选择置顶或取消置顶。');
       setThreadPinOverride(threadPinsPath, threadId, body.pinned);
-      return json(response, 200, { ...threadReads.decorate('codex', await availableThreads()), ok: true, pinned: body.pinned });
+      return json(response, 200, { ...decorateThreadList('codex', await availableThreads()), ok: true, pinned: body.pinned });
     }
     if (threadRoute && action === 'rename' && fileId === undefined && request.method === 'POST') {
       const title = conversationTitle((await readJson(request, 1024))?.title);
@@ -3404,6 +3708,9 @@ async function handleRequest(request, response) {
       const page = subRow ? await savedPage({ id: subId }, undefined, subRow).catch(() => null) : null;
       return json(response, 200, page ? { turns: page.view.turns, items: page.view.items } : { turns: [], items: [] });
     }
+    if (threadRoute && action === 'cancel-queued' && request.method === 'POST' && fileId === undefined) {
+      return await cancelQueuedSend(request, response, endpoint, threadId);
+    }
     if (threadRoute && action === 'send') {
       if (request.method === 'GET' && sendRequestId.test(fileId ?? '')) {
         const result = await sendResult(threadId, fileId.toLowerCase());
@@ -3466,6 +3773,9 @@ async function handleRequest(request, response) {
         response.once('close', () => longStreams.delete(response));
       }
       taskNotifications.watch(codexNotificationSource, threadId);
+      if (searchParams.get('view') !== 'pet') {
+        void autoNames.resumeCodex(codexProviderDescriptor, findThread(threadId), codexHome, sends);
+      }
       return stream(threadId, searchParams.get('view') === 'pet' ? petStatusStream(response) : response);
     }
     if (threadRoute && fileId === undefined && request.method === 'GET' && action === 'history') {
@@ -3497,6 +3807,30 @@ async function handleRequest(request, response) {
         : await createConversation(codexProviderDescriptor, body);
       return json(response, 201, result);
     }
+    if (request.method === 'POST' && ['/api/transcribe/sample','/api/transcribe/sample/remove','/api/transcribe/sample/report'].includes(pathname)) {
+      if (!fromRelay) return json(response,403,{error:'仅限当前加密配对连接。'});
+      if (pathname.endsWith('/report')) {
+        const body=await readJson(request,256);
+        const counts=speechTests.summary(body?.id);
+        return counts ? json(response,200,counts) : json(response,404,{error:'测试录音已过期或被替换。'});
+      }
+      if (pathname.endsWith('/remove')) {
+        const body = await readJson(request,256);
+        speechTests.discard(body?.id);
+        return json(response,200,{ok:true});
+      }
+      if (receivingSpeechTest) return json(response,429,{error:'正在接收另一次语音测试。'});
+      const config = speechConfig;
+      if (config.mode !== 'local-stream' || !localAsr.testDecoder.available())
+        return json(response,409,{error:'请启用配对电脑本地识别并安装本地精修模型。'});
+      receivingSpeechTest = true;
+      try {
+        const bytes = await readBody(request,testRecordingLimit);
+        if (config !== speechConfig || response.destroyed) return json(response,409,{error:'语音配置或连接已改变。'});
+        const {id,expires} = speechTests.save(bytes);
+        return json(response,201,{id,expires});
+      } finally { receivingSpeechTest = false; }
+    }
     if (request.method === 'POST' && pathname === '/api/transcribe') {
       if (speechConfig.mode === 'disabled') return json(response, 409, { error: '请先在配置中心启用语音转写。' });
       const limit = speechConfig.enabled ? 3 : 1;
@@ -3505,23 +3839,29 @@ async function handleRequest(request, response) {
       const controller = new AbortController();
       response.once('close', () => { if (!response.writableEnded) controller.abort(); });
       const allowEmpty = request.headers['x-morai-audio-live'] === '1';
-      const preferCloudRefine = request.headers['x-morai-audio-refine'] === '1' &&
-        Boolean(speechConfig.apiKey && speechConfig.baseUrl && speechConfig.model);
-      const effectiveCloudConfig = preferCloudRefine ? { ...speechConfig, enabled: true } : speechConfig;
+      const refine = request.headers['x-morai-audio-refine'] === '1';
       try {
         const audio = await readBody(request, maxRecordingBytes);
+        const config = speechConfig;
+        if (config.mode === 'disabled') return json(response, 409, { error: '语音转写已停用。' });
+        if (refine && config.mode !== 'cloud' && !allowsCloudRefine(config)) {
+          return json(response, 409, { error: '未授权云端录音精修，已保留本地草稿。' });
+        }
+        const effectiveCloudConfig = refine ? { ...config, enabled: true } : config;
         const rawText = await transcribe(audio, request.headers['x-morai-audio-format'], controller.signal, {
           cloudConfig: effectiveCloudConfig,
           allowEmpty
         });
         const text = polishTranscript(rawText, {
-          autoClean: speechConfig.autoCleanSpeech !== false,
-          autoFormat: speechConfig.autoFormat !== false,
-          autoFixTypos: speechConfig.autoFixTypos !== false,
-          customReplacements: speechConfig.customReplacements || ''
+          autoClean: config.autoCleanSpeech !== false,
+          normalizeNumbers: config.normalizeNumbers,
+          autoPunctuation: config.autoPunctuation !== false,
+          autoFormat: config.autoFormat !== false,
+          autoFixTypos: config.autoFixTypos !== false,
+          customReplacements: config.customReplacements || ''
         });
         if (text) logEvent(endpoint, effectiveCloudConfig.enabled ? `已转写语音（云端 · ${effectiveCloudConfig.model}）` : '已转写语音（本机）');
-        return json(response, 200, { text });
+        return json(response, 200, { text, original: rawText.slice(0, 6000) });
       } finally { transcribing = Math.max(0, transcribing - 1); }
     }
     if (request.method === 'POST' && pathname === '/api/transcribe/polish') {
@@ -3530,23 +3870,29 @@ async function handleRequest(request, response) {
       if (!raw || raw.length > 6000) return json(response, 400, { error: '请提供 1–6000 字的待整理文本。' });
       const controller = new AbortController();
       response.once('close', () => { if (!response.writableEnded) controller.abort(); });
-      if (speechConfig.polishEnabled) {
+      if (canPolishSpeech(speechConfig) && (!body?.localPreview || isLocalPolish(speechConfig))) {
         const text = await polishWithLlm(raw, speechConfig, controller.signal);
         return json(response, 200, { text, engine: 'llm' });
       }
       let source = raw;
-      if (body?.repunctuate && speechConfig.autoPunctuation !== false && localAsr.isPunctuationReady()) {
-        const stripped = stripPunctuationForRepunctuate(raw);
-        if (stripped) source = stripped;
-      }
-      if (speechConfig.autoPunctuation !== false && localAsr.isPunctuationReady()) {
+      const usePunctuation = !protectLiterals(raw).hasLiterals && speechConfig.autoPunctuation !== false && localAsr.isPunctuationReady();
+      if (usePunctuation) {
         try {
           const punct = await localAsr.ensurePunctuator();
-          if (punct) source = punct.addPunct(source);
+          if (punct) {
+            source = raw.split(/\r?\n/).map(line => {
+              const input = body?.repunctuate ? stripPunctuationForRepunctuate(line) : line;
+              if (!input.trim()) return line;
+              const candidate = punct.addPunct(input);
+              return safeSpeechRevision(line, candidate) ? candidate : line;
+            }).join('\n');
+          }
         } catch { /* fall back cleanly */ }
       }
       const text = polishTranscript(source, {
+        normalizeNumbers: speechConfig.normalizeNumbers,
         autoClean: speechConfig.autoCleanSpeech !== false,
+        autoPunctuation: speechConfig.autoPunctuation !== false,
         autoFormat: speechConfig.autoFormat !== false,
         autoFixTypos: speechConfig.autoFixTypos !== false,
         customReplacements: speechConfig.customReplacements || ''
@@ -3605,6 +3951,23 @@ async function handleRequest(request, response) {
     const threadTrack = threadRoute && tracks.get(threadId);
     const threadCdp = cdp || (threadTrack?.writerDesktop && remoteDesktop);
     if (threadRoute && threadCdp && !['upload', 'items', 'reference-icons'].includes(action)) {
+      if (request.method === 'POST' && action === 'send-draft' && fileId === undefined) {
+        const draftToken = (await readJson(request, 1024))?.draftToken;
+        if (threadTrack?.cdpView?.connection !== 'live' || threadTrack.writing || sendingThreads.has(threadId) ||
+            drainingDeferredCodex.has(threadId)) {
+          return json(response, 409, { error: '请等待桌面会话就绪后重试。' });
+        }
+        sendingThreads.add(threadId);
+        try {
+          taskNotifications.watch(codexNotificationSource, threadId);
+          const sent = await threadCdp.sendDraft(threadId, draftToken);
+          autoNames.sent(codexProviderDescriptor, threadId, sent.text);
+          logEvent(endpoint, `已发送桌面草稿 · 会话 ${threadId.slice(0, 8)}`);
+          return json(response, 200, { ok: true, threadId });
+        } finally {
+          sendingThreads.delete(threadId);
+        }
+      }
       if (request.method === 'GET' && action === 'settings' && fileId === undefined) {
         const catalog = searchParams.get('approval') === '1' ? { desktopPermissions: await threadCdp.permissionSettings(threadId) } :
           await threadCdp.modelSettings(threadId, await settingsCatalog(findThread(threadId)?.cwd));
@@ -3756,6 +4119,7 @@ function attachSpeechStreamingUpgrade(server) {
     const endpoint = access.byHost.get(request.headers.host?.toLowerCase());
     if (!endpoint) { socket.write('HTTP/1.1 421 Misdirected Request\r\n\r\n'); socket.destroy(); return; }
     const { pathname, searchParams } = new URL(request.url || '/', endpoint.origin);
+    if (pathname === '/api/activity/shared') return activityAccess.upgrade(request, socket, head, endpoint);
     if (pathname !== '/api/transcribe/stream' && pathname !== '/api/terminal/ws') {
       socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
       socket.destroy();
@@ -3775,6 +4139,11 @@ function attachSpeechStreamingUpgrade(server) {
     }
     if (pathname === '/api/terminal/ws') {
       const agentId = normalizeAgentId(searchParams.get('agent') || 'codex');
+      if (!providerRegistry.has(agentId)) {
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        socket.destroy();
+        return;
+      }
       const tid = searchParams.get('thread') || '';
       let cwd = homedir();
       if (tid) {
@@ -3797,63 +4166,169 @@ function attachSpeechStreamingUpgrade(server) {
     speechWsServer.handleUpgrade(request, socket, head, ws => {
       let session;
       let alive = true;
+      let revisedDuringPause = false, phone;
+      const aligned = searchParams.get('phone') === '1';
       const sendJson = payload => {
         if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(payload));
       };
-      const readyPromise = (async () => {
+      // Wait for an opt-in context frame. Do not expose project names,
+      // transcripts or dictionary entries in the handshake URL or logs.
+      const wantsContext = searchParams.get('context') === '1';
+      async function prepare(context) {
         if (speechConfig.mode !== 'local-stream' || !localAsr.isReady(speechConfig.localModel)) {
           throw new Error('本地开源流式模型尚未部署或未启用，请在配置中心一键部署。');
         }
-        session = await localAsr.createSession(speechConfig.localModel, {
+        const config = speechConfig;
+        const terms = [];
+        if (context?.type === 'context' && typeof context.thread === 'string' && context.thread && context.thread.length <= 240) {
+          const agent = typeof context.agent === 'string' ? context.agent : 'codex';
+          const row = providerRegistry.has(agent) && (agent === 'codex' ? findThread(context.thread)
+            : providerRegistry.get(agent)?.findThread?.(context.thread));
+          terms.push(...await projectSpeechTerms(row?.cwd));
+        }
+        if (!alive) return;
+        if (config !== speechConfig) throw new Error('语音转写配置已变更，请重新开始。');
+        const hotwords = selectHotwords([...selectHotwords(context?.words), ...terms]);
+        // Legacy verify=1 and local phone verification can never opt into cloud.
+        const vendor = activeVendor(config);
+        const enhance = searchParams.get('enhance');
+        if (enhance && (enhance !== vendor || searchParams.has('verify') || delivery !== 'hybrid'))
+          throw Error('云端复核授权已变化，请重新开始。');
+        const create = () => localAsr.createSession(config.localModel, {
+          openVendor: enhance ? () => openVendorUtterance(vendor, config.vendorKeys[vendor], {
+            near: aligned, valid: () => alive && config === speechConfig
+          }) : null,
+          phoneAligned: aligned,
+          hotwords,
           autoPunctuation: speechConfig.autoPunctuation !== false,
           autoFormat: speechConfig.autoFormat !== false,
           autoClean: speechConfig.autoCleanSpeech !== false,
           autoFixTypos: speechConfig.autoFixTypos !== false,
           customReplacements: speechConfig.customReplacements || '',
-          delivery
+          normalizeNumbers: speechConfig.normalizeNumbers,
+          refineMode: vendor && !enhance ? (localAsr.isRefinerReady('qwen3') ? 'qwen3' : 'off') : config.refineMode,
+          neuralVad: speechConfig.neuralVad,
+          onRevision(event) {
+            if (aligned || !alive || finishing) return;
+            sendJson(event);
+            revisedDuringPause = true;
+          },
+          delivery: aligned ? 'hybrid' : delivery
         });
+        session = await create();
         if (!alive) { session.close(); return; }
-        sendJson({ type: 'ready', model: session.modelName, punctuationMode: session.punctuationMode, delivery });
+        if (aligned) phone = phoneVerification(session, create, sendJson, () => alive && config === speechConfig);
+        sendJson({ type: 'ready', phone: aligned, numberPosition: Boolean(aligned && session.review), model: session.modelName, punctuationMode: session.punctuationMode,
+          delivery, heartbeat: true, phoneProgress: aligned, contextHint:Boolean(aligned && session.contextSource),
+          reviewPriority: Boolean(aligned && session.review),
+          pauseRefine: Boolean(session.refine), neuralVad: session.neuralVad, hotwordCount: session.hotwordCount, terms });
         logEvent(endpoint, `已开启本地语音（${delivery === 'whole' ? '整段' : delivery === 'hybrid' ? '预览+精修' : '流式'} · ${session.modelId}）`);
-      })().catch(error => {
+      }
+      function unavailable(error) {
         sendJson({ type: 'error', error: localizeError(error, '无法启动本地流式语音引擎。') });
         ws.close(1011, 'ASR unavailable');
-      });
+      }
+      let contextTimer;
+      if (wantsContext) {
+        contextTimer = setTimeout(() => ws.close(1008, 'Context timeout'), 6000);
+        ws.once('message', (data, isBinary) => {
+          clearTimeout(contextTimer);
+          try {
+            if (isBinary || data.length > 4096) throw new Error('语音热词格式不正确。');
+            void prepare(JSON.parse(data.toString('utf8'))).catch(unavailable);
+          } catch (error) { unavailable(error); }
+        });
+      } else void prepare().catch(unavailable);
 
+      let finishing = false;
+      let frame = 0;
       ws.on('message', async (data, isBinary) => {
-        await readyPromise;
-        if (!session || !alive) return;
+        if (!session || !alive || finishing) return;
         try {
+          if (phone) {
+            if (isBinary) {
+              await phone.push(data);
+              const committed=data.length===4 || data.length===5 && data[4]>=126 && data[4]<=228;
+              if (++frame % 5 === 0 || committed) sendJson({ type: 'ack', packets: frame,
+                frame: data.readUInt32LE(0), committed });
+            } else if (JSON.parse(data.toString('utf8')).type === 'end') {
+              finishing = true;
+              await phone.finish();
+              sendJson({ type: 'done' });
+              ws.close(1000, 'done');
+            }
+            return;
+          }
           if (isBinary) {
-            const events = session.pushPcm16(data);
-            for (const event of events) sendJson(event);
+            frame++;
+            const events = session.pushPcm16(data, frame);
+            for (const event of events) sendJson(event.type === 'final'
+              ? { ...event, frame, original: session.lastOriginal() } : event);
+            if (!events.length && frame % 16 === 0) sendJson({ type: 'ack' });
           } else {
             const msg = JSON.parse(data.toString('utf8'));
             if (msg?.type === 'end') {
+              finishing = true;
               const events = session.finish();
               for (const event of events) sendJson(event);
-              sendJson({ type: 'done' });
+              const preview = events.find(event => event.type === 'replace')?.text;
+              let refined = revisedDuringPause;
+              if (session.refine && preview) {
+                sendJson({ type: 'refining', model: session.refineMode });
+                const text = await session.refine(preview).catch(() => '');
+                if (!alive) return;
+                if (text) {
+                  sendJson({ type: 'replace', text, whole: true });
+                  refined = true;
+                }
+              }
+              sendJson({ type: 'done', original: session.original(), refined, attempted: Boolean(session.refine),
+                vendor: enhance || undefined, degraded: session.degraded(),
+                acousticCheck: searchParams.get('verify') === '1' ? session.acousticCheck() : undefined });
               ws.close(1000, 'done');
             }
           }
         } catch (error) {
+          if (phone) { phone.close(); return unavailable(error); }
           sendJson({ type: 'error', error: localizeError(error, '实时语音解码异常。') });
         }
       });
 
       ws.on('close', () => {
+        clearTimeout(contextTimer);
         alive = false;
-        session?.close();
+        if (phone) phone.close();
+        else session?.close();
       });
       ws.on('error', () => {
         alive = false;
-        session?.close();
+        if (phone) phone.close();
+        else session?.close();
       });
     });
   });
 }
 
 const codexNotificationSource = { ...codexProviderDescriptor, listThreads: availableThreads, stream };
+const chatActivitySource = {
+  id: 'chatgpt', label: 'ChatGPT',
+  async listThreads() {
+    const rows = await chatgpt.activity();
+    for (const row of rows) chatReplies.observe(row.id, row.running, row.title);
+    return { threads: chatReplies.visible(new Set(rows.map(row => row.id))) };
+  }
+};
+const conversationActivity = createConversationActivity({
+  machine, reads: threadReads,
+  sources(includeChatgpt) {
+    const sources = providerRegistry.list().map(provider => provider.id === 'codex' ? codexNotificationSource : provider);
+    if (includeChatgpt) sources.push(chatActivitySource);
+    return sources;
+  }
+});
+const activityFeed = createActivityFeed(conversationActivity);
+const activityAccess = createActivityAccess(conversationActivity, () => longPairing?.enabled && longPairing.revision,
+  activityFeed, endpoint => access.endpoints.includes(endpoint));
 const taskNotifications = createDesktopTaskNotifications({
   enabled: () => Boolean(notificationConfig.enabled && notificationConfig.webhookUrl),
   sources: () => providerRegistry.list().map(provider => provider.id === 'codex' ? codexNotificationSource : provider),
@@ -3905,7 +4380,7 @@ if (kimi) {
 }
 if (speechConfig.mode === 'local-stream' && localAsr.isReady(speechConfig.localModel)) {
   const warmupTimer = setTimeout(() => {
-    void localAsr.warmup(speechConfig.localModel, { autoPunctuation: speechConfig.autoPunctuation !== false });
+    if (speechConfig.mode === 'local-stream') void localAsr.warmup(speechConfig.localModel, speechConfig);
   }, 600);
   warmupTimer.unref?.();
 }
@@ -3930,8 +4405,11 @@ async function shutdown() {
   shuttingDown = true;
   translatorService.flushCacheNow();
   taskNotifications.close();
+  activityFeed.close();
   relayHost?.close();
   accountAuth.closeAll();
+  await workspaceCopy.close();
+  await copiedCodex?.close();
   catalog?.db.close();
   chatgptPhoneLogin?.revoke();
   try { await Promise.all([browserChatgpt?.close(), managed.close(), remoteDesktop?.closeRemoteVideos(), providerRegistry.closeAll()]); }

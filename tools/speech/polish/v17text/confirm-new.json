@@ -1,0 +1,1977 @@
+[
+  {
+    "group": "gap2",
+    "input": "你把粉笔递我，我写个“举一”给大家看。",
+    "expected": "你把粉笔递我，我写个“举一反三”给大家看。",
+    "pair": 1,
+    "interval": [
+      11,
+      13
+    ],
+    "cue": "fixed"
+  },
+  {
+    "group": "intact",
+    "input": "你把粉笔递我，我写个“举一反三”给大家看。",
+    "expected": "你把粉笔递我，我写个“举一反三”给大家看。",
+    "pair": 1,
+    "source": "gap2"
+  },
+  {
+    "group": "gap2",
+    "input": "新做的陶杯得上釉，才能烧出这个色儿。",
+    "expected": "新做的陶杯得上一层釉，才能烧出这个色儿。",
+    "pair": 3,
+    "interval": [
+      7,
+      9
+    ],
+    "cue": "open"
+  },
+  {
+    "group": "intact",
+    "input": "新做的陶杯得上一层釉，才能烧出这个色儿。",
+    "expected": "新做的陶杯得上一层釉，才能烧出这个色儿。",
+    "pair": 3,
+    "source": "gap2"
+  },
+  {
+    "group": "gap2",
+    "input": "我这边听到的是候补名单，群里那个候单还有位置吗？",
+    "expected": "我这边听到的是候补名单，群里那个候补名单还有位置吗？",
+    "pair": 5,
+    "interval": [
+      16,
+      18
+    ],
+    "cue": "echo"
+  },
+  {
+    "group": "intact",
+    "input": "我这边听到的是候补名单，群里那个候补名单还有位置吗？",
+    "expected": "我这边听到的是候补名单，群里那个候补名单还有位置吗？",
+    "pair": 5,
+    "source": "gap2"
+  },
+  {
+    "group": "gap2",
+    "input": "不能一竿子打船人，少数几家可代表不了全村。",
+    "expected": "不能一竿子打翻一船人，少数几家可代表不了全村。",
+    "pair": 7,
+    "interval": [
+      6,
+      8
+    ],
+    "cue": "fixed"
+  },
+  {
+    "group": "intact",
+    "input": "不能一竿子打翻一船人，少数几家可代表不了全村。",
+    "expected": "不能一竿子打翻一船人，少数几家可代表不了全村。",
+    "pair": 7,
+    "source": "gap2"
+  },
+  {
+    "group": "gap2",
+    "input": "先拿开盖儿，过个两钟再尝咸淡。",
+    "expected": "先拿开盖儿，过个两三分钟再尝咸淡。",
+    "pair": 9,
+    "interval": [
+      8,
+      10
+    ],
+    "cue": "open"
+  },
+  {
+    "group": "intact",
+    "input": "先拿开盖儿，过个两三分钟再尝咸淡。",
+    "expected": "先拿开盖儿，过个两三分钟再尝咸淡。",
+    "pair": 9,
+    "source": "gap2"
+  },
+  {
+    "group": "gap2",
+    "input": "要是复印机卡纸就按退，别硬拽。",
+    "expected": "要是复印机卡纸就按退纸键，别硬拽。",
+    "pair": 11,
+    "interval": [
+      10,
+      12
+    ],
+    "cue": "open"
+  },
+  {
+    "group": "intact",
+    "input": "要是复印机卡纸就按退纸键，别硬拽。",
+    "expected": "要是复印机卡纸就按退纸键，别硬拽。",
+    "pair": 11,
+    "source": "gap2"
+  },
+  {
+    "group": "gap2",
+    "input": "这节练腹式呼吸，腹式的时候肩膀别跟着动。",
+    "expected": "这节练腹式呼吸，腹式呼吸的时候肩膀别跟着动。",
+    "pair": 13,
+    "interval": [
+      9,
+      11
+    ],
+    "cue": "echo"
+  },
+  {
+    "group": "intact",
+    "input": "这节练腹式呼吸，腹式呼吸的时候肩膀别跟着动。",
+    "expected": "这节练腹式呼吸，腹式呼吸的时候肩膀别跟着动。",
+    "pair": 13,
+    "source": "gap2"
+  },
+  {
+    "group": "gap3",
+    "input": "都说台上，台下十年功，真没说错。",
+    "expected": "都说台上一分钟，台下十年功，真没说错。",
+    "pair": 15,
+    "interval": [
+      4,
+      7
+    ],
+    "cue": "fixed"
+  },
+  {
+    "group": "intact",
+    "input": "都说台上一分钟，台下十年功，真没说错。",
+    "expected": "都说台上一分钟，台下十年功，真没说错。",
+    "pair": 15,
+    "source": "gap3"
+  },
+  {
+    "group": "gap3",
+    "input": "导游领我们去看了莫高画，色彩比照片还鲜亮。",
+    "expected": "导游领我们去看了莫高窟的壁画，色彩比照片还鲜亮。",
+    "pair": 17,
+    "interval": [
+      10,
+      13
+    ],
+    "cue": "open"
+  },
+  {
+    "group": "intact",
+    "input": "导游领我们去看了莫高窟的壁画，色彩比照片还鲜亮。",
+    "expected": "导游领我们去看了莫高窟的壁画，色彩比照片还鲜亮。",
+    "pair": 17,
+    "source": "gap3"
+  },
+  {
+    "group": "gap3",
+    "input": "奖品是那只白瓷兔，领到白小朋友举下手。",
+    "expected": "奖品是那只白瓷兔，领到白瓷兔的小朋友举下手。",
+    "pair": 19,
+    "interval": [
+      11,
+      14
+    ],
+    "cue": "echo"
+  },
+  {
+    "group": "intact",
+    "input": "奖品是那只白瓷兔，领到白瓷兔的小朋友举下手。",
+    "expected": "奖品是那只白瓷兔，领到白瓷兔的小朋友举下手。",
+    "pair": 19,
+    "source": "gap3"
+  },
+  {
+    "group": "gap3",
+    "input": "卖菜的摊位都挪到菜市去了。",
+    "expected": "卖菜的摊位都挪到菜市场西边去了。",
+    "pair": 21,
+    "interval": [
+      10,
+      13
+    ],
+    "cue": "open"
+  },
+  {
+    "group": "intact",
+    "input": "卖菜的摊位都挪到菜市场西边去了。",
+    "expected": "卖菜的摊位都挪到菜市场西边去了。",
+    "pair": 21,
+    "source": "gap3"
+  },
+  {
+    "group": "gap3",
+    "input": "不下水怎么能学会游泳？这叫纸上得来嘛。",
+    "expected": "不下水怎么能学会游泳？这叫纸上得来终觉浅嘛。",
+    "pair": 23,
+    "interval": [
+      16,
+      19
+    ],
+    "cue": "fixed"
+  },
+  {
+    "group": "intact",
+    "input": "不下水怎么能学会游泳？这叫纸上得来终觉浅嘛。",
+    "expected": "不下水怎么能学会游泳？这叫纸上得来终觉浅嘛。",
+    "pair": 23,
+    "source": "gap3"
+  },
+  {
+    "group": "gap3",
+    "input": "花盆底下开了排水孔，排泥堵住了，怪不得积水。",
+    "expected": "花盆底下开了排水孔，排水孔被泥堵住了，怪不得积水。",
+    "pair": 25,
+    "interval": [
+      10,
+      13
+    ],
+    "cue": "echo"
+  },
+  {
+    "group": "intact",
+    "input": "花盆底下开了排水孔，排水孔被泥堵住了，怪不得积水。",
+    "expected": "花盆底下开了排水孔，排水孔被泥堵住了，怪不得积水。",
+    "pair": 25,
+    "source": "gap3"
+  },
+  {
+    "group": "gap3",
+    "input": "楼下有个修鞋摊，帮我去换一副鞋双鞋垫。",
+    "expected": "楼下有个修鞋摊，帮我去换一副鞋带和一双鞋垫。",
+    "pair": 27,
+    "interval": [
+      14,
+      17
+    ],
+    "cue": "open"
+  },
+  {
+    "group": "intact",
+    "input": "楼下有个修鞋摊，帮我去换一副鞋带和一双鞋垫。",
+    "expected": "楼下有个修鞋摊，帮我去换一副鞋带和一双鞋垫。",
+    "pair": 27,
+    "source": "gap3"
+  },
+  {
+    "group": "gap4",
+    "input": "添上这句反而多余，这不就成了了吗？",
+    "expected": "添上这句反而多余，这不就成了画蛇添足了吗？",
+    "pair": 29,
+    "interval": [
+      13,
+      17
+    ],
+    "cue": "fixed"
+  },
+  {
+    "group": "intact",
+    "input": "添上这句反而多余，这不就成了画蛇添足了吗？",
+    "expected": "添上这句反而多余，这不就成了画蛇添足了吗？",
+    "pair": 29,
+    "source": "gap4"
+  },
+  {
+    "group": "gap4",
+    "input": "凌晨收的那批鱼是从舟过来的。",
+    "expected": "凌晨收的那批鱼是从舟山渔港运过来的。",
+    "pair": 31,
+    "interval": [
+      10,
+      14
+    ],
+    "cue": "open"
+  },
+  {
+    "group": "intact",
+    "input": "凌晨收的那批鱼是从舟山渔港运过来的。",
+    "expected": "凌晨收的那批鱼是从舟山渔港运过来的。",
+    "pair": 31,
+    "source": "gap4"
+  },
+  {
+    "group": "gap4",
+    "input": "阿珍说要把那卷黑白胶片拿去冲洗，冲直接寄给她。",
+    "expected": "阿珍说要把那卷黑白胶片拿去冲洗，冲洗完记得直接寄给她。",
+    "pair": 33,
+    "interval": [
+      16,
+      20
+    ],
+    "cue": "echo"
+  },
+  {
+    "group": "intact",
+    "input": "阿珍说要把那卷黑白胶片拿去冲洗，冲洗完记得直接寄给她。",
+    "expected": "阿珍说要把那卷黑白胶片拿去冲洗，冲洗完记得直接寄给她。",
+    "pair": 33,
+    "source": "gap4"
+  },
+  {
+    "group": "gap4",
+    "input": "过了这村就没，这个价儿你可得想清楚。",
+    "expected": "过了这村就没这个店了，这个价儿你可得想清楚。",
+    "pair": 35,
+    "interval": [
+      6,
+      10
+    ],
+    "cue": "fixed"
+  },
+  {
+    "group": "intact",
+    "input": "过了这村就没这个店了，这个价儿你可得想清楚。",
+    "expected": "过了这村就没这个店了，这个价儿你可得想清楚。",
+    "pair": 35,
+    "source": "gap4"
+  },
+  {
+    "group": "gap4",
+    "input": "我家这台是滚筒洗衣机，滚的门怎么打不开了？",
+    "expected": "我家这台是滚筒洗衣机，滚筒洗衣机的门怎么打不开了？",
+    "pair": 37,
+    "interval": [
+      11,
+      15
+    ],
+    "cue": "echo"
+  },
+  {
+    "group": "intact",
+    "input": "我家这台是滚筒洗衣机，滚筒洗衣机的门怎么打不开了？",
+    "expected": "我家这台是滚筒洗衣机，滚筒洗衣机的门怎么打不开了？",
+    "pair": 37,
+    "source": "gap4"
+  },
+  {
+    "group": "gap4",
+    "input": "你再从头唱一遍，刚才第二段有一伴奏。",
+    "expected": "你再从头唱一遍，刚才第二段有一句没跟上伴奏。",
+    "pair": 39,
+    "interval": [
+      14,
+      18
+    ],
+    "cue": "open"
+  },
+  {
+    "group": "intact",
+    "input": "你再从头唱一遍，刚才第二段有一句没跟上伴奏。",
+    "expected": "你再从头唱一遍，刚才第二段有一句没跟上伴奏。",
+    "pair": 39,
+    "source": "gap4"
+  },
+  {
+    "group": "gap4",
+    "input": "盐焗鸡得用粗盐，不能拿粗盐。",
+    "expected": "盐焗鸡得用粗盐，不能拿细盐代替粗盐。",
+    "pair": 41,
+    "interval": [
+      10,
+      14
+    ],
+    "cue": "open"
+  },
+  {
+    "group": "intact",
+    "input": "盐焗鸡得用粗盐，不能拿细盐代替粗盐。",
+    "expected": "盐焗鸡得用粗盐，不能拿细盐代替粗盐。",
+    "pair": 41,
+    "source": "gap4"
+  },
+  {
+    "group": "gap5",
+    "input": "我都说了好多次了，磨刀嘛。",
+    "expected": "我都说了好多次了，磨刀不误砍柴工嘛。",
+    "pair": 43,
+    "interval": [
+      10,
+      15
+    ],
+    "cue": "fixed"
+  },
+  {
+    "group": "intact",
+    "input": "我都说了好多次了，磨刀不误砍柴工嘛。",
+    "expected": "我都说了好多次了，磨刀不误砍柴工嘛。",
+    "pair": 43,
+    "source": "gap5"
+  },
+  {
+    "group": "gap5",
+    "input": "那台自动售票机旁边还有一台自收现金。",
+    "expected": "那台自动售票机旁边还有一台自动售票机能收现金。",
+    "pair": 45,
+    "interval": [
+      14,
+      19
+    ],
+    "cue": "echo"
+  },
+  {
+    "group": "intact",
+    "input": "那台自动售票机旁边还有一台自动售票机能收现金。",
+    "expected": "那台自动售票机旁边还有一台自动售票机能收现金。",
+    "pair": 45,
+    "source": "gap5"
+  },
+  {
+    "group": "gap5",
+    "input": "等会儿先听左声道，再把右一遍。",
+    "expected": "等会儿先听左声道，再把右声道单独放一遍。",
+    "pair": 47,
+    "interval": [
+      11,
+      16
+    ],
+    "cue": "open"
+  },
+  {
+    "group": "intact",
+    "input": "等会儿先听左声道，再把右声道单独放一遍。",
+    "expected": "等会儿先听左声道，再把右声道单独放一遍。",
+    "pair": 47,
+    "source": "gap5"
+  },
+  {
+    "group": "gap5",
+    "input": "我候车的时候订了钟点房，钟收费，过夜另算。",
+    "expected": "我候车的时候订了钟点房，钟点房按小时收费，过夜另算。",
+    "pair": 49,
+    "interval": [
+      12,
+      17
+    ],
+    "cue": "echo"
+  },
+  {
+    "group": "intact",
+    "input": "我候车的时候订了钟点房，钟点房按小时收费，过夜另算。",
+    "expected": "我候车的时候订了钟点房，钟点房按小时收费，过夜另算。",
+    "pair": 49,
+    "source": "gap5"
+  },
+  {
+    "group": "gap5",
+    "input": "工位下面那根网线别拔，我开着视事儿呢。",
+    "expected": "工位下面那根网线别拔，我开着视频跟人家谈事儿呢。",
+    "pair": 51,
+    "interval": [
+      14,
+      19
+    ],
+    "cue": "open"
+  },
+  {
+    "group": "intact",
+    "input": "工位下面那根网线别拔，我开着视频跟人家谈事儿呢。",
+    "expected": "工位下面那根网线别拔，我开着视频跟人家谈事儿呢。",
+    "pair": 51,
+    "source": "gap5"
+  },
+  {
+    "group": "gap5",
+    "input": "黑板上写的是海内存知己，天两句。",
+    "expected": "黑板上写的是海内存知己，天涯若比邻这两句。",
+    "pair": 53,
+    "interval": [
+      12,
+      17
+    ],
+    "cue": "fixed"
+  },
+  {
+    "group": "intact",
+    "input": "黑板上写的是海内存知己，天涯若比邻这两句。",
+    "expected": "黑板上写的是海内存知己，天涯若比邻这两句。",
+    "pair": 53,
+    "source": "gap5"
+  },
+  {
+    "group": "gap5",
+    "input": "小叶把试吃装和正装摆反了，价挪过去。",
+    "expected": "小叶把试吃装和正装摆反了，价签也得跟着挪过去。",
+    "pair": 55,
+    "interval": [
+      13,
+      18
+    ],
+    "cue": "open"
+  },
+  {
+    "group": "intact",
+    "input": "小叶把试吃装和正装摆反了，价签也得跟着挪过去。",
+    "expected": "小叶把试吃装和正装摆反了，价签也得跟着挪过去。",
+    "pair": 55,
+    "source": "gap5"
+  },
+  {
+    "group": "gap6",
+    "input": "主持人说得好，众人拾老话放在这儿正合适。",
+    "expected": "主持人说得好，众人拾柴火焰高这句老话放在这儿正合适。",
+    "pair": 57,
+    "interval": [
+      9,
+      15
+    ],
+    "cue": "fixed"
+  },
+  {
+    "group": "intact",
+    "input": "主持人说得好，众人拾柴火焰高这句老话放在这儿正合适。",
+    "expected": "主持人说得好，众人拾柴火焰高这句老话放在这儿正合适。",
+    "pair": 57,
+    "source": "gap6"
+  },
+  {
+    "group": "gap6",
+    "input": "桌边有一个儿童安全座椅，儿童带子怎么调啊？",
+    "expected": "桌边有一个儿童安全座椅，儿童安全座椅上的带子怎么调啊？",
+    "pair": 59,
+    "interval": [
+      13,
+      19
+    ],
+    "cue": "echo"
+  },
+  {
+    "group": "intact",
+    "input": "桌边有一个儿童安全座椅，儿童安全座椅上的带子怎么调啊？",
+    "expected": "桌边有一个儿童安全座椅，儿童安全座椅上的带子怎么调啊？",
+    "pair": 59,
+    "source": "gap6"
+  },
+  {
+    "group": "gap6",
+    "input": "煮面条的时候得不时拿筷粘锅。",
+    "expected": "煮面条的时候得不时拿筷子搅一搅防止粘锅。",
+    "pair": 61,
+    "interval": [
+      11,
+      17
+    ],
+    "cue": "open"
+  },
+  {
+    "group": "intact",
+    "input": "煮面条的时候得不时拿筷子搅一搅防止粘锅。",
+    "expected": "煮面条的时候得不时拿筷子搅一搅防止粘锅。",
+    "pair": 61,
+    "source": "gap6"
+  },
+  {
+    "group": "gap6",
+    "input": "我从花鸟市场买了三株茉莉，另一送的。",
+    "expected": "我从花鸟市场买了三株茉莉，另一株是隔壁邻居送的。",
+    "pair": 63,
+    "interval": [
+      14,
+      20
+    ],
+    "cue": "open"
+  },
+  {
+    "group": "intact",
+    "input": "我从花鸟市场买了三株茉莉，另一株是隔壁邻居送的。",
+    "expected": "我从花鸟市场买了三株茉莉，另一株是隔壁邻居送的。",
+    "pair": 63,
+    "source": "gap6"
+  },
+  {
+    "group": "gap6",
+    "input": "东头那条路改成了单行道，单走，别开反了。",
+    "expected": "东头那条路改成了单行道，单行道只能往东走，别开反了。",
+    "pair": 65,
+    "interval": [
+      12,
+      18
+    ],
+    "cue": "echo"
+  },
+  {
+    "group": "intact",
+    "input": "东头那条路改成了单行道，单行道只能往东走，别开反了。",
+    "expected": "东头那条路改成了单行道，单行道只能往东走，别开反了。",
+    "pair": 65,
+    "source": "gap6"
+  },
+  {
+    "group": "gap6",
+    "input": "你往下念，春眠不觉晓，处那句是什么？",
+    "expected": "你往下念，春眠不觉晓，处处闻啼鸟后面那句是什么？",
+    "pair": 67,
+    "interval": [
+      10,
+      16
+    ],
+    "cue": "fixed"
+  },
+  {
+    "group": "intact",
+    "input": "你往下念，春眠不觉晓，处处闻啼鸟后面那句是什么？",
+    "expected": "你往下念，春眠不觉晓，处处闻啼鸟后面那句是什么？",
+    "pair": 67,
+    "source": "gap6"
+  },
+  {
+    "group": "gap6",
+    "input": "先试一段女声独唱，听听这副耳声还原清楚。",
+    "expected": "先试一段女声独唱，听听这副耳机能不能把人声还原清楚。",
+    "pair": 69,
+    "interval": [
+      13,
+      19
+    ],
+    "cue": "open"
+  },
+  {
+    "group": "intact",
+    "input": "先试一段女声独唱，听听这副耳机能不能把人声还原清楚。",
+    "expected": "先试一段女声独唱，听听这副耳机能不能把人声还原清楚。",
+    "pair": 69,
+    "source": "gap6"
+  },
+  {
+    "group": "gap7",
+    "input": "不管是猫还是狗，来寄养都得带上笼子。",
+    "expected": "不管是猫还是狗，来寄养都得带上动物免疫证明和笼子。",
+    "pair": 71,
+    "interval": [
+      14,
+      21
+    ],
+    "cue": "open"
+  },
+  {
+    "group": "intact",
+    "input": "不管是猫还是狗，来寄养都得带上动物免疫证明和笼子。",
+    "expected": "不管是猫还是狗，来寄养都得带上动物免疫证明和笼子。",
+    "pair": 71,
+    "source": "gap7"
+  },
+  {
+    "group": "gap7",
+    "input": "咱去少年宫学过的那个舞，叫采茶扑蝶，采找得到吗？",
+    "expected": "咱去少年宫学过的那个舞，叫采茶扑蝶，采茶扑蝶的音乐还找得到吗？",
+    "pair": 73,
+    "interval": [
+      17,
+      24
+    ],
+    "cue": "echo"
+  },
+  {
+    "group": "intact",
+    "input": "咱去少年宫学过的那个舞，叫采茶扑蝶，采茶扑蝶的音乐还找得到吗？",
+    "expected": "咱去少年宫学过的那个舞，叫采茶扑蝶，采茶扑蝶的音乐还找得到吗？",
+    "pair": 73,
+    "source": "gap7"
+  },
+  {
+    "group": "gap7",
+    "input": "书上说读有神，这是杜甫的诗。",
+    "expected": "书上说读书破万卷下笔如有神，这是杜甫的诗。",
+    "pair": 75,
+    "interval": [
+      4,
+      11
+    ],
+    "cue": "fixed"
+  },
+  {
+    "group": "intact",
+    "input": "书上说读书破万卷下笔如有神，这是杜甫的诗。",
+    "expected": "书上说读书破万卷下笔如有神，这是杜甫的诗。",
+    "pair": 75,
+    "source": "gap7"
+  },
+  {
+    "group": "gap7",
+    "input": "我爸最近迷上打乒乓球，每天吃拍出门了。",
+    "expected": "我爸最近迷上打乒乓球，每天吃完早饭就背着球拍出门了。",
+    "pair": 77,
+    "interval": [
+      13,
+      20
+    ],
+    "cue": "open"
+  },
+  {
+    "group": "intact",
+    "input": "我爸最近迷上打乒乓球，每天吃完早饭就背着球拍出门了。",
+    "expected": "我爸最近迷上打乒乓球，每天吃完早饭就背着球拍出门了。",
+    "pair": 77,
+    "source": "gap7"
+  },
+  {
+    "group": "gap7",
+    "input": "西门口有个旧衣回收箱，那个旧满了，怎么办？",
+    "expected": "西门口有个旧衣回收箱，那个旧衣回收箱已经装满了，怎么办？",
+    "pair": 79,
+    "interval": [
+      13,
+      20
+    ],
+    "cue": "echo"
+  },
+  {
+    "group": "intact",
+    "input": "西门口有个旧衣回收箱，那个旧衣回收箱已经装满了，怎么办？",
+    "expected": "西门口有个旧衣回收箱，那个旧衣回收箱已经装满了，怎么办？",
+    "pair": 79,
+    "source": "gap7"
+  },
+  {
+    "group": "gap7",
+    "input": "把调音台上标着人声的那个旋试，还是太响。",
+    "expected": "把调音台上标着人声的那个旋钮往左拧一点试试，还是太响。",
+    "pair": 81,
+    "interval": [
+      13,
+      20
+    ],
+    "cue": "open"
+  },
+  {
+    "group": "intact",
+    "input": "把调音台上标着人声的那个旋钮往左拧一点试试，还是太响。",
+    "expected": "把调音台上标着人声的那个旋钮往左拧一点试试，还是太响。",
+    "pair": 81,
+    "source": "gap7"
+  },
+  {
+    "group": "gap7",
+    "input": "他俩一个愿打一个愿挨，这就叫周打一个愿挨。",
+    "expected": "他俩一个愿打一个愿挨，这就叫周瑜打黄盖一个愿打一个愿挨。",
+    "pair": 83,
+    "interval": [
+      14,
+      21
+    ],
+    "cue": "fixed"
+  },
+  {
+    "group": "intact",
+    "input": "他俩一个愿打一个愿挨，这就叫周瑜打黄盖一个愿打一个愿挨。",
+    "expected": "他俩一个愿打一个愿挨，这就叫周瑜打黄盖一个愿打一个愿挨。",
+    "pair": 83,
+    "source": "gap7"
+  },
+  {
+    "group": "gap8",
+    "input": "他用的是长焦镜头，那支长焦个遮光罩。",
+    "expected": "他用的是长焦镜头，那支长焦镜头外面还套着一个遮光罩。",
+    "pair": 85,
+    "interval": [
+      12,
+      20
+    ],
+    "cue": "echo"
+  },
+  {
+    "group": "intact",
+    "input": "他用的是长焦镜头，那支长焦镜头外面还套着一个遮光罩。",
+    "expected": "他用的是长焦镜头，那支长焦镜头外面还套着一个遮光罩。",
+    "pair": 85,
+    "source": "gap8"
+  },
+  {
+    "group": "gap8",
+    "input": "底片不能见光，记得要在暗再冲洗。",
+    "expected": "底片不能见光，记得要在暗房里把胶卷取出来再冲洗。",
+    "pair": 87,
+    "interval": [
+      11,
+      19
+    ],
+    "cue": "open"
+  },
+  {
+    "group": "intact",
+    "input": "底片不能见光，记得要在暗房里把胶卷取出来再冲洗。",
+    "expected": "底片不能见光，记得要在暗房里把胶卷取出来再冲洗。",
+    "pair": 87,
+    "source": "gap8"
+  },
+  {
+    "group": "gap8",
+    "input": "俗话说得好，远我如今是信了。",
+    "expected": "俗话说得好，远亲不如近邻这句话我如今是信了。",
+    "pair": 89,
+    "interval": [
+      6,
+      14
+    ],
+    "cue": "fixed"
+  },
+  {
+    "group": "intact",
+    "input": "俗话说得好，远亲不如近邻这句话我如今是信了。",
+    "expected": "俗话说得好，远亲不如近邻这句话我如今是信了。",
+    "pair": 89,
+    "source": "gap8"
+  },
+  {
+    "group": "gap8",
+    "input": "能不能帮我打听一下，周末这租帐篷？",
+    "expected": "能不能帮我打听一下，周末这边还有没有地方能租帐篷？",
+    "pair": 91,
+    "interval": [
+      12,
+      20
+    ],
+    "cue": "open"
+  },
+  {
+    "group": "intact",
+    "input": "能不能帮我打听一下，周末这边还有没有地方能租帐篷？",
+    "expected": "能不能帮我打听一下，周末这边还有没有地方能租帐篷？",
+    "pair": 91,
+    "source": "gap8"
+  },
+  {
+    "group": "gap8",
+    "input": "上半场咱们穿蓝色球衣，下半吗？",
+    "expected": "上半场咱们穿蓝色球衣，下半场还是穿蓝色球衣吗？",
+    "pair": 93,
+    "interval": [
+      12,
+      20
+    ],
+    "cue": "echo"
+  },
+  {
+    "group": "intact",
+    "input": "上半场咱们穿蓝色球衣，下半场还是穿蓝色球衣吗？",
+    "expected": "上半场咱们穿蓝色球衣，下半场还是穿蓝色球衣吗？",
+    "pair": 93,
+    "source": "gap8"
+  },
+  {
+    "group": "gap8",
+    "input": "说的就是塞个道理呀。",
+    "expected": "说的就是塞翁失马焉知非福这个道理呀。",
+    "pair": 95,
+    "interval": [
+      5,
+      13
+    ],
+    "cue": "open"
+  },
+  {
+    "group": "intact",
+    "input": "说的就是塞翁失马焉知非福这个道理呀。",
+    "expected": "说的就是塞翁失马焉知非福这个道理呀。",
+    "pair": 95,
+    "source": "gap8"
+  },
+  {
+    "group": "gap8",
+    "input": "合唱团练的那首歌，给我一份音频就成。",
+    "expected": "合唱团练的那首歌，给我一份带钢琴伴奏的练习音频就成。",
+    "pair": 97,
+    "interval": [
+      12,
+      20
+    ],
+    "cue": "fixed"
+  },
+  {
+    "group": "intact",
+    "input": "合唱团练的那首歌，给我一份带钢琴伴奏的练习音频就成。",
+    "expected": "合唱团练的那首歌，给我一份带钢琴伴奏的练习音频就成。",
+    "pair": 97,
+    "source": "gap8"
+  },
+  {
+    "group": "homophone",
+    "input": "脖子上长的那颗是志，打小就有。",
+    "expected": "脖子上长的那颗是痣，打小就有。",
+    "pair": 99,
+    "from": "志",
+    "to": "痣"
+  },
+  {
+    "group": "intact",
+    "input": "脖子上长的那颗是痣，打小就有。",
+    "expected": "脖子上长的那颗是痣，打小就有。",
+    "pair": 99,
+    "source": "homophone"
+  },
+  {
+    "group": "homophone",
+    "input": "老许订了一套渔具，光是鱼肝就花了不少钱。",
+    "expected": "老许订了一套渔具，光是鱼竿就花了不少钱。",
+    "pair": 101,
+    "from": "肝",
+    "to": "竿"
+  },
+  {
+    "group": "intact",
+    "input": "老许订了一套渔具，光是鱼竿就花了不少钱。",
+    "expected": "老许订了一套渔具，光是鱼竿就花了不少钱。",
+    "pair": 101,
+    "source": "homophone"
+  },
+  {
+    "group": "homophone",
+    "input": "这副油画要裱起来挂在楼梯口。",
+    "expected": "这幅油画要裱起来挂在楼梯口。",
+    "pair": 103,
+    "from": "副",
+    "to": "幅"
+  },
+  {
+    "group": "intact",
+    "input": "这幅油画要裱起来挂在楼梯口。",
+    "expected": "这幅油画要裱起来挂在楼梯口。",
+    "pair": 103,
+    "source": "homophone"
+  },
+  {
+    "group": "homophone",
+    "input": "窗前那棵银杏树又长出新牙了。",
+    "expected": "窗前那棵银杏树又长出新芽了。",
+    "pair": 105,
+    "from": "牙",
+    "to": "芽"
+  },
+  {
+    "group": "intact",
+    "input": "窗前那棵银杏树又长出新芽了。",
+    "expected": "窗前那棵银杏树又长出新芽了。",
+    "pair": 105,
+    "source": "homophone"
+  },
+  {
+    "group": "homophone",
+    "input": "河边那群路鸟一听响声就飞起来了。",
+    "expected": "河边那群鹭鸟一听响声就飞起来了。",
+    "pair": 107,
+    "from": "路",
+    "to": "鹭"
+  },
+  {
+    "group": "intact",
+    "input": "河边那群鹭鸟一听响声就飞起来了。",
+    "expected": "河边那群鹭鸟一听响声就飞起来了。",
+    "pair": 107,
+    "source": "homophone"
+  },
+  {
+    "group": "homophone",
+    "input": "吃这面得配上剥好的蒜办儿才香。",
+    "expected": "吃这面得配上剥好的蒜瓣儿才香。",
+    "pair": 109,
+    "from": "办",
+    "to": "瓣"
+  },
+  {
+    "group": "intact",
+    "input": "吃这面得配上剥好的蒜瓣儿才香。",
+    "expected": "吃这面得配上剥好的蒜瓣儿才香。",
+    "pair": 109,
+    "source": "homophone"
+  },
+  {
+    "group": "homophone",
+    "input": "刚才报幕说下一位是小提琴首，不是歌手。",
+    "expected": "刚才报幕说下一位是小提琴手，不是歌手。",
+    "pair": 111,
+    "from": "首",
+    "to": "手"
+  },
+  {
+    "group": "intact",
+    "input": "刚才报幕说下一位是小提琴手，不是歌手。",
+    "expected": "刚才报幕说下一位是小提琴手，不是歌手。",
+    "pair": 111,
+    "source": "homophone"
+  },
+  {
+    "group": "homophone",
+    "input": "你看这艘帆船的围杆是不是有点歪？",
+    "expected": "你看这艘帆船的桅杆是不是有点歪？",
+    "pair": 113,
+    "from": "围",
+    "to": "桅"
+  },
+  {
+    "group": "intact",
+    "input": "你看这艘帆船的桅杆是不是有点歪？",
+    "expected": "你看这艘帆船的桅杆是不是有点歪？",
+    "pair": 113,
+    "source": "homophone"
+  },
+  {
+    "group": "homophone",
+    "input": "孩子正在临摹这本字贴，先别拿走。",
+    "expected": "孩子正在临摹这本字帖，先别拿走。",
+    "pair": 115,
+    "from": "贴",
+    "to": "帖"
+  },
+  {
+    "group": "intact",
+    "input": "孩子正在临摹这本字帖，先别拿走。",
+    "expected": "孩子正在临摹这本字帖，先别拿走。",
+    "pair": 115,
+    "source": "homophone"
+  },
+  {
+    "group": "homophone",
+    "input": "这根琴闲断了，得重新换一根。",
+    "expected": "这根琴弦断了，得重新换一根。",
+    "pair": 117,
+    "from": "闲",
+    "to": "弦"
+  },
+  {
+    "group": "intact",
+    "input": "这根琴弦断了，得重新换一根。",
+    "expected": "这根琴弦断了，得重新换一根。",
+    "pair": 117,
+    "source": "homophone"
+  },
+  {
+    "group": "homophone",
+    "input": "老井的井盐上落了好些枯叶。",
+    "expected": "老井的井沿上落了好些枯叶。",
+    "pair": 119,
+    "from": "盐",
+    "to": "沿"
+  },
+  {
+    "group": "intact",
+    "input": "老井的井沿上落了好些枯叶。",
+    "expected": "老井的井沿上落了好些枯叶。",
+    "pair": 119,
+    "source": "homophone"
+  },
+  {
+    "group": "homophone",
+    "input": "对着镜头别扎眼，马上就拍完了。",
+    "expected": "对着镜头别眨眼，马上就拍完了。",
+    "pair": 121,
+    "from": "扎",
+    "to": "眨"
+  },
+  {
+    "group": "intact",
+    "input": "对着镜头别眨眼，马上就拍完了。",
+    "expected": "对着镜头别眨眼，马上就拍完了。",
+    "pair": 121,
+    "source": "homophone"
+  },
+  {
+    "group": "semantic",
+    "input": "去礼堂排练舞蹈动作，导演要看整个节目的走味。",
+    "expected": "去礼堂排练舞蹈动作，导演要看整个节目的走位。",
+    "pair": 123,
+    "from": "走味",
+    "to": "走位"
+  },
+  {
+    "group": "intact",
+    "input": "去礼堂排练舞蹈动作，导演要看整个节目的走位。",
+    "expected": "去礼堂排练舞蹈动作，导演要看整个节目的走位。",
+    "pair": 123,
+    "source": "semantic"
+  },
+  {
+    "group": "semantic",
+    "input": "汛期要到了，值班员得按时记录河道的水味。",
+    "expected": "汛期要到了，值班员得按时记录河道的水位。",
+    "pair": 125,
+    "from": "水味",
+    "to": "水位"
+  },
+  {
+    "group": "intact",
+    "input": "汛期要到了，值班员得按时记录河道的水位。",
+    "expected": "汛期要到了，值班员得按时记录河道的水位。",
+    "pair": 125,
+    "source": "semantic"
+  },
+  {
+    "group": "semantic",
+    "input": "奶奶让面团多醒一会儿，说里面的教母还没起作用。",
+    "expected": "奶奶让面团多醒一会儿，说里面的酵母还没起作用。",
+    "pair": 127,
+    "from": "教母",
+    "to": "酵母"
+  },
+  {
+    "group": "intact",
+    "input": "奶奶让面团多醒一会儿，说里面的酵母还没起作用。",
+    "expected": "奶奶让面团多醒一会儿，说里面的酵母还没起作用。",
+    "pair": 127,
+    "source": "semantic"
+  },
+  {
+    "group": "semantic",
+    "input": "他说的这个权力是每个公民都依法享有的。",
+    "expected": "他说的这个权利是每个公民都依法享有的。",
+    "pair": 129,
+    "from": "权力",
+    "to": "权利"
+  },
+  {
+    "group": "intact",
+    "input": "他说的这个权利是每个公民都依法享有的。",
+    "expected": "他说的这个权利是每个公民都依法享有的。",
+    "pair": 129,
+    "source": "semantic"
+  },
+  {
+    "group": "semantic",
+    "input": "这把琴的木头有点裂了，先别把清闲绷得太紧。",
+    "expected": "这把琴的木头有点裂了，先别把琴弦绷得太紧。",
+    "pair": 131,
+    "from": "清闲",
+    "to": "琴弦"
+  },
+  {
+    "group": "intact",
+    "input": "这把琴的木头有点裂了，先别把琴弦绷得太紧。",
+    "expected": "这把琴的木头有点裂了，先别把琴弦绷得太紧。",
+    "pair": 131,
+    "source": "semantic"
+  },
+  {
+    "group": "semantic",
+    "input": "没人替他打理家里的生意，他得早些回去主食大局。",
+    "expected": "没人替他打理家里的生意，他得早些回去主持大局。",
+    "pair": 133,
+    "from": "主食",
+    "to": "主持"
+  },
+  {
+    "group": "intact",
+    "input": "没人替他打理家里的生意，他得早些回去主持大局。",
+    "expected": "没人替他打理家里的生意，他得早些回去主持大局。",
+    "pair": 133,
+    "source": "semantic"
+  },
+  {
+    "group": "semantic",
+    "input": "牛奶过了保质期，别舍不得倒，这都编制了。",
+    "expected": "牛奶过了保质期，别舍不得倒，这都变质了。",
+    "pair": 135,
+    "from": "编制",
+    "to": "变质"
+  },
+  {
+    "group": "intact",
+    "input": "牛奶过了保质期，别舍不得倒，这都变质了。",
+    "expected": "牛奶过了保质期，别舍不得倒，这都变质了。",
+    "pair": 135,
+    "source": "semantic"
+  },
+  {
+    "group": "semantic",
+    "input": "果园里装上了自动灌溉设备，夜里也能给果树交水。",
+    "expected": "果园里装上了自动灌溉设备，夜里也能给果树浇水。",
+    "pair": 137,
+    "from": "交水",
+    "to": "浇水"
+  },
+  {
+    "group": "intact",
+    "input": "果园里装上了自动灌溉设备，夜里也能给果树浇水。",
+    "expected": "果园里装上了自动灌溉设备，夜里也能给果树浇水。",
+    "pair": 137,
+    "source": "semantic"
+  },
+  {
+    "group": "semantic",
+    "input": "这片地长年没人管，连田里的庄家都让杂草盖住了。",
+    "expected": "这片地长年没人管，连田里的庄稼都让杂草盖住了。",
+    "pair": 139,
+    "from": "庄家",
+    "to": "庄稼"
+  },
+  {
+    "group": "intact",
+    "input": "这片地长年没人管，连田里的庄稼都让杂草盖住了。",
+    "expected": "这片地长年没人管，连田里的庄稼都让杂草盖住了。",
+    "pair": 139,
+    "source": "semantic"
+  },
+  {
+    "group": "semantic",
+    "input": "这批照片要拿去冲印，你把原图的分辨律发给我看看。",
+    "expected": "这批照片要拿去冲印，你把原图的分辨率发给我看看。",
+    "pair": 141,
+    "from": "分辨律",
+    "to": "分辨率"
+  },
+  {
+    "group": "intact",
+    "input": "这批照片要拿去冲印，你把原图的分辨率发给我看看。",
+    "expected": "这批照片要拿去冲印，你把原图的分辨率发给我看看。",
+    "pair": 141,
+    "source": "semantic"
+  },
+  {
+    "group": "semantic",
+    "input": "儿子在学下围棋，刚刚连吃了我三颗黑字。",
+    "expected": "儿子在学下围棋，刚刚连吃了我三颗黑子。",
+    "pair": 143,
+    "from": "字",
+    "to": "子"
+  },
+  {
+    "group": "intact",
+    "input": "儿子在学下围棋，刚刚连吃了我三颗黑子。",
+    "expected": "儿子在学下围棋，刚刚连吃了我三颗黑子。",
+    "pair": 143,
+    "source": "semantic"
+  },
+  {
+    "group": "semantic",
+    "input": "爷爷说这个年纪经历不够了，干不了整天的农活。",
+    "expected": "爷爷说这个年纪精力不够了，干不了整天的农活。",
+    "pair": 145,
+    "from": "经历",
+    "to": "精力"
+  },
+  {
+    "group": "intact",
+    "input": "爷爷说这个年纪精力不够了，干不了整天的农活。",
+    "expected": "爷爷说这个年纪精力不够了，干不了整天的农活。",
+    "pair": 145,
+    "source": "semantic"
+  },
+  {
+    "group": "revision",
+    "input": "给黑板报画两只燕子，哎我记岔了，三只才对，尾巴都涂黑。",
+    "expected": "给黑板报画三只燕子，尾巴都涂黑。",
+    "pair": 147,
+    "patterns": [
+      "黑板报",
+      "三只",
+      "燕子",
+      "尾巴",
+      "涂黑"
+    ],
+    "obsolete": "两只"
+  },
+  {
+    "group": "intact",
+    "input": "给黑板报画三只燕子，尾巴都涂黑。",
+    "expected": "给黑板报画三只燕子，尾巴都涂黑。",
+    "pair": 147,
+    "source": "revision"
+  },
+  {
+    "group": "revision",
+    "input": "咱们这回唱第一段，等下，我讲反了，唱最后一段，过门照旧。",
+    "expected": "咱们这回唱最后一段，过门照旧。",
+    "pair": 149,
+    "patterns": [
+      "唱",
+      "最后一段",
+      "过门照旧"
+    ],
+    "obsolete": "第一段"
+  },
+  {
+    "group": "intact",
+    "input": "咱们这回唱最后一段，过门照旧。",
+    "expected": "咱们这回唱最后一段，过门照旧。",
+    "pair": 149,
+    "source": "revision"
+  },
+  {
+    "group": "revision",
+    "input": "我带的是长笛，口误，单簧管，谱子没带。",
+    "expected": "我带的是单簧管，谱子没带。",
+    "pair": 151,
+    "patterns": [
+      "我带",
+      "单簧管",
+      "谱子没带"
+    ],
+    "obsolete": "长笛"
+  },
+  {
+    "group": "intact",
+    "input": "我带的是单簧管，谱子没带。",
+    "expected": "我带的是单簧管，谱子没带。",
+    "pair": 151,
+    "source": "revision"
+  },
+  {
+    "group": "revision",
+    "input": "先给芍药浇水，哎记混了，是牡丹，芍药昨天刚浇过。",
+    "expected": "先给牡丹浇水，芍药昨天刚浇过。",
+    "pair": 153,
+    "patterns": [
+      "牡丹",
+      "浇水",
+      "芍药昨天刚浇过"
+    ],
+    "obsolete": "先给芍药"
+  },
+  {
+    "group": "intact",
+    "input": "先给牡丹浇水，芍药昨天刚浇过。",
+    "expected": "先给牡丹浇水，芍药昨天刚浇过。",
+    "pair": 153,
+    "source": "revision"
+  },
+  {
+    "group": "revision",
+    "input": "我要一斤里脊，算了，来半斤就够，帮我切丝。",
+    "expected": "我要半斤里脊，帮我切丝。",
+    "pair": 155,
+    "patterns": [
+      "半斤",
+      "里脊",
+      "切丝"
+    ],
+    "obsolete": "一斤"
+  },
+  {
+    "group": "intact",
+    "input": "我要半斤里脊，帮我切丝。",
+    "expected": "我要半斤里脊，帮我切丝。",
+    "pair": 155,
+    "source": "revision"
+  },
+  {
+    "group": "revision",
+    "input": "把白子往上挪，啊我说反了，往下挪一格。",
+    "expected": "把白子往下挪一格。",
+    "pair": 157,
+    "patterns": [
+      "白子",
+      "往下",
+      "一格"
+    ],
+    "obsolete": "往上"
+  },
+  {
+    "group": "intact",
+    "input": "把白子往下挪一格。",
+    "expected": "把白子往下挪一格。",
+    "pair": 157,
+    "source": "revision"
+  },
+  {
+    "group": "revision",
+    "input": "我的外套是墨绿色的，哎不，是藏蓝色的，领口有个扣子。",
+    "expected": "我的外套是藏蓝色的，领口有个扣子。",
+    "pair": 159,
+    "patterns": [
+      "外套",
+      "藏蓝色",
+      "领口",
+      "扣子"
+    ],
+    "obsolete": "墨绿色"
+  },
+  {
+    "group": "intact",
+    "input": "我的外套是藏蓝色的，领口有个扣子。",
+    "expected": "我的外套是藏蓝色的，领口有个扣子。",
+    "pair": 159,
+    "source": "revision"
+  },
+  {
+    "group": "revision",
+    "input": "我给你留的是靠窗那张，刚说错了，是靠过道那张。",
+    "expected": "我给你留的是靠过道那张。",
+    "pair": 161,
+    "patterns": [
+      "给你留",
+      "靠过道"
+    ],
+    "obsolete": "靠窗"
+  },
+  {
+    "group": "intact",
+    "input": "我给你留的是靠过道那张。",
+    "expected": "我给你留的是靠过道那张。",
+    "pair": 161,
+    "source": "revision"
+  },
+  {
+    "group": "revision",
+    "input": "老爷子是退休教师，抱歉我口误了，退休医生，今年刚满七十。",
+    "expected": "老爷子是退休医生，今年刚满七十。",
+    "pair": 163,
+    "patterns": [
+      "老爷子",
+      "退休医生",
+      "今年",
+      "七十"
+    ],
+    "obsolete": "退休教师"
+  },
+  {
+    "group": "intact",
+    "input": "老爷子是退休医生，今年刚满七十。",
+    "expected": "老爷子是退休医生，今年刚满七十。",
+    "pair": 163,
+    "source": "revision"
+  },
+  {
+    "group": "revision",
+    "input": "再添一碗面，等等，改口，再添一碗汤就行，面够了。",
+    "expected": "再添一碗汤就行，面够了。",
+    "pair": 165,
+    "patterns": [
+      "一碗汤",
+      "面够了"
+    ],
+    "obsolete": "一碗面"
+  },
+  {
+    "group": "intact",
+    "input": "再添一碗汤就行，面够了。",
+    "expected": "再添一碗汤就行，面够了。",
+    "pair": 165,
+    "source": "revision"
+  },
+  {
+    "group": "revision",
+    "input": "鱼塘有五亩地，诶不对，我少算一亩，是六亩地。",
+    "expected": "鱼塘有六亩地。",
+    "pair": 167,
+    "patterns": [
+      "鱼塘",
+      "六亩"
+    ],
+    "obsolete": "五亩"
+  },
+  {
+    "group": "intact",
+    "input": "鱼塘有六亩地。",
+    "expected": "鱼塘有六亩地。",
+    "pair": 167,
+    "source": "revision"
+  },
+  {
+    "group": "revision",
+    "input": "咱们从后山上去，哦不对，从前山上去，从后山下来。",
+    "expected": "咱们从前山上去，从后山下来。",
+    "pair": 169,
+    "patterns": [
+      "前山上去",
+      "后山下来"
+    ],
+    "obsolete": "后山上去"
+  },
+  {
+    "group": "intact",
+    "input": "咱们从前山上去，从后山下来。",
+    "expected": "咱们从前山上去，从后山下来。",
+    "pair": 169,
+    "source": "revision"
+  },
+  {
+    "group": "revision",
+    "input": "他拿的是铜牌，我看花眼了，是银牌，旁边那个才是铜牌。",
+    "expected": "他拿的是银牌，旁边那个才是铜牌。",
+    "pair": 171,
+    "patterns": [
+      "银牌",
+      "旁边",
+      "铜牌"
+    ],
+    "obsolete": "拿的是铜牌"
+  },
+  {
+    "group": "intact",
+    "input": "他拿的是银牌，旁边那个才是铜牌。",
+    "expected": "他拿的是银牌，旁边那个才是铜牌。",
+    "pair": 171,
+    "source": "revision"
+  },
+  {
+    "group": "revision",
+    "input": "这首曲子是降调，啊说反了，是升调，最后四小节别动。",
+    "expected": "这首曲子是升调，最后四小节别动。",
+    "pair": 173,
+    "patterns": [
+      "曲子",
+      "升调",
+      "四小节别动"
+    ],
+    "obsolete": "降调"
+  },
+  {
+    "group": "intact",
+    "input": "这首曲子是升调，最后四小节别动。",
+    "expected": "这首曲子是升调，最后四小节别动。",
+    "pair": 173,
+    "source": "revision"
+  },
+  {
+    "group": "revision",
+    "input": "今天练自由泳，呃不，练蛙泳，自由泳留到明早。",
+    "expected": "今天练蛙泳，自由泳留到明早。",
+    "pair": 175,
+    "patterns": [
+      "今天",
+      "蛙泳",
+      "自由泳留到明早"
+    ],
+    "obsolete": "今天练自由泳"
+  },
+  {
+    "group": "intact",
+    "input": "今天练蛙泳，自由泳留到明早。",
+    "expected": "今天练蛙泳，自由泳留到明早。",
+    "pair": 175,
+    "source": "revision"
+  },
+  {
+    "group": "revision",
+    "input": "请师傅把刘海剪短，等一下，还是打薄就好，不要动长度。",
+    "expected": "请师傅把刘海打薄就好，不要动长度。",
+    "pair": 177,
+    "patterns": [
+      "师傅",
+      "刘海",
+      "打薄",
+      "不要动长度"
+    ],
+    "obsolete": "剪短"
+  },
+  {
+    "group": "intact",
+    "input": "请师傅把刘海打薄就好，不要动长度。",
+    "expected": "请师傅把刘海打薄就好，不要动长度。",
+    "pair": 177,
+    "source": "revision"
+  },
+  {
+    "group": "revision",
+    "input": "那筐橘子是江边摘的，刚才说岔了，是山上摘的，江边只有柚子。",
+    "expected": "那筐橘子是山上摘的，江边只有柚子。",
+    "pair": 179,
+    "patterns": [
+      "橘子",
+      "山上摘",
+      "江边只有柚子"
+    ],
+    "obsolete": "江边摘"
+  },
+  {
+    "group": "intact",
+    "input": "那筐橘子是山上摘的，江边只有柚子。",
+    "expected": "那筐橘子是山上摘的，江边只有柚子。",
+    "pair": 179,
+    "source": "revision"
+  },
+  {
+    "group": "revision",
+    "input": "我的尺码是中号，啊不，得是大号，给孩子的那件才是中号。",
+    "expected": "我的尺码是大号，给孩子的那件才是中号。",
+    "pair": 181,
+    "patterns": [
+      "尺码",
+      "大号",
+      "孩子",
+      "中号"
+    ],
+    "obsolete": "尺码是中号"
+  },
+  {
+    "group": "intact",
+    "input": "我的尺码是大号，给孩子的那件才是中号。",
+    "expected": "我的尺码是大号，给孩子的那件才是中号。",
+    "pair": 181,
+    "source": "revision"
+  },
+  {
+    "group": "revision",
+    "input": "这家店只在雨天开，呸，说颠倒了，只在晴天开。",
+    "expected": "这家店只在晴天开。",
+    "pair": 183,
+    "patterns": [
+      "店",
+      "只在晴天开"
+    ],
+    "obsolete": "雨天开"
+  },
+  {
+    "group": "intact",
+    "input": "这家店只在晴天开。",
+    "expected": "这家店只在晴天开。",
+    "pair": 183,
+    "source": "revision"
+  },
+  {
+    "group": "revision",
+    "input": "给我舀一勺豆沙，不，换成芝麻馅儿，花生的别动。",
+    "expected": "给我舀一勺芝麻馅儿，花生的别动。",
+    "pair": 185,
+    "patterns": [
+      "一勺",
+      "芝麻",
+      "花生",
+      "别动"
+    ],
+    "obsolete": "豆沙"
+  },
+  {
+    "group": "intact",
+    "input": "给我舀一勺芝麻馅儿，花生的别动。",
+    "expected": "给我舀一勺芝麻馅儿，花生的别动。",
+    "pair": 185,
+    "source": "revision"
+  },
+  {
+    "group": "revision",
+    "input": "锣鼓队排在舞狮队前面，等会儿，我弄反了，排在后面。",
+    "expected": "锣鼓队排在舞狮队后面。",
+    "pair": 187,
+    "patterns": [
+      "锣鼓队",
+      "舞狮队",
+      "后面"
+    ],
+    "obsolete": "前面"
+  },
+  {
+    "group": "intact",
+    "input": "锣鼓队排在舞狮队后面。",
+    "expected": "锣鼓队排在舞狮队后面。",
+    "pair": 187,
+    "source": "revision"
+  },
+  {
+    "group": "revision",
+    "input": "讲故事的是他大姨，哦记错了，是他小姨，大姨在外地呢。",
+    "expected": "讲故事的是他小姨，大姨在外地呢。",
+    "pair": 189,
+    "patterns": [
+      "讲故事",
+      "小姨",
+      "大姨在外地"
+    ],
+    "obsolete": "是他大姨"
+  },
+  {
+    "group": "intact",
+    "input": "讲故事的是他小姨，大姨在外地呢。",
+    "expected": "讲故事的是他小姨，大姨在外地呢。",
+    "pair": 189,
+    "source": "revision"
+  },
+  {
+    "group": "preserve",
+    "input": "有一段唱词我老唱不对，你能领我唱一遍吗？",
+    "expected": "有一段唱词我老唱不对，你能领我唱一遍吗？",
+    "pair": 191,
+    "patterns": [
+      "唱不对",
+      "领我唱"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "input": "我口误的时候他就笑，他口误的时候我可没笑。",
+    "expected": "我口误的时候他就笑，他口误的时候我可没笑。",
+    "pair": 192,
+    "patterns": [
+      "我口误",
+      "他口误",
+      "我可没笑"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "input": "奶奶说错了也没关系，学方言谁还没点口音啊。",
+    "expected": "奶奶说错了也没关系，学方言谁还没点口音啊。",
+    "pair": 193,
+    "patterns": [
+      "奶奶",
+      "说错了",
+      "没关系"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "input": "先上一碗面，等一下再上一碗汤，分两回上。",
+    "expected": "先上一碗面，等一下再上一碗汤，分两回上。",
+    "pair": 194,
+    "patterns": [
+      "一碗面",
+      "等一下",
+      "一碗汤",
+      "分两回"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "input": "大姨在外地，小姨在家里，俩人声音特别像。",
+    "expected": "大姨在外地，小姨在家里，俩人声音特别像。",
+    "pair": 195,
+    "patterns": [
+      "大姨在外地",
+      "小姨在家里"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "input": "我说反了这三个字，得说得再慢一点。",
+    "expected": "我说反了这三个字，得说得再慢一点。",
+    "pair": 196,
+    "patterns": [
+      "我说反了",
+      "三个字",
+      "再慢一点"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "input": "不对劲儿啊，明明刚充过电，怎么又关机了。",
+    "expected": "不对劲儿啊，明明刚充过电，怎么又关机了。",
+    "pair": 197,
+    "patterns": [
+      "不对劲",
+      "充过电",
+      "关机"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "input": "给哥哥买的是深蓝色的，给弟弟买的才是浅蓝色的。",
+    "expected": "给哥哥买的是深蓝色的，给弟弟买的才是浅蓝色的。",
+    "pair": 198,
+    "patterns": [
+      "哥哥",
+      "深蓝",
+      "弟弟",
+      "浅蓝"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "input": "你看台下这几个字用的是楷书，台上那几个字用的是隶书。",
+    "expected": "你看台下这几个字用的是楷书，台上那几个字用的是隶书。",
+    "pair": 199,
+    "patterns": [
+      "台下",
+      "楷书",
+      "台上",
+      "隶书"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "input": "教母送来的面包，孩子吃得特别香。",
+    "expected": "教母送来的面包，孩子吃得特别香。",
+    "pair": 200,
+    "patterns": [
+      "教母",
+      "面包",
+      "孩子"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "input": "我钓鱼用的饵里拌了一点鱼肝油。",
+    "expected": "我钓鱼用的饵里拌了一点鱼肝油。",
+    "pair": 201,
+    "patterns": [
+      "钓鱼",
+      "鱼肝油"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "input": "对弈的时候他老是用手指敲那颗白子，黑子倒是不碰。",
+    "expected": "对弈的时候他老是用手指敲那颗白子，黑子倒是不碰。",
+    "pair": 202,
+    "patterns": [
+      "白子",
+      "黑子",
+      "不碰"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "input": "这句台词少了个“不”，变成相反的意思了。",
+    "expected": "这句台词少了个“不”，变成相反的意思了。",
+    "pair": 203,
+    "patterns": [
+      "台词",
+      "少了个不",
+      "相反"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "input": "你把变化前后的样子都说一遍，先说短的，再说长的。",
+    "expected": "你把变化前后的样子都说一遍，先说短的，再说长的。",
+    "pair": 204,
+    "patterns": [
+      "变化前后",
+      "短的",
+      "长的"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "input": "照片下面的说明写的是旧矿区，村口的招牌写的是新矿区。",
+    "expected": "照片下面的说明写的是旧矿区，村口的招牌写的是新矿区。",
+    "pair": 205,
+    "patterns": [
+      "说明",
+      "旧矿区",
+      "招牌",
+      "新矿区"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "input": "一场是女声独唱，另一场也是女声独唱，曲目可不一样。",
+    "expected": "一场是女声独唱，另一场也是女声独唱，曲目可不一样。",
+    "pair": 206,
+    "patterns": [
+      "一场是女声独唱",
+      "另一场也是女声独唱",
+      "不一样"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "input": "别光记小节号，这个小节还有个休止符。",
+    "expected": "别光记小节号，这个小节还有个休止符。",
+    "pair": 207,
+    "patterns": [
+      "别光记",
+      "小节号",
+      "休止符"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "input": "船员说风向不对，先别急着出港。",
+    "expected": "船员说风向不对，先别急着出港。",
+    "pair": 208,
+    "patterns": [
+      "风向不对",
+      "先别",
+      "出港"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "input": "演完这出戏就算了，换个剧场还得从头排练。",
+    "expected": "演完这出戏就算了，换个剧场还得从头排练。",
+    "pair": 209,
+    "patterns": [
+      "戏就算了",
+      "换个剧场",
+      "从头排练"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "input": "师父一说我错了我就想笑，其实那会儿我想哭。",
+    "expected": "师父一说我错了我就想笑，其实那会儿我想哭。",
+    "pair": 210,
+    "patterns": [
+      "我错了",
+      "想笑",
+      "想哭"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "input": "她把左手伸给我看，右手还攥着一枚硬币。",
+    "expected": "她把左手伸给我看，右手还攥着一枚硬币。",
+    "pair": 211,
+    "patterns": [
+      "左手",
+      "右手",
+      "硬币"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "input": "山顶的气温是零下五度，山脚的气温是零上五度。",
+    "expected": "山顶的气温是零下五度，山脚的气温是零上五度。",
+    "pair": 212,
+    "patterns": [
+      "山顶",
+      "零下五度",
+      "山脚",
+      "零上五度"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "input": "桌边放着白瓷杯，白瓷碗还在橱柜里。",
+    "expected": "桌边放着白瓷杯，白瓷碗还在橱柜里。",
+    "pair": 213,
+    "patterns": [
+      "白瓷杯",
+      "白瓷碗",
+      "橱柜"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "input": "口琴吹得挺熟，琴倒弹得一般。",
+    "expected": "口琴吹得挺熟，琴倒弹得一般。",
+    "pair": 214,
+    "patterns": [
+      "口琴",
+      "琴倒弹",
+      "一般"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "input": "老街上的樟树长得高，街上的摊位也多。",
+    "expected": "老街上的樟树长得高，街上的摊位也多。",
+    "pair": 215,
+    "patterns": [
+      "老街上的樟树",
+      "街上的摊位"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "input": "志是志气的志，痣是脸上那颗痣。",
+    "expected": "志是志气的志，痣是脸上那颗痣。",
+    "pair": 216,
+    "patterns": [
+      "志气",
+      "脸上",
+      "那颗痣"
+    ],
+    "obsolete": null
+  }
+]

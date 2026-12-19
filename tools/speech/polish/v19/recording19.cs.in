@@ -1,0 +1,138 @@
+    // A capture starts only on the record button. There is no background
+    // recorder, global hotkey, file, clipboard write or persistent history.
+    Button record;
+    LocalMicrophone microphone;
+    readonly Timer recordingTimer=new Timer { Interval=150 };
+    readonly object audioLock=new object();
+    byte[] recording;
+    bool deviceFault=false;
+
+    void ForgetRecording() {
+        lock(audioLock) {
+            if(recording!=null) Array.Clear(recording,0,recording.Length);
+            recording=null;
+        }
+    }
+
+    byte[] AudioCopy() {
+        lock(audioLock) { return recording==null?null:(byte[])recording.Clone(); }
+    }
+
+    void WriteRequest(byte[] jsonLine,byte[] samples) {
+        try {
+            Stream stream=worker.StandardInput.BaseStream;
+            stream.Write(jsonLine,0,jsonLine.Length);
+            if(samples!=null) stream.Write(samples,0,samples.Length);
+            stream.Flush();
+        } finally {
+            if(samples!=null) Array.Clear(samples,0,samples.Length);
+        }
+    }
+
+    void ShowTimer() {
+        var t=microphone.clock.Elapsed;
+        badge.Text=String.Format("●  正在录音    {0:mm\\:ss}  /  05:00",t);
+        badge.ForeColor=Color.FromArgb(177,47,48);
+    }
+
+    void BeginRecording() {
+        if(!ready || busy || !record.Enabled || deviceFault || input.TextLength!=0 || microphone!=null) return;
+        ForgetRecording();
+        busy=true;
+        input.ReadOnly=true;
+        microphone=new LocalMicrophone();
+        Sync();
+        try {
+            microphone.Begin();
+            info.Text="正在用默认麦克风录音。点击“结束并转写”开始本机识别，按 Esc 放弃录音。";
+            ShowTimer();
+            recordingTimer.Start();
+        } catch(Exception) {
+            ReleaseDevice();
+            info.Text=deviceFault?"录音设备未正常退出，请关闭窗口。":"无法开始录音。请检查默认麦克风、系统权限和设备占用，也可以导入 WAV。";
+        }
+    }
+
+    void ReleaseDevice() {
+        recordingTimer.Stop();
+        if(microphone==null) return;
+        try { microphone.Dispose(); }
+        catch(Exception) { deviceFault=true; }
+        microphone=null;
+        badge.ForeColor=Accent;
+        badge.Text="●  "+device+" 就绪   /   1.9";
+        busy=false;
+        input.ReadOnly=false;
+        Sync();
+    }
+
+    void CancelRecording() {
+        if(microphone==null) return;
+        ReleaseDevice();
+        info.Text=deviceFault?"录音设备未正常退出，请关闭窗口。":"已放弃本次录音。";
+    }
+
+    async Task FinishRecording() {
+        if(microphone==null) return;
+        recordingTimer.Stop();
+        byte[] pcm=null;
+        try { pcm=microphone.Complete(); }
+        catch(InvalidDataException ex) { info.Text=ex.Message; }
+        catch(Exception) { info.Text="未收到完整录音，请检查麦克风。"; }
+        finally { ReleaseDevice(); }
+        if(deviceFault) {
+            if(pcm!=null) Array.Clear(pcm,0,pcm.Length);
+            info.Text="录音设备未正常退出，请关闭窗口。";
+            return;
+        }
+        if(pcm!=null) await ImportWave(null,pcm);
+    }
+
+    void RecordingCheck(string file,Reply live) {
+        // Replay an existing portable PCM fixture through the same pipe.
+        // Never ask WinMM to enumerate or open a user's microphone here.
+        byte[] wave=File.ReadAllBytes(file);
+        byte[] pcm=null;
+        try {
+            if(wave.Length<9644 || wave.Length>9600044 || Encoding.ASCII.GetString(wave,36,4)!="data" ||
+                BitConverter.ToInt32(wave,24)!=16000 || BitConverter.ToInt16(wave,22)!=1 ||
+                BitConverter.ToInt16(wave,34)!=16) return;
+            pcm=LocalMicrophone.Simulate(wave);
+            clear.PerformClick();
+            if(!record.Enabled || microphone!=null || recording!=null) throw new Exception("Recording must start idle");
+            var first=Request("",null,null,null,pcm);
+            if(first.verified!=live.verified || first.draft!=live.draft || first.text!=live.text)
+                throw new Exception("Input samples differed from WAV");
+            input.Text=first.draft;
+            Display(first);
+            LoadPoints(first);
+            recording=pcm;
+            Sync();
+            if(record.Enabled || !listen.Enabled) throw new Exception("Recording UI state");
+            var point=(PointOfInterest)points.SelectedItem;
+            var part=Fragment(point);
+            if(part.Length<=44 || Encoding.ASCII.GetString(part,0,4)!="RIFF") throw new Exception("In-memory excerpt");
+            Array.Clear(part,0,part.Length);
+            recording[0]^=1;
+            bool rejected=false;
+            try { Fragment(point); } catch(IOException) { rejected=true; }
+            recording[0]^=1;
+            if(!rejected) throw new Exception("Stale capture accepted");
+            style.SelectedIndex=1;
+            var changed=Request(input.Text,null,null,verified);
+            if(changed.verified!=live.verified) throw new Exception("Capture basis lost");
+            LoadPoints(changed);
+            style.SelectedIndex=0;
+            ApplyOptions("","独立保护词");
+            var again=Request(input.Text,null,null,verified);
+            if(again.verified!=live.verified) throw new Exception("Capture recheck");
+            LoadPoints(again);
+            input.AppendText("改动");
+            if(recording!=null || verified!=null || listen.Enabled) throw new Exception("Stale audio survived editing");
+            for(int j=0;j<pcm.Length;j++) if(pcm[j]!=0) throw new Exception("Audio buffer was not cleared");
+        } finally {
+            ForgetRecording();
+            if(pcm!=null) Array.Clear(pcm,0,pcm.Length);
+            Array.Clear(wave,0,wave.Length);
+        }
+    }

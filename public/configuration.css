@@ -52,6 +52,24 @@
 .config-presets button[aria-pressed=true] { border-color: var(--blue); background: var(--blue-soft); color: var(--blue-text); font-weight: 600; }
 .config-subpanel { border: 1px solid var(--thin-line); border-radius: 12px; padding: 14px; margin: 12px 0; background: color-mix(in srgb, var(--surface) 60%, var(--page)); }
 .config-subpanel h3 { font-size: 14px; }
+#config-speech-vendors fieldset { margin: 8px 0 0; padding: 0; min-width: 0; border: 0; }
+#config-speech-vendors fieldset:not([hidden]) { display: grid; gap: 10px; }
+#config-speech-vendors legend { padding: 0 0 8px; font-weight: 600; }
+#speech-dictionary { margin: 12px 0; font-size: 14px; }
+#speech-dictionary summary { cursor: pointer; }
+#phone-speech label, #phone-speech details { display: block; margin-top: 12px; }
+#phone-speech summary { cursor: pointer; font-weight: 600; }
+#phone-speech-list > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-top: 1px solid var(--thin-line); }
+#phone-speech-list span { font-size: 13px; overflow-wrap: anywhere; }
+#phone-speech-list button { flex: none; }
+#phone-speech-progress { width: 100%; accent-color: var(--blue); }
+.speech-dictionary-editor, #speech-dictionary-list > div { display: flex; gap: 8px; align-items: center; padding: 8px 0; }
+.speech-dictionary-editor { flex-wrap: wrap; align-items: flex-end; }
+.speech-dictionary-editor label { flex: 1 1 110px; min-width: 0; }
+.speech-dictionary-editor input { width: 100%; min-width: 0; box-sizing: border-box; }
+#speech-dictionary-list { max-height: 270px; overflow-y: auto; }
+#speech-dictionary-list > div { border-top: 1px solid var(--thin-line); }
+#speech-dictionary-list span { flex: 1; overflow-wrap: anywhere; }
 .config-speech-enhancements { border-top: 1px solid var(--thin-line); margin-top: 14px; padding-top: 12px; display: grid; gap: 6px; }
 .config-speech-enhancements .config-speech-toggle { margin-bottom: 2px; font-weight: 500; }
 .config-speech-enhancements .config-hint { margin: 2px 0 6px; }
@@ -59,6 +77,18 @@
 .config-progress-box progress { width: 100%; height: 10px; accent-color: var(--blue); }
 .config-progress-box p { margin: 4px 0 0; font-family: var(--mono); font-size: 12px; }
 .config-panel .config-hint { font-size: 13px; }
+.config-panel .codex-pool { margin: 12px 0; gap: 10px; }
+.config-panel .codex-pool p { margin: 0; }
+.codex-pool .account-group-head .config-check { font-weight: 650; font-size: 14px; }
+.codex-pool .account-pill[data-ready=true] { color: var(--blue); }
+.codex-pool [id$="pool-members"] { margin: 8px 0; }
+.pool-member { display: flex; align-items: center; gap: 6px; padding: 7px 0; border-top: 1px solid var(--thin-line); }
+.pool-member .config-check { flex: 1; min-width: 0; }
+.pool-member .config-check span { overflow-wrap: anywhere; }
+.pool-member small { display: block; color: var(--muted); font-size: 12px; }
+.pool-member button { flex: none; min-height: 34px; padding: 4px 9px; }
+.pool-footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.pool-footer span { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .config-guide { margin: 10px 0 0; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 10px; background: color-mix(in srgb, var(--page) 75%, var(--surface)); font-size: 13px; color: var(--muted); }
 .config-guide summary { cursor: pointer; font-weight: 600; color: var(--blue-text); user-select: none; }
 .config-guide[open] summary { margin-bottom: 8px; }
@@ -91,14 +121,14 @@
 .setting-toggles { display: grid; gap: 9px; margin: 12px 2px 2px; }
 .setting-toggles label { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .setting-toggles input { margin: 0; accent-color: var(--blue); }
-.setting-switch {
+.setting-switch, #config-more-quick .settings-quick-toggle input {
   appearance: none; flex: none; width: 38px; height: 22px; margin: 0; border-radius: 999px; cursor: pointer;
   background: radial-gradient(circle at 11px center, #fff 7px, transparent 7.5px) var(--muted);
 }
-.setting-switch:checked {
+.setting-switch:checked, #config-more-quick .settings-quick-toggle input:checked {
   background: radial-gradient(circle at 27px center, #fff 7px, transparent 7.5px) var(--blue);
 }
-@media (forced-colors: active) { .setting-switch { appearance: auto; } }
+@media (forced-colors: active) { .setting-switch, #config-more-quick .settings-quick-toggle input { appearance: auto; } }
 @container morai-config (max-width: 700px) {
   .config-layout { display: block; padding: 0 12px 19px; }
   .config-side {
@@ -174,7 +204,11 @@
 }
 @container morai-config (max-width: 245px) {
   .config-head { --config-head-padding: 8px; flex-wrap: wrap; padding-inline: 8px; }
+  .config-head-actions { flex-wrap: wrap; max-width: 100%; }
   .config-layout { padding-inline: 6px; }
+  .config-side { margin-inline: -6px; padding-inline: 6px; }
+  .config-side h1 { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .config-side nav { grid-template-columns: minmax(0, 1fr); }
   .config-panel { padding: 8px; }
   #config-browser > .setting-row { padding-inline: 2px; }
   #config-reset-scale { margin-inline: 2px; }
@@ -224,6 +258,22 @@
   flex-wrap: wrap;
   gap: 6px;
 }
+.mcp-scope { display: grid; gap: 8px; grid-template-columns: auto minmax(0, 1fr); align-items: center; margin-top: 14px; font-weight: 600; }
+.mcp-scope select { min-width: 0; text-overflow: ellipsis; }
+.mcp-project-link {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 5px 12px;
+  background: var(--page); border: 1px solid var(--thin-line); border-radius: 10px; padding: 10px 12px;
+  color: var(--ink); text-align: left; width: 100%; overflow-wrap: anywhere; margin: 6px 0; cursor: pointer;
+}
+.mcp-project-link:hover { border-color: var(--blue); }
+.mcp-project-link small { color: var(--muted); }
+.mcp-project-link span { grid-row: 1/3; grid-column: 2; color: var(--blue-text); }
+#config-mcp-projects:not(:empty) { margin-bottom: 16px; }
+#config-mcp .mcp-source { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+#config-mcp .mcp-source select { width: auto; max-width: 100%; padding: 4px 8px; }
+#config-mcp .mcp-client-checks label { display: inline-flex; margin: 0; }
+#config-mcp .mcp-card-meta { margin: 0; }
+#config-mcp .mcp-error, #config-mcp .danger { color: var(--danger); }
 .mcp-client-strip {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
@@ -242,6 +292,11 @@
 }
 .mcp-client-pill strong { font-size: 13px; color: var(--ink); overflow-wrap: anywhere; }
 .mcp-client-pill small { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+@container morai-config (max-width: 540px) {
+  .mcp-client-strip { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .mcp-client-pill { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 9px; }
+  .mcp-client-pill small { text-align: right; }
+}
 .mcp-editor {
   margin: 10px 0 14px;
   padding: 12px 14px;
@@ -339,7 +394,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  flex: none;
+  max-width: 100%;
 }
 .mcp-card-actions .action-button.danger { color: var(--danger); }
 .mcp-client-matrix {

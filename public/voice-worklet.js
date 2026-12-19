@@ -7,6 +7,17 @@ class MoraiPcm16Processor extends AudioWorkletProcessor {
     this.lastSample = 0;
     this.buffer = new Int16Array(960); // 60ms @ 16kHz for lower first-word latency
     this.offset = 0;
+    this.port.onmessage = ({ data }) => {
+      if (data !== 'flush' || this.finished) return;
+      this.finished = true;
+      if (this.offset) {
+        const tail = this.buffer.slice(0, this.offset);
+        this.offset = 0;
+        this.port.postMessage(tail.buffer, [tail.buffer]);
+      }
+      // Same port, so all PCM (including the partial frame) precedes this ack.
+      this.port.postMessage('flushed');
+    };
   }
 
   pushSample(value) {
@@ -21,6 +32,7 @@ class MoraiPcm16Processor extends AudioWorkletProcessor {
   }
 
   process(inputs) {
+    if (this.finished) return false;
     const channel = inputs[0]?.[0];
     if (!channel || !channel.length) return true;
     if (Math.abs(this.ratio - 1) < 0.001) {

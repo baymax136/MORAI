@@ -1,0 +1,25 @@
+MORAI Lite · Experimental Mandarin dictation transducer
+Copyright 2026 MORAI contributors. Derived model licensed under Apache License 2.0.
+This distribution includes modified files. The original weights and token table
+come from k2-fsa/icefall-asr-zipformer-wenetspeech-streaming-small (Apache-2.0).
+https://huggingface.co/k2-fsa/icefall-asr-zipformer-wenetspeech-streaming-small/tree/26e0e0501af3b8b32da2e2a600ae350e114111d2
+https://github.com/k2-fsa/icefall/tree/master/egs/wenetspeech/ASR
+
+MORAI changes: supervised RNN-T projection adaptation, extra term embeddings,
+vocabulary expansion and dynamic quantization of the joiner. The streaming
+encoder is unchanged. Use the four matching files as a set.
+
+Sources and attribution
+- WenetSpeech, Zhang et al., 2022. CC BY 4.0. Original pretraining corpus.
+  https://www.openslr.org/121/
+- FLEURS, Conneau et al., 2022, Google. CC BY 4.0. Mandarin subset.
+  https://huggingface.co/datasets/google/fleurs
+  Selected utterances were normalized, resampled, mixed and used for adaptation.
+  https://creativecommons.org/licenses/by/4.0/
+- MORAI generated domain examples, synthesized offline using eSpeak NG.
+  https://github.com/espeak-ng/espeak-ng (GPL-3.0-or-later, build tool only)
+Original audio and voice software are not redistributed here.
+
+See tools/speech/lite in the MORAI source tree for build scripts and pinned inputs.
+The application code and contextual edit scorer follow the project's MIT license.
+This model is experimental. Check English terms, values, negations and instructions.

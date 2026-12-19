@@ -186,6 +186,8 @@ final class PetOverlaySource {
         JSONObject profile = session.optJSONObject("profile");
         String host = profile == null ? "" : profile.optString("hostId");
         if (host.matches("[a-zA-Z0-9_-]{8,128}")) target.appendQueryParameter("relayHost", host);
+        String activity = session.optString("activity");
+        if (activity.matches("[a-zA-Z0-9_-]{1,128}")) target.appendQueryParameter("activity", activity);
         if (session.optString("mode").equals("chatgpt")) {
             target.appendQueryParameter("mode", "chatgpt");
             String chat = session.optString("chat");

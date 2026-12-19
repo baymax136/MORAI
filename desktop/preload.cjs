@@ -2,6 +2,11 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('morai', {
   getState: () => ipcRenderer.invoke('state:get'),
+  checkMacAccess: () => ipcRenderer.invoke('mac-access:check'),
+  openMacSettings: section => ipcRenderer.invoke('mac-access:settings', section),
+  discoverEngines: () => ipcRenderer.invoke('engines:discover'),
+  selectEngines: ids => ipcRenderer.invoke('engines:select', ids),
+  connectEngine: id => ipcRenderer.invoke('engines:connect', id),
   checkUpdates: () => ipcRenderer.invoke('updates:check'),
   setMode: mode => ipcRenderer.invoke('mode:set', mode),
   start: mode => ipcRenderer.invoke('server:start', mode),

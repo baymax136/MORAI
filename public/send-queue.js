@@ -2,6 +2,7 @@ import { localizeError, localizeErrorMessage } from './error-text.js';
 
 const waiting = new Set(['queued', 'sending']);
 const receipts = new Set(['sending', 'confirmed', 'failed', 'uncertain']);
+const canCancelLocal = row => row.status === 'queued' && !row.attempted;
 
 function openQueue() {
   return new Promise((resolve, reject) => {
@@ -50,10 +51,16 @@ export function reconcileOptimisticRows({
       ? Math.max(0, serverUsers.length - 2)
       : startIdx;
     let matched = false;
-    for (let i = fallbackStart; i < serverUsers.length; i++) {
+    for (let i = fallbackStart; queued.status !== 'held' && i < serverUsers.length; i++) {
       if (matchedServerUsers.has(i)) continue;
       const candidate = serverUsers[i];
       if (baseUserIdSet?.has(candidate.id)) continue;
+      if (candidate.requestId) {
+        if (candidate.requestId !== queued.id) continue;
+        matchedServerUsers.add(i);
+        matched = true;
+        break;
+      }
       if (!hasBaseIds && i < startIdx && candidate.timestamp && queued.createdAt && candidate.timestamp < queued.createdAt - 30_000) {
         continue;
       }
@@ -67,8 +74,9 @@ export function reconcileOptimisticRows({
       }
     }
     if (matched) continue;
-    const queueState = queued.status === 'failed' ? 'failed' : queued.status === 'sending' ? 'sending' : 'queued';
-    const queueStatus = queued.status === 'failed'
+    const queueState = ['held', 'failed', 'sending'].includes(queued.status) ? queued.status : 'queued';
+    const queueStatus = queued.status === 'held' ? '手机消息已保留，未发送'
+      : queued.status === 'failed'
       ? (queued.message ? `发送失败 · ${queued.message}` : '发送失败')
       : queued.status === 'sending' ? '正在发送…'
       : queued.status === 'queued' ? '排队发送中…'
@@ -85,7 +93,8 @@ export function reconcileOptimisticRows({
         timestamp: queued.createdAt,
         queueState,
         queueStatus,
-        canPromote: Boolean(active && queued.status === 'queued' && !queued.attempted && queued.delivery !== 'immediate'),
+        canPromote: Boolean(active && canCancelLocal(queued) && queued.delivery !== 'immediate'),
+        canCancel: canCancelLocal(queued),
         queueAction,
         localQueueId: queued.id
       }]
@@ -94,10 +103,11 @@ export function reconcileOptimisticRows({
   return optimisticRows;
 }
 
-export function createSendQueue({ api, upload, machine, agent = () => 'codex', canSend, progress, publish, onChange, resolveDraft }) {
+export function createSendQueue({ api, upload, machine, agent = () => 'codex', canSend, progress, publish, onChange, resolveDraft, sendDesktopDraft }) {
   let database;
   let timer;
   let running = false;
+  let wakeRequested = false;
 
   async function store(mode, operation) {
     database ??= openQueue().catch(error => { database = undefined; throw error; });
@@ -113,14 +123,17 @@ export function createSendQueue({ api, upload, machine, agent = () => 'codex', c
   const save = row => store('readwrite', messages => {
     const read = messages.get(row.id);
     read.onsuccess = () => {
-      if (read.result?.delivery === 'immediate') row.delivery = 'immediate';
+      // A cancellation may have committed while an upload or receipt was in flight.
+      if (!read.result) return;
+      if (read.result.delivery === 'immediate') row.delivery = 'immediate';
       messages.put(row);
     };
     return read;
   });
   const load = machineId => store('readonly', messages => messages.index('machine').getAll(machineId));
   const rowAgent = row => row.agent || 'codex';
-  const route = row => (rowAgent(row) === 'codex' ? '/api' : '/api/agents/' + rowAgent(row)) + '/threads/' + row.threadId + '/send';
+  const threadRoute = (agentId, threadId) => (agentId === 'codex' ? '/api' : '/api/agents/' + agentId) + '/threads/' + threadId;
+  const route = row => threadRoute(rowAgent(row), row.threadId) + '/send';
   const waitForSession = row => progress(row, row.files.length ? '附件已上传，等待目标会话接通后发送。' :
     '等待会话接通，消息已保存在手机上。');
 
@@ -133,15 +146,30 @@ export function createSendQueue({ api, upload, machine, agent = () => 'codex', c
   }
 
   async function applyReceipt(row, result) {
+    if (result?.status === 'cancelled') {
+      row.status = 'cancelled';
+      await store('readwrite', messages => messages.delete(row.id));
+      return;
+    }
     row.status = receipts.has(result?.status) ? result.status : 'uncertain';
+    if (row.status === 'failed') resetDraftChoice(row);
     row.message = result?.message
       ? localizeErrorMessage(result.message, '发送结果尚未确认，请查看会话。')
       : (row.status === 'uncertain' ? '发送结果尚未确认，请查看会话。' : '');
     if (row.status === 'confirmed') row.confirmedAt ??= Date.now();
     if (row.status === 'uncertain') row.recheckUntil ??= Date.now() + 20_000;
     else delete row.recheckUntil;
-    if (!waiting.has(row.status) && row.status !== 'failed') row.files = row.files.map(({ name, id }) => ({ name, id }));
-    await save(row);
+    if (!waiting.has(row.status) && row.status !== 'failed') {
+      row.files = row.files.map(({ name, id, size, kind }) => ({ name, id, size, kind }));
+    }
+    if (!await save(row)) row.status = 'cancelled';
+  }
+
+  function resetDraftChoice(row) {
+    // A second confirmation must merge against the original phone message only.
+    if (row.phoneText !== undefined) row.text = row.phoneText;
+    delete row.phoneText;
+    delete row.draftToken;
   }
 
   async function recover(row) {
@@ -165,13 +193,14 @@ export function createSendQueue({ api, upload, machine, agent = () => 'codex', c
       const { id } = await upload(row.threadId, entry.file, rowAgent(row));
       entry.id = id;
       delete entry.file;
-      await save(row);
+      if (!await save(row)) return;
     }
     if (machine() !== row.machineId) return;
     if (!canSend(row.threadId, rowAgent(row))) return waitForSession(row);
     if (!row.attempted) {
       row.attempted = true;
-      await save(row);
+      // Claiming and cancelling the same message are serialized by IndexedDB.
+      if (!await save(row)) return;
       progress(row, '正在发送，等待桌面确认…');
     }
     if (machine() !== row.machineId) return;
@@ -189,9 +218,12 @@ export function createSendQueue({ api, upload, machine, agent = () => 'codex', c
 
   async function refresh(background) {
     const machineId = machine();
-    if (running || !machineId) return;
+    if (!machineId) return;
+    if (running) { wakeRequested = true; return; }
     running = true;
+    wakeRequested = false;
     let pending = false;
+    let retryNow = false;
     try {
       const rows = (await load(machineId)).sort((a, b) => a.createdAt - b.createdAt);
       if (machine() !== machineId) return;
@@ -211,11 +243,22 @@ export function createSendQueue({ api, upload, machine, agent = () => 'codex', c
           if (error.status === 401) break;
           if (error.status === 409 && error.code === 'DESKTOP_DRAFT' && error.draft && resolveDraft) {
             row.attempted = false;
+            resetDraftChoice(row);
             const choice = await resolveDraft(row, error.draft);
-            if (choice && machine() === machineId && canSend(row.threadId, rowAgent(row))) {
-              row.draftToken = error.draft.token;
-              if (choice === 'merge') row.text = error.draft.text + '\n' + row.text;
+            if (choice === 'desktop' && machine() === machineId && sendDesktopDraft) {
+              // Persist the hold before dispatching. A reload or lost response must not send the phone message.
+              row.status = 'held';
               await save(row);
+              await emitSnapshot(machineId);
+              if (machine() === machineId) await sendDesktopDraft(row, error.draft);
+            } else if (['merge', 'replace'].includes(choice) && machine() === machineId) {
+              row.draftToken = error.draft.token;
+              if (choice === 'merge') {
+                row.phoneText = row.text;
+                row.text = error.draft.text + '\n' + row.phoneText;
+              }
+              await save(row);
+              retryNow = true;
               progress(row, '已确认草稿处理，准备发送…');
             } else {
               await applyReceipt(row, { status: 'failed', message: '已保留桌面草稿，手机消息未发送。' });
@@ -236,27 +279,62 @@ export function createSendQueue({ api, upload, machine, agent = () => 'codex', c
       }
       pending = rows.some(row => waiting.has(row.status) || row.status === 'uncertain' && row.recheckUntil > Date.now());
       if (machine() === machineId) {
-        onChange?.(rows);
-        if (changed.size) publish(rows, changed);
+        await emitSnapshot(machineId);
+        if (changed.size && machine() === machineId) publish(rows.filter(row => row.status !== 'cancelled'), changed);
       }
     } catch { pending = true; }
     finally {
       running = false;
-      if (pending && machine() === machineId) wake(1800);
+      if (wakeRequested || retryNow) wake();
+      else if (pending && machine() === machineId) wake(1800);
     }
   }
 
   return {
     wake,
     refreshView: () => void emitSnapshot(),
-    async retryLocal(localId) {
+    async cancel(item, threadId) {
+      const machineId = machine();
+      const agentId = agent();
+      if (!machineId || !threadId || !item.canCancel) throw new Error('无法取消这条排队消息。');
+      let remote;
+      if (!item.localQueueId) {
+        remote = await api(threadRoute(agentId, threadId) + '/cancel-queued', { itemId: item.id });
+        if (!remote?.ok) throw new Error('取消发送失败，请稍后重试。');
+      }
+      const id = item.localQueueId || remote?.requestId || item.requestId;
+      let local;
+      if (id) {
+        await store('readwrite', messages => {
+          const read = messages.get(id);
+          read.onsuccess = () => {
+            const row = read.result;
+            if (row?.machineId !== machineId || rowAgent(row) !== agentId || row.threadId !== threadId) return;
+            if (!remote && !canCancelLocal(row)) return;
+            local = row;
+            messages.delete(id);
+          };
+          return read;
+        }).catch(error => {
+          // A confirmed desktop cancellation still carries the draft if phone storage is unavailable.
+          if (!remote) throw error;
+        });
+        await emitSnapshot(machineId);
+        wake();
+      }
+      if (!local && !remote) throw new Error('这条消息正在提交，请等它进入桌面队列后再取消。');
+      return local || remote;
+    },
+    async retryLocal(localId, discard = false) {
       const machineId = machine();
       await store('readwrite', messages => {
         const read = messages.get(localId);
         read.onsuccess = () => {
           const row = read.result;
-          if (row?.machineId !== machineId || row.status !== 'failed' || !canSend(row.threadId, rowAgent(row))) return;
+          if (row?.machineId !== machineId || !['failed', 'held'].includes(row.status)) return;
+          if (row.status === 'failed' && !canSend(row.threadId, rowAgent(row))) return;
           messages.delete(localId);
+          if (discard) return;
           messages.add({ ...row, id: requestId(), createdAt: Date.now(), attempted: false, status: 'queued',
             draftToken: undefined, message: '' });
         };
@@ -297,9 +375,11 @@ export function createSendQueue({ api, upload, machine, agent = () => 'codex', c
         delivery: meta.delivery === 'immediate' ? 'immediate' : 'queue',
         baseUserCount: Number.isFinite(meta.baseUserCount) ? meta.baseUserCount : 0,
         ...(Array.isArray(meta.baseUserIds) ? { baseUserIds: meta.baseUserIds.slice(-32) } : {}),
-        files: files.map(entry => ({ name: entry.file.name, ...(entry.id ? { id: entry.id } : { file: entry.file }) }))
+        referenceDetails: meta.referenceDetails,
+        files: files.map(entry => ({ name: entry.file.name, size: entry.file.size, kind: entry.kind,
+          ...(entry.id ? { id: entry.id } : { file: entry.file }) }))
       };
-      try { await save(row); }
+      try { await store('readwrite', messages => messages.add(row)); }
       catch { throw new Error('手机未能保存发送队列，请保留当前草稿并检查浏览器存储。'); }
       await emitSnapshot(machineId);
       wake();

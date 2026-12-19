@@ -1,0 +1,128 @@
+    PointOfInterest heardPair;
+
+    static bool Comparison(PointOfInterest p) {
+        return p!=null && p.kind=="compare" && p.segment>1 && p.channel==0 &&
+            p.compareMs!=null && p.compareMs.Length==2 && p.compareMs[0]>=0 &&
+            p.compareMs[0]<p.compareMs[1] && p.compareMs[1]<=p.startMs && p.startMs<p.endMs &&
+            !String.IsNullOrEmpty(p.earlier) && !String.IsNullOrEmpty(p.current) &&
+            p.earlier!=p.current && p.earlier.Length<=5 && p.current.Length<=6;
+    }
+
+    static PointOfInterest[] Playlist(PointOfInterest p) {
+        if(!Comparison(p)) return new[]{p};
+        return new[]{
+            new PointOfInterest{segment=p.segment-1,kind="earlier",current=p.earlier,
+                startMs=p.compareMs[0],endMs=p.compareMs[1]},p};
+    }
+
+    int WordPosition(int segment,string label) {
+        if(audioLines==null || segment<1 || segment>audioLines.Length || String.IsNullOrEmpty(label)) return -1;
+        int[] range=audioLines[segment-1];
+        if(range[0]+range[1]>input.TextLength) return -1;
+        string part=input.Text.Substring(range[0],range[1]);
+        int index=part.IndexOf(label,StringComparison.Ordinal);
+        if(index<0 || index!=part.LastIndexOf(label,StringComparison.Ordinal)) return -1;
+        return range[0]+index;
+    }
+
+    // Require a completed comparison, unchanged audio binding and an
+    // unedited destination span. Reply offsets use native UTF-16 indices.
+    int[] Reusable(PointOfInterest p) {
+        if(!Comparison(p) || p!=heardPair || points.SelectedItem!=p || verified==null ||
+           NeedsReview || HasOptions || shown==null || shown.revisionBase!=null ||
+           shown.spans==null || shown.text!=output.Text || WordPosition(p.segment-1,p.earlier)<0)
+            return null;
+        int start=WordPosition(p.segment,p.current);
+        if(start<0) return null;
+        int end=start+p.current.Length, dst=start;
+        foreach(int[] v in shown.spans) {
+            if(v.Length!=4) return null;
+            if(v[1]<=start) dst+=v[3]-(v[1]-v[0]);
+            else if(v[0]<end) return null;
+        }
+        if(dst<0 || dst+p.current.Length>shown.text.Length ||
+           shown.text.Substring(dst,p.current.Length)!=p.current) return null;
+        return new[]{start,end,dst,p.earlier.Length};
+    }
+
+    void ConfirmPair() {
+        if(busy || !ready) return;
+        var point=points.SelectedItem as PointOfInterest;
+        if(Reusable(point)==null) {
+            info.Text="先选中对照位置，按 F8 听完前后两处。仅可修改与原声仍有对应的结果。";
+            return;
+        }
+        string note="第 "+point.segment+" 段的“"+point.current+"”和上段的“"+point.earlier+
+            "”指的是同一处吗？\r\n\r\n只在结果中把“"+point.current+"”替换为“"+point.earlier+
+            "”。请特别留意否定、价格和人名。可用“还原此处”撤销，更新预览会重新计算。";
+        if(MessageBox.Show(this,note,"确认用前文的词",MessageBoxButtons.YesNo,
+            MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes) UsePair(point);
+    }
+
+    void UsePair(PointOfInterest p) {
+        var span=Reusable(p);
+        if(span==null || busy) return;
+        var revised=shown.text.Remove(span[2],p.current.Length).Insert(span[2],p.earlier);
+        int delta=p.earlier.Length-p.current.Length;
+        var spans=new int[shown.spans.Length+1][];
+        int at=0;
+        for(int i=0;i<shown.spans.Length;i++) {
+            int[] old=(int[])shown.spans[i].Clone();
+            if(old[0]<span[0]) { spans[i]=old; at++; }
+            else { old[2]+=delta; spans[i+1]=old; }
+        }
+        spans[at]=span;
+        heardPair=null;
+        Display(new Reply{text=revised,spans=spans,markers=shown.markers,times=shown.times,
+                          ms=shown.ms,generated=shown.generated,fallback=shown.fallback});
+        SelectChange(at);
+        info.Text="已按你的选择用“"+p.earlier+"”替换“"+p.current+"”。可单独还原，更新预览会重新计算。";
+        Sync();
+    }
+
+    void CheckPair() {
+        string x="🙂材料是青花瓷。\n暂放青花池边。";
+        var p=new PointOfInterest{kind="compare",segment=2,startMs=2520,endMs=3910,
+            compareMs=new[]{210,1690},earlier="青花瓷",current="青花池"};
+        var reply=new Reply{draft=x,verified=x,text=x,spans=new int[0][],
+            times=new[]{new[]{0,2200},new[]{2200,4100}},markers=new[]{p},deep=deepMode};
+        input.Text=x;
+        Display(reply);
+        LoadPoints(reply);
+        Sync();
+        var pair=Playlist(p);
+        if(pair.Length!=2 || pair[0].segment!=1 || pair[0].startMs!=210 || pair[1]!=p || Reusable(p)!=null)
+            throw new Exception("Paired replay did not start unconfirmed");
+        var previous=FocusTurn(pair[0]);
+        if(input.SelectedText!=p.earlier) throw new Exception("Previous phrase");
+        EndFocus(previous);
+        previous=FocusTurn(p);
+        if(input.SelectedText!=p.current) throw new Exception("Current phrase");
+        EndFocus(previous);
+        heardPair=p;
+        UsePair(p);
+        if(output.Text!=x.Replace(p.current,p.earlier) || input.Text!=x || verified!=x ||
+            shown.spans.Length!=1 || current!=0) throw new Exception("Confirmed edit");
+        RestoreChange();
+        if(output.Text!=x || shown.spans.Length!=0) throw new Exception("Restore confirmed edit");
+        // Vary the length of the phrase and test two existing edits, one
+        // before the target and one after, including non-BMP text.
+        p.earlier="青花";
+        int first=x.IndexOf("材料",StringComparison.Ordinal), last=x.IndexOf("边",StringComparison.Ordinal);
+        reply.text=x.Replace("材料","用的材料").Replace("边","旁边");
+        reply.spans=new[]{new[]{first,first,first,2},new[]{last,last,last+2,1}};
+        Display(reply);
+        LoadPoints(reply);
+        heardPair=p;
+        UsePair(p);
+        if(shown.spans.Length!=3 || current!=1 || shown.spans[2][2]!=last+1 ||
+           output.Text!=reply.text.Replace(p.current,p.earlier)) throw new Exception("Shift after paired edit");
+        RestoreChange();
+        if(output.Text!=reply.text || shown.spans.Length!=2 || shown.spans[1][2]!=last+2)
+            throw new Exception("Loss of neighbouring edit");
+        heardPair=p;
+        input.AppendText("附注");
+        if(Reusable(p)!=null || verified!=null) throw new Exception("Stale comparison");
+        input.Clear();
+        Sync();
+    }

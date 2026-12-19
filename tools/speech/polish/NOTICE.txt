@@ -1,0 +1,46 @@
+MORAI-Polish 0.6 · supervised speech transcript editing for Chinese
+Copyright 2026 MORAI contributors
+
+The distributed model is a modified derivative of Google mT5-small under the
+Apache License, Version 2.0. See LICENSE-Apache-2.0.txt. The original work
+is by Google Research and contributors, Xue et al. (NAACL 2021).
+https://huggingface.co/google/mt5-small/tree/73fb5dbe4756edadc8fbe8c769b0a109493acf7a
+https://github.com/google-research/multilingual-t5
+https://aclanthology.org/2021.naacl-main.41/
+
+Changes include reduced lexical embeddings, fine-tuning the eight encoder
+layers, a learned boundary embedding and a new non-autoregressive edit and
+punctuation decoder. The original autoregressive decoder is not included.
+Export uses per-channel INT8 weights and floating-point inference.
+Version 0.2 continues training from the MORAI-Polish 0.1 checkpoint with
+expanded edit labels, contextual contrasts and spoken self-corrections.
+Version 0.3 continues from 0.2, adds contrastive context and fluency
+examples and interpolates two related editor checkpoints before export.
+Version 0.4 fine-tunes the verified 0.3 checkpoint with spoken corrections,
+contrasting contexts and restarts. The vocabulary and graph are unchanged.
+Version 0.5 continues the 0.4 editor on speech restarts, deliberate repetition
+and text corrections. Paired public recordings from the FLEURS Mandarin
+training split were transcribed locally with Qwen3-ASR 0.6B INT8. Selected
+character edits and short lexical contrasts were added to the output head.
+The public validation split is used for development only. The FLEURS test
+recordings and all personal audio are excluded from both training passes.
+Version 0.6 continues from 0.5 with false starts, repeated fragments,
+contextual spelling pairs and contrasting negatives. Simulated interruptions
+were formed by splicing time-adjusted partial takes of FLEURS training speech
+into the corresponding waveform, then transcribed locally with Qwen3-ASR.
+Only identifiable repeated spans were used as deletion targets. No personal
+recordings or SayIt outputs were used for training. Where present, the anchor
+is an unmodified copy of the 0.5 MORAI-Polish ONNX graph, also under Apache 2.0.
+
+Training text includes deduplicated Mandarin transcripts from Google FLEURS
+(Conneau et al., 2022), CC BY 4.0. Changes include synthetic disfluencies,
+punctuation changes and substitutions for supervised correction. Development
+text is used for validation. No source dataset or speech is redistributed.
+https://huggingface.co/datasets/google/fleurs/tree/70bb2e84b976b7e960aa89f1c648e09c59f894dd
+https://creativecommons.org/licenses/by/4.0/
+Upstream mT5 is pre-trained on mC4. Original web content remains subject to
+its source terms. Attribution does not imply endorsement.
+
+New MORAI source code and the synthetic example generator are MIT-licensed.
+See LICENSE-MIT.txt. No external ASR, SayIt executable, third-party polishing
+model or private test data is bundled in this model release.

@@ -1,0 +1,13 @@
+# Training only. Install matching PyTorch/CUDA 12.6 wheels as described in README.md.
+torch==2.7.1
+torchaudio==2.7.1
+numpy==1.26.4
+scipy==1.17.1
+onnx==1.18.0
+onnxruntime==1.23.2
+protobuf==5.29.5
+kaldi-native-fbank==1.24.0
+espeakng-loader==0.2.4
+rapidfuzz==4.0.0
+soundfile==0.14.0
+requests==2.34.2

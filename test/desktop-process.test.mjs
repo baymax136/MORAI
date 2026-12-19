@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { desktopExecutable, parseUnixDesktopProcesses, parseWindowsTasklistImageNames, runningAppProcessesBatch } from '../lib/desktop-process.mjs';
+import { desktopExecutable, matchesWindowsDesktop, parseUnixDesktopProcesses, parseWindowsTasklistImageNames, runningAppProcessesBatch } from '../lib/desktop-process.mjs';
 
 test('desktop executable resolution covers macOS bundles and Windows installations', () => {
   const root = mkdtempSync(join(tmpdir(), 'morai-desktop-process-'));
@@ -45,6 +45,30 @@ test('macOS process parsing keeps only the matching main desktop and extracts CD
   assert.equal(processes.length, 1);
   assert.equal(processes[0].pid, 321);
   assert.equal(processes[0].port, 9222);
+});
+
+test('macOS 只识别 WorkBuddy 自己的 Electron 主进程，排除 stdio 后台进程', () => {
+  const path = '/Applications/WorkBuddy.app/Contents/MacOS/Electron';
+  const processes = parseUnixDesktopProcesses(`
+    123 ${path} --experimental-async-context-frame /Applications/WorkBuddy.app/Contents/Resources/app.asar/main/daemon-app-server-entry.js --stdio
+    124 /Applications/Other.app/Contents/MacOS/Electron --remote-debugging-port=1234
+    125 ${path} --remote-debugging-port=5678
+    126 ${path} --type=renderer`, path);
+  assert.deepEqual(processes.map(({pid, port}) => [pid, port]), [[125, 5678]]);
+});
+
+test('Windows 商店更新后只允许同一 Codex 包的版本目录变化', () => {
+  const current = 'C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1209.5187.0_x64__2p2nqsd0c76g0\\app\\ChatGPT.exe';
+  const previous = current.replace('5187', '2770');
+  assert.ok(matchesWindowsDesktop(current, previous.toUpperCase()));
+  assert.ok(matchesWindowsDesktop('C:\\Tools\\Example.exe', 'c:/tools/example.exe'));
+  for (const path of [
+    undefined, previous.replace('C:', 'D:'), previous.replace('Program Files', 'Users'),
+    previous.replace('2p2nqsd0c76g0', 'otherfirm0000'), previous.replace('x64', 'arm64'),
+    previous.replace('ChatGPT.exe', 'Codex.exe'), previous.replace('OpenAI.Codex', 'Other.Codex'),
+    previous.replace('2770', 'preview'), previous.replace('app\\', 'app\\resources\\')
+  ]) assert.equal(matchesWindowsDesktop(current, path), false, path);
+  assert.equal(matchesWindowsDesktop('C:\\Temp\\app-2\\ChatGPT.exe', 'C:\\Temp\\app-1\\ChatGPT.exe'), false);
 });
 
 test('Windows tasklist parsing extracts lowercase image names and batch check skips PowerShell for absent apps', async () => {

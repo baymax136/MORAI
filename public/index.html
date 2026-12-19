@@ -9,10 +9,11 @@
   <link rel="icon" type="image/svg+xml" href="/morai-icon.svg">
   <link rel="apple-touch-icon" href="/morai-icon-192.png">
   <title>MORAI · 用手机继续桌面 AI 会话</title>
-  <link rel="stylesheet" href="/app.css?v=desktop-access-1">
-  <link rel="stylesheet" href="/configuration.css?v=config-safe-area-1">
+  <link rel="stylesheet" href="/app.css?v=activity-events-1">
+  <link rel="stylesheet" href="/configuration.css?v=account-pools-2">
+  <link rel="stylesheet" href="/quick-settings.css">
   <link rel="stylesheet" href="/landing.css?v=pwa-colors-1">
-  <script src="/app.js?v=desktop-access-1" type="module"></script>
+  <script src="/app.js?v=account-pools-2" type="module"></script>
 </head>
 <body>
   <main class="shell">
@@ -49,6 +50,7 @@
           </svg>
         </button>
         <button id="quota" class="quota-indicator" type="button" aria-haspopup="dialog" hidden></button>
+        <button id="activity-trigger" class="icon-button" type="button" aria-label="消息中心" title="消息中心" aria-haspopup="dialog" data-icon="inbox" hidden></button>
         <button id="machine-trigger" class="icon-button" type="button" aria-label="切换电脑" title="切换电脑" aria-haspopup="dialog" data-icon="computer"></button>
         <div id="settings-anchor" class="settings-anchor">
           <button id="settings-trigger" class="icon-button" type="button" aria-label="客户端与设置" title="客户端与设置" aria-haspopup="menu" aria-expanded="false" aria-controls="settings-menu" data-icon="settings"></button>
@@ -56,6 +58,7 @@
             <div class="settings-menu-section">
               <div class="settings-menu-heading">切换客户端</div>
               <div id="settings-client-list" class="settings-client-list"></div>
+              <button id="manage-clients" class="settings-menu-item" type="button" aria-haspopup="dialog"><span data-icon="settings"></span><span>管理客户端</span></button>
               <button id="desktop-connections" class="settings-menu-item" type="button" aria-haspopup="dialog" hidden><span data-icon="computer"></span><span>桌面端接入</span></button>
             </div>
             <div class="settings-menu-section">
@@ -177,20 +180,9 @@
               </div>
               <div class="settings-quick-row settings-pet-size-row">
                 <span>桌宠大小</span>
-                <div class="quick-pet-size-ctrl">
-                  <input id="quick-pet-size" type="range" min="30" max="350" step="5" value="100" aria-label="桌宠显示大小">
-                  <button id="quick-pet-size-reset" type="button" class="quick-pet-size-value" title="点击恢复默认大小 (100%)">100%</button>
-                </div>
+                <fieldset id="quick-pet-size" class="pet-size-stepper" aria-label="桌宠显示大小"></fieldset>
               </div>
-              <div id="quick-pet-size-presets" class="quick-pet-size-presets" role="group" aria-label="常用桌宠大小">
-                <button type="button" data-pet-size="50">50%</button>
-                <button type="button" data-pet-size="75">75%</button>
-                <button type="button" data-pet-size="100">100%</button>
-                <button type="button" data-pet-size="150">150%</button>
-                <button type="button" data-pet-size="200">200%</button>
-                <button type="button" data-pet-size="250">250%</button>
-                <button type="button" data-pet-size="300">300%</button>
-              </div>
+              <div id="quick-pet-size-presets" class="quick-pet-size-presets" role="group" aria-label="常用桌宠大小"></div>
               <div class="settings-quick-row settings-pet-size-row">
                 <span>桌宠透明度</span>
                 <div class="quick-pet-size-ctrl">
@@ -213,11 +205,14 @@
               </div>
             </div>
             <div class="settings-menu-footer">
-              <button id="settings-open-full" class="settings-menu-full" type="button">
-                <span data-icon="settings"></span>
-                <span>详细设置</span>
-                <span data-icon="chevron-right"></span>
-              </button>
+              <div class="settings-menu-links">
+                <button id="settings-speech-stats" class="settings-menu-full" type="button">
+                  <span data-icon="mic"></span><span>语音统计</span><span data-icon="chevron-right"></span>
+                </button>
+                <button id="settings-open-full" class="settings-menu-full" type="button">
+                  <span data-icon="settings"></span><span>详细设置</span><span data-icon="chevron-right"></span>
+                </button>
+              </div>
               <a class="settings-menu-home" href="/?view=home">
                 <span>退出到主页</span><span data-icon="chevron-right" aria-hidden="true"></span>
               </a>
@@ -416,6 +411,7 @@
           <span id="activity-label">Codex 正在运行</span>
         </div>
         <p id="notice" class="notice" role="status">正在检查配对链接…</p>
+        <button id="choose-clients" class="action-button" type="button" hidden>选择客户端</button>
         <button id="release-thread" class="action-button" type="button" hidden>释放会话连接</button>
       </section>
     </div>
@@ -433,6 +429,7 @@
           <button id="terminal-trigger" class="chip" type="button" aria-haspopup="dialog" hidden><span data-icon="terminal"></span><span>终端</span></button>
           <button id="subagents-trigger" class="chip" type="button" aria-haspopup="dialog" hidden><span data-icon="sparkles"></span><span id="subagents-label">子代理</span></button>
           <button id="overview-trigger" class="chip" type="button" aria-haspopup="dialog" hidden><span data-icon="checklist"></span><span>详情</span></button>
+          <button id="speech-restore" class="chip" type="button" hidden><span data-icon="undo"></span><span>恢复原文</span></button>
           <button id="commands-trigger" class="chip" type="button" aria-haspopup="dialog" hidden><span data-icon="terminal"></span><span>后台 Bash</span></button>
           <button id="progress-trigger" class="chip" type="button" aria-haspopup="dialog" hidden><span data-icon="checklist"></span><span id="progress-label">当前进度</span></button>
         </div>
@@ -444,6 +441,14 @@
           </span>
           <span data-icon="chevron-right"></span>
         </button>
+        <div id="draft-suggestion" class="draft-suggestion" hidden>
+          <button id="apply-draft-suggestion" type="button">
+            <span data-icon="sparkles" aria-hidden="true"></span>
+            <span id="draft-suggestion-text" data-no-ui-i18n></span>
+            <span>填入</span>
+          </button>
+          <button id="dismiss-draft-suggestion" class="icon-button" type="button" aria-label="隐藏这条建议" title="隐藏这条建议" data-icon="close"></button>
+        </div>
         <form id="composer" class="composer">
           <div id="composer-connection" class="composer-connection" role="status" hidden>
             <span class="composer-spinner" aria-hidden="true"></span>
@@ -454,6 +459,11 @@
           </div>
           <label class="sr-only" for="input">消息输入框</label>
           <div id="attachments" class="attachments" hidden></div>
+          <div class="speech-tools" id="speech-tools" hidden>
+            <button id="speech-learn" type="button" hidden></button>
+            <button id="speech-dismiss" type="button" aria-label="关闭语音建议">×</button>
+          </div>
+          <div id="input-speech-warning" class="speech-port-warning" role="status" hidden>语音中有端口号超出 0–65535 范围，请核对数字。</div>
           <textarea id="input" rows="2" maxlength="6000" placeholder="输入消息…" aria-autocomplete="list" aria-controls="reference-options" disabled></textarea>
           <div id="reference-popover" class="reference-popover" hidden>
             <div class="reference-popover-heading"></div>
@@ -500,6 +510,7 @@
         <form id="chatgpt-composer" class="composer">
           <label class="sr-only" for="chatgpt-input">ChatGPT 消息输入框</label>
           <div id="chatgpt-attachments" class="attachments" hidden></div>
+          <div id="chatgpt-input-speech-warning" class="speech-port-warning" role="status" hidden>语音中有端口号超出 0–65535 范围，请核对数字。</div>
           <textarea id="chatgpt-input" rows="2" maxlength="6000" placeholder="给 ChatGPT 发消息（支持粘贴或拖拽图片/文件）…"></textarea>
           <div class="composer-tools">
             <button id="chatgpt-attach" class="icon-button add" type="button" aria-label="添加图片或文件" title="添加图片或文件" data-icon="plus"></button>
@@ -540,6 +551,7 @@
         </div>
         <nav id="config-nav" class="config-nav" aria-label="配置分区">
           <a href="#config-preferences" aria-current="location"><span data-icon="settings"></span>使用偏好</a>
+          <a id="config-nav-more-quick" href="#config-more-quick" hidden><span data-icon="checklist"></span>更多常用设置</a>
           <a href="#config-project"><span data-icon="link"></span>项目与订阅</a>
           <a href="#config-translation"><span data-icon="translate"></span>语言与翻译</a>
           <a id="config-nav-login" href="#config-login"><span data-icon="shield"></span>管理解锁</a>
@@ -575,6 +587,65 @@
               <label><input id="config-show-token-summary" type="checkbox">显示上下文 token 数值</label>
             </div>
           </div>
+          <div id="phone-speech" class="config-subpanel" hidden>
+            <h3>安卓语音输入</h3>
+            <label>识别方式
+              <select id="phone-speech-mode">
+                <option value="host">配对电脑 · 使用电脑语音配置</option>
+                <option value="fast">极速 · 手机实时识别</option>
+                <option value="balanced">均衡 · 手机实时识别和停顿精修</option>
+                <option value="paired">高精度 · 手机上屏，配对电脑精修</option>
+                <option value="enhanced">云端增强 · 手机上屏，云端复核</option>
+                <option value="system">系统离线听写</option>
+              </select>
+            </label>
+            <p class="config-hint" id="phone-speech-hint"></p>
+            <div id="phone-speech-remember-option" hidden>
+              <div class="setting-toggles">
+                <label><input id="phone-speech-remember" type="checkbox" aria-describedby="phone-speech-remember-hint">记住这台配对电脑的本地语音复核授权</label>
+              </div>
+              <p class="config-hint" id="phone-speech-remember-hint">仅限当前配对电脑。下次录音时确认，取消勾选即可撤销。云端增强仍需单独授权。</p>
+            </div>
+            <label>手机流式模型
+              <select id="phone-speech-model">
+                <option value="auto">自动选择已下载的模型</option>
+                <option value="morai-lite">MORAI Lite · 手机离线（实验）</option>
+                <option value="xasr480">X-ASR 480 ms · 中英混合和标点</option>
+                <option value="xasr160">X-ASR 160 ms · 低延迟</option>
+                <option value="zipformer">Zipformer · 较轻量</option>
+                <option value="paraformer">Paraformer · 中英混说</option>
+              </select>
+            </label>
+            <div id="phone-speech-speaker-option" hidden>
+              <div class="setting-toggles">
+                <label><input id="phone-speech-speaker" type="checkbox" aria-describedby="phone-speech-speaker-hint">提示可能的说话人变化（实验）</label>
+                <label id="phone-speech-filter-option" hidden><input id="phone-speech-filter" type="checkbox" aria-describedby="phone-speech-speaker-hint">主讲人过滤（实验）</label>
+              </div>
+              <p class="config-hint" id="phone-speech-speaker-hint">需安装 CAM++。默认只提示音色变化。开启「主讲人过滤」并选择「强近讲」后，请先开口说话。手机会在听写中补充你的声音参考，并复查视频插话和停顿后的短句。多人同时说话仍可能混入。结束后可恢复原文。声纹只在手机内存中比对，结束即清除。录音仍按所选方式传输。</p>
+            </div>
+            <div id="phone-speech-sample" hidden>
+              <h4>测试录音与复听</h4>
+              <label class="config-check"><input type="checkbox" id="phone-speech-sample-auto" aria-describedby="phone-speech-sample-hint">自动保存最近一次录音到这台配对电脑</label>
+              <p class="config-hint" id="phone-speech-sample-hint">开启后，每次手动开始的高精度听写都会在结束时上传降噪前录音（含背景声，最多 5 分钟）、识别稿和语音统计。电脑会在本地复听，加密保留最近一份，24 小时后清理。请避开私人谈话。关闭开关可停止后续保存，已保存的录音可单独删除。</p>
+              <div class="config-actions">
+                <button id="phone-speech-sample-arm" type="button" class="action-button" aria-describedby="phone-speech-sample-hint">仅保存下一次测试录音</button>
+                <button id="phone-speech-sample-report" type="button" class="action-button" hidden>查看复听报告</button>
+                <button id="phone-speech-sample-remove" type="button" class="action-button" hidden>删除电脑上的测试录音</button>
+              </div>
+              <p id="phone-speech-sample-status" class="config-hint" role="status"></p>
+            </div>
+            <details id="phone-speech-packs">
+              <summary>管理引擎和模型</summary>
+              <p class="config-hint">手机识别需要离线语音引擎和一个流式模型，建议连接 Wi-Fi 下载。均衡模式可加装 SenseVoice，标点和语音检测模型可选。配对电脑识别和系统听写无需下载。</p>
+              <div id="phone-speech-list"></div>
+              <progress id="phone-speech-progress" hidden></progress>
+            </details>
+            <p id="phone-speech-status" role="status"></p>
+          </div>
+          <div class="config-actions">
+            <button id="config-speech-stats" type="button" class="action-button">查看语音统计</button>
+          </div>
+          <p class="config-hint" id="speech-timing" hidden></p>
           <div id="config-thread" hidden>
             <h3>当前会话</h3><p id="config-thread-title"></p>
             <div class="config-actions"><button id="config-model" type="button" class="action-button">模型、强度与速度</button>
@@ -582,6 +653,10 @@
               <button id="config-copy-thread" type="button" class="action-button">复制会话链接</button></div>
             <p id="config-thread-status" role="status"></p>
           </div>
+        </section>
+        <section id="config-more-quick" class="config-panel" hidden>
+          <h2>更多常用设置</h2>
+          <p>点按设置旁的锁图标可防止误触，再次点按即可解锁。</p>
         </section>
         <section id="config-project" class="config-panel">
           <h2>项目与订阅</h2>
@@ -731,6 +806,22 @@
             <pre id="config-account-login-output" class="account-login-output" hidden></pre>
           </div>
           <p id="config-accounts-status" role="status"></p>
+          <form id="config-codex-pool" class="account-group codex-pool" hidden>
+            <div class="account-group-head">
+              <label class="config-check"><input id="pool-enabled" type="checkbox">Codex 多账号聚合</label>
+              <span id="pool-state" class="account-pill"></span>
+            </div>
+            <p class="config-hint">单独增加「Codex · 聚合」入口，原账号仍可独立使用。关闭聚合会保留会话历史。</p>
+            <div id="pool-options" hidden>
+              <p class="config-hint">按顺序选择至少两个已登录账号。首选账号额度用完后，系统会在原会话核对记录，再用下一个账号继续。</p>
+              <div id="pool-members"></div>
+              <p class="config-hint">仅选择允许共享项目和完整对话的账号。切换会把上下文和工具结果发送给接手账号，并使用其额度。API Key 可能单独计费。</p>
+            </div>
+            <div class="pool-footer">
+              <button class="action-button primary" id="pool-save" type="submit">保存聚合设置</button>
+              <span id="pool-status" role="status"></span>
+            </div>
+          </form>
           <div id="config-accounts-list" class="account-groups"></div>
           <details class="config-guide">
             <summary>多账号隔离说明</summary>
@@ -749,8 +840,13 @@
               <button id="config-mcp-add-open" class="action-button primary" type="button">新增 MCP</button>
             </div>
           </div>
-          <p>统一维护 <strong>Codex</strong>、<strong>Antigravity</strong> 与 <strong>Kimi Code</strong> 的 MCP 服务器配置。点击各端状态标签可一键启用、停用或跨端同步（自动保留现有密钥与 Token，并同步到 Kimi / Codex 副账号）。</p>
+          <label class="mcp-scope">配置范围
+            <select id="config-mcp-scope"><option value="">全局配置</option></select>
+          </label>
+          <p id="config-mcp-hint" class="config-hint"></p>
           <div id="config-mcp-clients" class="mcp-client-strip"></div>
+          <div id="config-mcp-projects"></div>
+          <div id="config-mcp-action" class="mcp-editor" hidden></div>
           <form id="config-mcp-form" class="mcp-editor" hidden>
             <div class="mcp-editor-head">
               <strong id="config-mcp-form-title">新增 MCP 服务器</strong>
@@ -766,6 +862,7 @@
                   <option value="stdio">本地命令（stdio）</option>
                   <option value="http">远程 HTTP（Streamable HTTP）</option>
                   <option value="sse">远程 SSE</option>
+                  <option value="inherit">沿用 Kimi 全局连接</option>
                 </select>
               </label>
             </div>
@@ -776,7 +873,7 @@
               <label>启动参数（args，每行一个参数）
                 <textarea id="config-mcp-args" rows="3" spellcheck="false" placeholder="mcp&#10;--port&#10;3000"></textarea>
               </label>
-              <label>环境变量（env，每行 KEY=VALUE；已有密钥留空原占位行将自动保留）
+              <label>环境变量（每行 KEY=VALUE，保留占位行可沿用原密钥）
                 <textarea id="config-mcp-env" rows="3" spellcheck="false" placeholder="API_KEY=your_value"></textarea>
               </label>
             </div>
@@ -788,22 +885,22 @@
                 <textarea id="config-mcp-headers" rows="3" spellcheck="false" placeholder="Authorization: Bearer ..."></textarea>
               </label>
             </div>
-            <div class="config-fields">
+            <div id="config-mcp-timeouts" class="config-fields">
               <label>启动超时（秒，可选）
-                <input id="config-mcp-startup-timeout" type="number" min="5" max="3600" placeholder="如 120">
+                <input id="config-mcp-startup-timeout" type="number" min="0.001" step="any" placeholder="如 120">
               </label>
               <label>工具超时（秒，可选）
-                <input id="config-mcp-tool-timeout" type="number" min="5" max="3600" placeholder="如 120">
+                <input id="config-mcp-tool-timeout" type="number" min="0.001" step="any" placeholder="如 120">
               </label>
             </div>
-            <div class="mcp-client-checks">
-              <span>同步并启用到：</span>
+            <div id="config-mcp-targets" class="mcp-client-checks">
+              <span>添加到</span>
               <label><input id="config-mcp-client-codex" type="checkbox" checked>Codex</label>
               <label><input id="config-mcp-client-antigravity" type="checkbox" checked>Antigravity</label>
               <label><input id="config-mcp-client-kimi" type="checkbox" checked>Kimi Code</label>
             </div>
             <div class="config-actions">
-              <button id="config-mcp-save" class="action-button primary" type="submit">保存并同步</button>
+              <button id="config-mcp-save" class="action-button primary" type="submit">保存</button>
             </div>
           </form>
           <p id="config-mcp-status" role="status"></p>
@@ -978,6 +1075,63 @@
               </select>
             </label>
 
+            <div id="config-speech-privacy" class="config-subpanel">
+              <label class="config-speech-toggle">
+                <input id="config-speech-private" type="checkbox" checked>
+                <span>纯本地处理（录音和草稿只在手机与配对电脑间处理）</span>
+              </label>
+              <label>预览精修方式
+                <select id="config-speech-refine">
+                  <option value="off">仅整理文字（默认）</option>
+                  <option value="sensevoice">本地 SenseVoice 再识别</option>
+                  <option value="qwen3">本地 Qwen3-ASR 0.6B 高精度再识别</option>
+                  <option value="qwen-gpu">本机 Qwen3-ASR 1.7B · NVIDIA GPU 优先</option>
+                  <option value="aliyun">阿里云 · Qwen Audio 3.1 输入法复核</option>
+                  <option value="doubao">豆包 · 流式语音 2.0 复核</option>
+                  <option value="tencent">腾讯云 · 混元 ASR 3.0 复核</option>
+                  <option value="cloud">允许将完整录音上传云端再识别</option>
+                </select>
+              </label>
+              <p id="config-speech-gpu" class="config-hint" hidden></p>
+              <div id="config-speech-vendors" hidden>
+                <p class="config-hint">密钥仅保存在配对电脑。留空沿用已保存的凭据。删除凭据后请选择其他精修方式再保存。</p>
+                <fieldset data-vendor="aliyun" hidden>
+                  <legend>阿里云百炼 · 北京</legend>
+                  <label>业务空间 ID<input data-field="workspace" autocomplete="off"></label>
+                  <label>API Key<input type="password" data-field="key" autocomplete="new-password"></label>
+                </fieldset>
+                <fieldset data-vendor="doubao" hidden>
+                  <legend>火山引擎 · 新版控制台小时版</legend>
+                  <label>API Key<input type="password" data-field="key" autocomplete="new-password"></label>
+                </fieldset>
+                <fieldset data-vendor="tencent" hidden>
+                  <legend>腾讯云 · 混元 ASR</legend>
+                  <label>AppID<input data-field="appId" inputmode="numeric" autocomplete="off"></label>
+                  <label>SecretId<input type="password" data-field="secretId" autocomplete="new-password"></label>
+                  <label>SecretKey<input type="password" data-field="key" autocomplete="new-password"></label>
+                </fieldset>
+              </div>
+              <div id="config-speech-vendor-keys" hidden></div>
+              <p id="config-speech-policy" class="config-hint" aria-live="polite"></p>
+              <div id="config-speech-refiner" hidden>
+                <p class="config-hint">在快捷设置的「语音上屏」选择「预览精修」。说完一句停约 1.6 秒，电脑会自动精修上一段。可以继续说下一句，无需等纠错完成。SenseVoice 更快，Qwen3-ASR 支持项目热词。</p>
+                <div class="config-actions">
+                  <button type="button" class="action-button" id="config-speech-refine-install">下载 SenseVoice（约 239 MB）</button>
+                  <button type="button" class="action-button" id="config-speech-refine-delete" hidden>删除 SenseVoice</button>
+                  <button type="button" class="action-button" id="config-speech-qwen3-install">下载 Qwen3-ASR（约 987 MB）</button>
+                  <button type="button" class="action-button" id="config-speech-qwen3-delete" hidden>删除 Qwen3-ASR</button>
+                </div>
+                <label class="config-speech-toggle">
+                  <input id="config-speech-neural-vad" type="checkbox">
+                  <span>用 Silero 过滤非语音噪声，保留开头的轻声</span>
+                </label>
+                <div class="config-actions">
+                  <button type="button" class="action-button" id="config-speech-silero-install">下载 Silero（约 644 KB）</button>
+                  <button type="button" class="action-button" id="config-speech-silero-delete" hidden>删除 Silero</button>
+                </div>
+              </div>
+            </div>
+
             <div id="config-speech-local-box" class="config-subpanel">
               <div class="config-title">
                 <h3>本地流式模型一键部署</h3>
@@ -1015,7 +1169,12 @@
                 </label>
                 <label class="config-speech-toggle">
                   <input id="config-speech-auto-format" type="checkbox" checked>
-                  <span>自动排版与分段（中英文/数字留白、全角标点规范、条理序号与长停顿自动换行）</span>
+                  <span>自动排版与分段（按停顿、分点和话题转换换行，整理标点和中英文间距）</span>
+                </label>
+                <p class="config-hint">本地流式听写时，说完一句停约 1.6 秒再继续，即可另起一段。连续口述也会在长段落的句末自动换行。</p>
+                <label class="config-speech-toggle">
+                  <input id="config-speech-numbers" type="checkbox" checked>
+                  <span>将口述的端口、版本号、百分比和 IP 地址转为数字</span>
                 </label>
                 <label>自定义错词纠错表（可选，每行一条 <code>错词=正确词</code>）
                   <textarea id="config-speech-replacements" rows="3" maxlength="4000" spellcheck="false" placeholder="例如：&#10;反重力=Antigravity&#10;白板=排版&#10;扣得克斯=Codex"></textarea>
@@ -1086,15 +1245,35 @@
               </details>
             </div>
 
+            <div class="config-subpanel">
+              <div class="config-title"><h3>项目词库</h3></div>
+              <p class="config-hint">以下选项在此设备上即时保存。</p>
+              <label class="config-speech-toggle"><input id="speech-use-context" type="checkbox" checked><span>参考项目名和最近对话中的技术词</span></label>
+              <label class="config-speech-toggle"><input id="speech-use-bias" type="checkbox"><span>让配对电脑在本地识别时参考项目热词</span></label>
+              <p class="config-hint">开启后，向配对电脑提供最多 24 个技术词，并参考当前项目的依赖名和源码文件名。Zipformer 和 Qwen3-ASR 在识别时使用热词，Paraformer 在转写后纠词。</p>
+              <label class="config-speech-toggle"><input id="speech-use-learning" type="checkbox"><span>重复修改同一个词后，提示加入项目词库</span></label>
+              <p class="config-hint">同一项目两次听写改了同一个短词，就会提示记住。确认后才加入词库。此浏览器最多保留 64 条修改摘要，30 天后失效，关闭学习会清除摘要。已保存的词条仍可使用。</p>
+              <details id="speech-dictionary">
+                <summary>管理当前项目词条</summary>
+                <div class="speech-dictionary-editor">
+                  <label>识别成<input id="speech-dictionary-from" maxlength="24" autocomplete="off" placeholder="例如 web soccle"></label>
+                  <label>改为<input id="speech-dictionary-to" maxlength="24" autocomplete="off" placeholder="例如 WebSocket"></label>
+                  <button type="button" class="action-button" id="speech-dictionary-save">保存词条</button>
+                </div>
+                <p class="config-hint" id="speech-dictionary-status" role="status"></p>
+                <div id="speech-dictionary-list"></div>
+              </details>
+              <div class="config-actions"><button id="speech-forget" type="button" class="action-button">清空此设备项目词库</button></div>
+            </div>
             <div id="config-speech-polish-box" class="config-subpanel">
               <div class="config-title">
                 <h3>AI 上下文智能纠错与排版（LLM）</h3>
                 <span id="config-speech-polish-badge" class="config-badge">未启用</span>
               </div>
-              <p class="config-hint">语音结束时自动结合上下文推理修复同音错别字（如「不点符号」→「标点符号」）、补全截断短句、修正断句与分段排版；同时在输入栏显示「✨ 一键整理」按钮。推荐使用智谱免费 GLM-4-Flash、本机 Ollama 或其他 OpenAI 兼容模型。</p>
+              <p class="config-hint">语音结束时自动结合上下文推理修复同音错别字（如「不点符号」→「标点符号」）、修正断句与分段排版；同时在输入栏显示「✨ 一键整理」按钮。推荐使用智谱免费 GLM-4-Flash、本机 Ollama 或其他 OpenAI 兼容模型。</p>
               <label class="config-speech-toggle">
                 <input id="config-speech-polish-enabled" type="checkbox">
-                <span>启用 AI 上下文纠错与排版（语音结束自动润色）</span>
+                <span>启用 AI 文字纠错（会将草稿发送到下方接口，纯本地仅可用本机地址）</span>
               </label>
               <div id="config-speech-polish-fields">
                 <div id="config-speech-polish-presets" class="config-presets" role="group" aria-label="AI 纠错模型预设"></div>

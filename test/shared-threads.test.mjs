@@ -54,6 +54,37 @@ for (const shared of [true, false]) {
   });
 }
 
+test('新会话恢复后仅首轮沿用创建时的模型与推理强度，已有历史或用户修改优先', async t => {
+  const starts = [];
+  const manager = createManagedThreads(work => work(async (method, params) => {
+    const id = params.threadId;
+    if (method === 'thread/resume') return { thread: { id }, model: 'client-default', reasoningEffort: 'low' };
+    if (method === 'thread/turns/list') return { data: id === 'existing' ? [{ id: 'earlier', status: 'completed', items: [] }] : [] };
+    if (method === 'turn/start') {
+      starts.push([id, params.model, params.effort]);
+      return { turn: { id: 'turn', status: 'completed' } };
+    }
+  }, () => {}, new Promise(() => {})), () => {}, () => true);
+  t.after(() => manager.close());
+  for (const id of ['new', 'existing', 'edited', 'other']) {
+    if (id !== 'other') manager.rememberInitialModel(id, { model: 'gpt-test', effort: 'high' });
+    await manager.resume(id);
+    if (id === 'new') {
+      assert.equal(threadSettings(manager.state(id)).model, 'gpt-test');
+      assert.equal(threadSettings(manager.state(id)).effort, 'high');
+      await manager.release(id);
+      await manager.resume(id);
+    }
+    if (id === 'edited') await manager.updateSettings(id, { model: 'different' });
+    await manager.send(id, 'hello', [], []);
+    if (id === 'new') await manager.send(id, 'again', [], []);
+  }
+  assert.deepEqual(starts, [
+    ['new', 'gpt-test', 'high'], ['new', undefined, undefined],
+    ['existing', undefined, undefined], ['edited', undefined, undefined], ['other', undefined, undefined]
+  ]);
+});
+
 test('shared threads replay pending approvals and show the result confirmed by Codex', async () => {
   const id = 'same-thread';
   const turnId = 'desktop-turn';

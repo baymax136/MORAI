@@ -12,14 +12,14 @@ export function launcherModes(platform = process.platform) {
   if (!['win32', 'darwin'].includes(platform)) return [];
   return [
     {
-      id: 'cdp-guard', label: 'CDP 守护（推荐）', description: '默认推荐 · 完整功能与自动守护',
-      detail: '具备 CDP 的全部桌面同步能力，并在服务异常退出后自动拉起，源码或依赖更新后自动重启，适合日常和长期运行。',
-      drawback: '需要桌面以 CDP 方式启动；首次开启或桌面未启用 CDP 时需要重启 Codex。'
+      id: 'cdp-guard', label: 'CDP 守护（推荐）', description: '只接入已选引擎，服务异常退出后自动重启',
+      detail: '保留 CDP 模式的桌面同步能力。服务异常退出、源码或依赖更新后会自动重启 MORAI，适合需要长期保持手机连接的电脑。',
+      drawback: '使用桌面同步的引擎需要启用 CDP，首次连接可能需要重启对应应用。'
     },
     {
-      id: 'cdp', label: 'CDP 模式', description: '直接连接桌面 Codex',
-      detail: '通过本机 CDP 调试连接直接同步 Codex 桌面，会话、审批、模型和远程画面能力完整。',
-      drawback: '没有进程守护；MORAI 异常退出或文件更新后需要手动重启。'
+      id: 'cdp', label: 'CDP 模式', description: '接入已选引擎，手动管理服务',
+      detail: '通过本机连接同步已选的桌面应用，可用功能取决于各引擎的适配情况。适合临时连接或需要自行控制服务重启的场景。',
+      drawback: 'MORAI 异常退出或文件更新后需要手动重启。'
     },
     {
       id: 'shared', label: '共享模式', description: '桌面与手机共享 App Server',

@@ -58,6 +58,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onResume() {
         super.onResume();
+        if (getBridge() != null) TaskNotificationBridge.foreground(getBridge().getWebView());
         if (speech != null) speech.resume();
         if (petSource != null) petSource.resume();
         if (updates != null) updates.check(false);
@@ -72,6 +73,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        if (getBridge() != null) TaskMessageService.unwatch(getBridge().getWebView());
         if (updates != null) updates.close();
         if (speech != null) speech.pause();
         if (fileSaver != null) fileSaver.close();

@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { once } from 'node:events';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createServer } from 'node:http';
+import { spawn } from 'node:child_process';
+import { setTimeout as pause } from 'node:timers/promises';
+import { chromium } from 'playwright-core';
+import { enabledEngines, engineCatalog, launcherModeFor, providersForEngines, validateEngines } from '../lib/engine-selection.mjs';
+import { launcherModes } from '../desktop/launcher-utils.mjs';
+
+test('桌面仅注册明确勾选的引擎，保留账号及顺序', () => {
+  assert.deepEqual(enabledEngines({}), []);
+  assert.deepEqual(enabledEngines({ MORAI_ENABLED_ENGINES: '' }), []);
+  for (const ids of [null, 'codex', ['unknown'], ['codex', 'codex']]) assert.throws(() => validateEngines(ids));
+  const engines = enabledEngines({ MORAI_ENABLED_ENGINES: 'workbuddy,kimi' });
+  const providers = [{id:'codex'}, {id:'kimi'}, {id:'workbuddy'}, {id:'second', client:'kimi'}];
+  assert.deepEqual(providersForEngines([], providers), []);
+  assert.deepEqual(providersForEngines(engines, providers).map(item => item.id), ['workbuddy','kimi','second']);
+  assert.equal(launcherModeFor(engines, 'shared'), 'cdp-guard');
+  assert.equal(launcherModeFor(['codex'], 'shared'), 'shared');
+});
+
+test('独立空选服务仍能配对，不能读取未允许引擎的会话或额度', {
+  skip: !['win32','darwin'].includes(process.platform), timeout: 30000
+}, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'morai-empty-host-'));
+  const socket = createServer().listen(0, '127.0.0.1');
+  await once(socket, 'listening');
+  const origin = 'http://127.0.0.1:' + socket.address().port;
+  await new Promise(resolve => socket.close(resolve));
+  const child = spawn(process.execPath, ['server.mjs', '--host', '127.0.0.1', '--port', new URL(origin).port,
+    '--codex-home', join(dir, 'empty'), '--kimi-home', join(dir, 'kimi'), '--antigravity-home', join(dir, 'agy')], {
+    cwd: new URL('../', import.meta.url), windowsHide: true, stdio: ['ignore','ignore','pipe'],
+    env: { ...process.env, MORAI_DATA_DIR: dir, MORAI_ENABLED_ENGINES: '', MORAI_CDP_RECOVERY: '1',
+      MORAI_CODEX_BIN: join(dir, 'nonexistent'), MORAI_LAUNCHER_SETTINGS_FILE: join(dir, 'launcher.json') }
+  });
+  const finished = once(child, 'exit');
+  t.after(async () => {
+    child.kill();
+    await finished;
+    await rm(dir, { recursive: true, force: true, maxRetries: 3 });
+  });
+  let errors = '';
+  child.stderr.on('data', chunk => { errors += chunk; });
+  let ready;
+  for (let n = 0; n < 150 && child.exitCode == null; n++) {
+    ready = await fetch(origin + '/api/machine').catch(() => null);
+    if (ready) break;
+    await pause(100);
+  }
+  assert.equal(ready?.status, 401, errors);
+  const {code} = JSON.parse(await readFile(join(dir, 'pairing.json')));
+  const paired = await fetch(origin + '/api/pair', { method:'POST', headers: { origin, 'content-type':'application/json' },
+    body: JSON.stringify({code}) });
+  assert.equal(paired.status, 200);
+  const cookie = paired.headers.get('set-cookie').split(';')[0];
+  const request = path => fetch(origin + path, { headers:{ origin, cookie } });
+  const machine = await (await request('/api/machine')).json();
+  assert.deepEqual(machine.agents, []);
+  assert.deepEqual(machine.allowedEngines, []);
+  assert.deepEqual(machine.capabilities.desktopRecovery || [], []);
+  assert.deepEqual((await (await request('/api/threads')).json()).threads, []);
+  assert.deepEqual((await (await request('/api/quotas')).json()).quotas, {});
+  assert.equal((await request('/api/rate-limits')).status, 403);
+  assert.equal((await request('/api/agents/workbuddy/threads')).status, 404);
+  assert.equal((await request('/preview-zoom.js')).status, 200);
+});
+
+const chrome = [chromium.executablePath(), 'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/chromium',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(existsSync);
+
+async function launcherFixture(t) {
+  const server = createServer(async (req, res) => {
+    const path = new URL(req.url, 'http://127.0.0.1').pathname.slice(1);
+    if (!['desktop/index.html','desktop/renderer.js','desktop/styles.css','lib/engine-selection.mjs','public/error-text.js'].includes(path)) {
+      return res.writeHead(404).end();
+    }
+    const type = path.endsWith('.html') ? 'html' : path.endsWith('.css') ? 'css' : 'javascript';
+    res.writeHead(200, { 'Content-Type':'text/' + type + '; charset=utf-8' });
+    res.end(await readFile(new URL('../' + path, import.meta.url)));
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const browser = await chromium.launch({executablePath:chrome});
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.setDefaultTimeout(5000);
+  await page.addInitScript(({modes, catalog}) => {
+    const state = {mode:'cdp-guard', modes, logs:[], engines:[], cdp:{supported:true}, server:'running'};
+    let render;
+    window.simulateState = update => render({...Object.assign(state, update)});
+    window.morai = {
+      getState: async () => state, onState: fn => {render = fn;},
+      discoverEngines: async () => catalog.map(item => ({...item, installed:item.id !== 'kimi'})),
+      selectEngines: async engines => {state.engines = engines; render({...state}); return state;}
+    };
+  }, {modes:launcherModes('win32'),catalog:engineCatalog});
+  await page.goto('http://127.0.0.1:' + server.address().port + '/desktop/index.html');
+  assert.deepEqual(errors, []);
+  return { page, errors };
+}
+
+test('macOS 启动权限提示支持拒绝、打开对应设置和重新检查，不阻塞引擎选择', {skip: !chrome}, async t => {
+  const { page, errors } = await launcherFixture(t);
+  assert.ok(await page.locator('#mac-access').isHidden());
+  await page.evaluate(() => {
+    window.opened = [];
+    window.morai.openMacSettings = async section => { window.opened.push(section); };
+    window.morai.checkMacAccess = async () => window.simulateState({
+      macAccess: {desktop:'available', documents:'available', downloads:'available', network:'available'}
+    });
+    window.simulateState({checkingMacAccess: 'desktop'});
+  });
+  assert.match(await page.innerText('#mac-access-summary'), /桌面/);
+  assert.ok(await page.isDisabled('#mac-access-check'));
+  await page.evaluate(() => window.simulateState({checkingMacAccess:false,
+    macAccess: {desktop:'denied', documents:'available', downloads:'available', network:'offline'}}));
+  assert.ok(await page.isVisible('#mac-access-list'));
+  assert.match(await page.innerText('#mac-access-list'), /桌面 · 访问受限/);
+  assert.match(await page.innerText('#mac-access-list'), /未连接局域网/);
+  await page.click('#mac-access-files');
+  await page.click('#mac-access-network');
+  assert.deepEqual(await page.evaluate(() => window.opened), ['files', 'network']);
+  await page.click('#mac-access-check');
+  assert.match(await page.innerText('#mac-access-summary'), /均可访问/);
+  assert.ok(await page.isHidden('#mac-access-list'));
+  assert.ok(await page.isEnabled('#engine-picker'));
+  assert.deepEqual(errors, []);
+});
+
+test('启动器自动发现不自动添加，保存后只展示所选引擎', {skip: !chrome}, async t => {
+  const { page, errors } = await launcherFixture(t);
+  assert.equal(await page.locator('#engine-list article:visible').count(), 0);
+  await page.click('#engine-picker');
+  assert.equal(await page.locator('#engine-dialog input:checked').count(), 0);
+  assert.equal(await page.getByRole('checkbox',{name:'Kimi Code'}).isDisabled(), true);
+  await page.getByRole('checkbox',{name:'WorkBuddy'}).check();
+  await page.getByRole('checkbox',{name:'豆包'}).check();
+  await page.click('#engine-scan');
+  assert.equal(await page.locator('#engine-dialog input:checked').count(), 2);
+  assert.match(await page.textContent('#engine-save'), /重启/);
+  await page.click('#engine-save');
+  await page.locator('#workbuddy-panel').waitFor();
+  assert.equal(await page.locator('#engine-list article:visible').count(), 2);
+  await page.click('#engine-picker');
+  await page.getByRole('checkbox',{name:'WorkBuddy'}).uncheck();
+  await page.getByRole('checkbox',{name:'豆包'}).uncheck();
+  await page.click('#engine-save');
+  await page.locator('#engine-empty').waitFor();
+  assert.equal(await page.locator('#engine-list article:visible').count(), 0);
+  assert.deepEqual(errors, []);
+});

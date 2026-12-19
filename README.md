@@ -139,7 +139,7 @@ npm ci
 npm run desktop
 ```
 
-也可以直接双击根目录脚本：Windows 用 `启动 MORAI CDP 守护模式.cmd`，macOS 用 `启动 MORAI CDP 守护模式.command`。
+内测版首次启动后，在电脑端「选择引擎」勾选允许接入的应用，配对后再到手机或网页的「管理客户端」选择要显示的账号。两边首次都留空。通过命令行或根目录启动脚本运行时，请先设置环境变量 `MORAI_ENABLED_ENGINES`，详见[使用指南](docs/使用指南.md)。
 
 自行打包桌面版：
 

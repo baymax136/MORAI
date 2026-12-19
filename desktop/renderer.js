@@ -1,4 +1,5 @@
 import { localizeError, localizeErrorMessage } from '../public/error-text.js';
+import { engineCatalog, launcherModeFor } from '../lib/engine-selection.mjs';
 
 const $ = id => document.getElementById(id);
 const elements = Object.fromEntries([
@@ -39,6 +40,155 @@ function setText(el, value) {
   if (el.textContent !== nextText) el.textContent = nextText;
 }
 
+function textNode(tag, value, className = '') {
+  const el = document.createElement(tag);
+  el.className = className;
+  el.textContent = value;
+  return el;
+}
+
+function chatPanel(entry) {
+  const row = textNode('article', '', 'client-row');
+  row.id = entry.id + '-panel';
+  const main = textNode('div', '', 'client-main');
+  const copy = textNode('div', '', 'client-copy');
+  const head = textNode('div', '', 'client-head');
+  head.append(textNode('h3', entry.label), textNode('span', '', 'badge'));
+  copy.append(head, textNode('p', '', 'client-status'), textNode('p', '内测 · ' + entry.detail, 'client-hint'));
+  main.append(textNode('div', entry.label[0], 'client-icon client-icon-chat'), copy);
+  const actions = textNode('div', '', 'client-actions');
+  const connect = textNode('button', '启动并接入', 'secondary btn-sm');
+  connect.type = 'button';
+  connect.onclick = () => void run(() => window.morai.connectEngine(entry.id));
+  actions.append(connect);
+  row.append(main, actions);
+  $('engine-list').append(row);
+  return row;
+}
+
+function renderEngines(next) {
+  const ids = next.engines || [];
+  $('engine-count').textContent = ids.length ? '已允许 ' + ids.length + ' 个引擎' : '尚未允许任何引擎';
+  $('engine-empty').hidden = ids.length > 0;
+  $('engine-picker').disabled = busy || ['starting', 'stopping'].includes(next.server);
+  for (const entry of engineCatalog) {
+    let panel = $(entry.id + '-panel');
+    if (!ids.includes(entry.id)) {
+      if (panel) panel.hidden = true;
+      continue;
+    }
+    panel ||= chatPanel(entry);
+    panel.hidden = false;
+    panel.style.order = ids.indexOf(entry.id);
+    if (!entry.preview) continue;
+    const status = next.chats?.[entry.id];
+    const badge = panel.querySelector('.badge');
+    badge.dataset.active = String(Boolean(status?.cdp));
+    setText(badge, !status ? '检测中' : !status.installed ? '未检测到' :
+      status.multiple ? '多个进程' : status.cdp ? 'CDP 已连接' : status.running ? '未开启 CDP' : '桌面未运行');
+    setText(panel.querySelector('.client-status'), status?.cdp ? '桌面 PID ' + status.pid + ' · 本机端口 ' + status.port :
+      status?.running ? '请从应用菜单或托盘完全退出后再接入。' : '接入后可在手机和网页的客户端管理中添加。');
+    const button = panel.querySelector('button');
+    button.hidden = !status?.installed || status?.cdp;
+    button.disabled = busy || status?.multiple || status?.running;
+  }
+}
+
+const engineDialog = $('engine-dialog');
+let choices;
+let scanRevision = 0;
+function updateEngineSummary() {
+  setText($('engine-total'), '已选择 ' + choices.size + ' 个');
+  const changed = JSON.stringify([...choices]) !== JSON.stringify(state.engines || []);
+  const running = state.server === 'running';
+  $('engine-save').disabled = !changed || busy;
+  setText($('engine-save'), running ? '保存并重启服务' : '保存');
+  setText($('engine-note'), running && changed ? '更改会短暂中断手机和网页连接。请先确认没有运行中的任务。' :
+    '新发现的应用不会自动加入。可随时修改选择。');
+}
+
+async function scanEngines() {
+  const revision = ++scanRevision;
+  $('engine-scan').disabled = $('engine-save').disabled = true;
+  $('engine-choices').replaceChildren();
+  setText($('engine-note'), '正在检测本机可用的引擎…');
+  try {
+    const entries = await window.morai.discoverEngines();
+    if (revision !== scanRevision || !engineDialog.open) return;
+    for (const entry of entries.sort((a, b) => Number(b.installed) - Number(a.installed))) {
+      const row = textNode('label', '', 'engine-choice');
+      const check = document.createElement('input');
+      check.type = 'checkbox';
+      check.checked = choices.has(entry.id);
+      check.disabled = !entry.installed && !check.checked;
+      check.setAttribute('aria-label', entry.label);
+      check.onchange = () => {
+        if (check.checked) choices.add(entry.id);
+        else choices.delete(entry.id);
+        updateEngineSummary();
+      };
+      const copy = textNode('span', '');
+      copy.append(textNode('strong', entry.label + (entry.preview ? ' · 内测' : '')), textNode('small', entry.detail));
+      row.append(check, copy, textNode('small', entry.installed ? '已发现' : '未检测到', entry.installed ? 'detected' : ''));
+      $('engine-choices').append(row);
+    }
+    updateEngineSummary();
+  } catch (error) {
+    setText($('engine-note'), localizeError(error, '检测失败，请重试。'));
+  } finally {
+    if (revision === scanRevision) $('engine-scan').disabled = false;
+  }
+}
+
+$('engine-picker').onclick = () => {
+  choices = new Set(state.engines || []);
+  engineDialog.showModal();
+  void scanEngines();
+};
+$('engine-scan').onclick = () => void scanEngines();
+$('engine-cancel').onclick = () => engineDialog.close();
+$('engine-save').onclick = () => {
+  const ids = [...choices];
+  engineDialog.close();
+  void run(() => window.morai.selectEngines(ids));
+};
+
+const accessNames = {desktop: '桌面', documents: '文稿', downloads: '下载', network: '本地网络'};
+const accessLabels = {
+  available: '可访问', denied: '访问受限', offline: '未连接局域网', missing: '文件夹不存在', unavailable: '未能确认'
+};
+let lastAccess;
+
+function renderMacAccess({macAccess, checkingMacAccess}) {
+  const panel = $('mac-access');
+  panel.hidden = !macAccess && !checkingMacAccess;
+  if (panel.hidden) return;
+  $('mac-access-check').disabled = Boolean(checkingMacAccess);
+  const summary = $('mac-access-summary');
+  if (checkingMacAccess) {
+    setText(summary, '正在检查「' + accessNames[checkingMacAccess] + '」权限，请留意 macOS 提示…');
+    return;
+  }
+  const pending = Object.keys(accessNames).filter(id => macAccess[id] !== 'available');
+  setText(summary, pending.length ? 'macOS 权限 · 请检查' + pending.map(id => accessNames[id]).join('、') :
+    'macOS 权限 · 文件夹和本地网络均可访问');
+  summary.classList.toggle('attention', pending.length > 0);
+  const key = JSON.stringify(macAccess);
+  if (lastAccess === key) return;
+  lastAccess = key;
+  panel.open = Boolean(pending.length);
+  $('mac-access-list').replaceChildren(...Object.entries(accessNames).map(([id, name]) => {
+    const status = macAccess[id];
+    const label = status === 'available' && id === 'network' ? '连接检查通过' : accessLabels[status] || '未能确认';
+    return textNode('span', name + ' · ' + label, status === 'available' ? 'available' : 'attention');
+  }));
+}
+
+$('mac-access-check').onclick = () => void run(() => window.morai.checkMacAccess());
+for (const section of ['files', 'network']) {
+  $('mac-access-' + section).onclick = () => void run(() => window.morai.openMacSettings(section));
+}
+
 function render(next) {
   const previousMode = state?.mode;
   state = next;
@@ -71,6 +221,8 @@ function render(next) {
     }));
   }
   if (selectedMode === undefined) selectedMode = next.mode;
+  selectedMode = launcherModeFor(next.engines || [], selectedMode);
+  for (const option of elements.mode.options) option.disabled = option.value !== launcherModeFor(next.engines || [], option.value);
   if (document.activeElement !== elements.mode && elements.mode.value !== selectedMode) elements.mode.value = selectedMode;
   const mode = next.modes.find(item => item.id === selectedMode);
   setText(elements['mode-description'], mode?.description || '');
@@ -131,6 +283,8 @@ function render(next) {
     agy.running ? `检测到 Antigravity 桌面 PID ${agy.pid}，但没有可用的 CDP 代理` : '未检测到 Antigravity 桌面进程');
   elements['restart-agy-cdp'].hidden = !agy.supported || !agy.installed;
   elements['restart-agy-cdp'].disabled = busy;
+  renderEngines(next);
+  renderMacAccess(next);
   const kimi = next.kimiState || { supported: false, desktopInstalled: false, desktopRunning: false, cliReady: false, hasData: false };
   setText(elements['kimi-badge'], kimi.cliReady ? 'ACP 已就绪' : kimi.hasData || kimi.desktopInstalled ? '本地只读' : '未安装');
   if (elements['kimi-badge'].dataset.active !== String(Boolean(kimi.cliReady))) {
@@ -160,6 +314,7 @@ async function run(action) {
     const next = await action();
     if (next) render(next);
   } catch (error) {
+    state = { ...state, error: localizeError(error, '操作失败，请稍后重试。') };
     elements.error.textContent = localizeError(error, '操作失败，请稍后重试。');
     elements.error.hidden = false;
   } finally {

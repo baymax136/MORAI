@@ -1,0 +1,42 @@
+const params = new URLSearchParams(location.hash.slice(1));
+const source = params.get('source');
+const token = params.get('token');
+const opener = window.opener;
+const info = document.getElementById('info');
+const allow = document.getElementById('allow');
+const status = document.getElementById('status');
+if (!opener || !/^https?:\/\//.test(source) || new URL(source).origin !== source || !/^[a-f0-9]{32}$/.test(token)) {
+  info.textContent = '请在源电脑的会话或工作区菜单发起复制。';
+} else {
+  info.textContent = source + ' 希望查看本机目录列表，并在你选择的位置创建会话或项目副本。仅允许你刚刚主动发起、且信任来源的复制。';
+  allow.hidden = false;
+  allow.onclick = () => {
+    allow.hidden = true;
+    status.textContent = '已连接。请回到源窗口选择目录并开始复制，完成前保持本页打开。';
+    const channel = new MessageChannel();
+    const port = channel.port1;
+    let job;
+    port.onmessage = async ({ data: { id, action, body } }) => {
+      if (action === 'close') { port.close(); window.close(); return; }
+      try {
+        if (!['targets', 'folders', 'begin', 'write', 'cancel'].includes(action) ||
+            (['write', 'cancel'].includes(action) && (!job || job !== body.id)) ||
+            (action === 'begin' && job)) throw new Error('无效的接收操作。');
+        const response = await fetch('/api/configuration/copy/' + action, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || '请先配对目标电脑。');
+        if (action === 'begin') job = result.id;
+        if (action === 'write') status.textContent = result.dest ? '已保存到 ' + result.dest : '正在接收项目…';
+        port.postMessage({ id, result });
+        if (result.dest && action === 'write' || action === 'cancel') port.close();
+      } catch (error) {
+        status.textContent = error.message;
+        port.postMessage({ id, error: error.message });
+      }
+    };
+    opener.postMessage({ type: 'morai-copy', token }, source, [channel.port2]);
+    window.focus();
+  };
+}

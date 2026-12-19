@@ -3,10 +3,10 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { launchWithCdp } from '../lib/desktop-recovery.mjs';
+import { enabledEngines } from '../lib/engine-selection.mjs';
 import { codexInstall } from '../lib/platform.mjs';
 import { desktopExecutable, desktopProcessRunning, runningAppProcess, runningDesktop } from '../lib/desktop-process.mjs';
 import { detectAntigravityInstall } from '../lib/providers/antigravity/platform.mjs';
-import { desktopChatInstall } from '../lib/providers/desktop-chat/platform.mjs';
 import { localServerArgs, portInUse } from './start-local.mjs';
 import { desktopCdpPort, verifyDesktopCdp } from './cdp-port.mjs';
 
@@ -33,8 +33,9 @@ export async function prepareCdp() {
   delete env.MORAI_SHARED_APP_SERVER_URL;
   delete env.MORAI_SHARED_APP_SERVER_TOKEN;
 
-  let antigravityEndpoint = env.MORAI_ANTIGRAVITY_CDP_ENDPOINT || '';
-  const antigravityInstall = detectAntigravityInstall();
+  const engines = enabledEngines(env);
+  let antigravityEndpoint = engines.includes('antigravity') && env.MORAI_ANTIGRAVITY_CDP_ENDPOINT || '';
+  const antigravityInstall = engines.includes('antigravity') && detectAntigravityInstall();
   if (!antigravityEndpoint && antigravityInstall) {
     const runningAgy = await runningAppProcess(antigravityInstall.desktopPath, ['Antigravity.exe']).catch(() => undefined);
     if (runningAgy && runningAgy.port >= 1 && runningAgy.port <= 65535) {
@@ -62,10 +63,9 @@ export async function prepareCdp() {
   let endpoint = '';
   let codexInfo;
   try {
-    codexInfo = codexInstall(process.env.MORAI_CODEX_ARCHIVE);
+    if (engines.includes('codex')) codexInfo = codexInstall(process.env.MORAI_CODEX_ARCHIVE);
   } catch (error) {
-    if (!antigravityEndpoint && !antigravityInstall && !desktopChatInstall('doubao') && !desktopChatInstall('workbuddy')) throw error;
-    console.warn('未检测到 Codex 桌面端，将使用其他已安装的客户端继续启动。');
+    console.warn('未检测到 Codex 桌面端，可在「选择引擎」中更改接入设置。');
   }
 
   if (codexInfo) {
@@ -80,8 +80,9 @@ export async function prepareCdp() {
           await verifyDesktopCdp(existing.port, existing, AbortSignal.timeout(5000));
           endpoint = `http://${loopback}:${existing.port}`;
           console.log(`已接入正在运行的桌面 Codex（PID ${existing.pid}，CDP 端口 ${existing.port}）。`);
-        } catch {
-          console.warn('当前 Codex 的本机 CDP 无法接入，可在「桌面端接入」中重新检查。');
+        } catch (error) {
+          console.warn(error.code?.startsWith('CDP_OWNER_') ? 'Codex 接入失败，' + error.message :
+            '当前 Codex 的本机 CDP 无法接入，可在「桌面端接入」中重新检查。');
         }
       }
     } else {

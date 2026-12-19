@@ -504,11 +504,13 @@ test('selectAutoSpeakReplies never replays history when entering idle or in-prog
     []
   );
   // Then user sends a new prompt and gets a new reply -> must speak ONLY that new reply!
-  idleTracker.userSentAt = t0 + 4000;
+  idleTracker.pendingPrompt = { text: '用户新发', baseUserIds: [] };
+  const newTurn = row('t5', 'completed', '用户新发后的回复');
+  newTurn.items.unshift({ id: 'u5', kind: 'userMessage', text: '用户新发' });
   const userNewReply = selectAutoSpeakReplies(idleTracker, {
     connection: 'live',
     active: false,
-    allRows: [...hist, row('t5', 'completed', '用户新发后的回复')],
+    allRows: [...hist, newTurn],
     now: t0 + 5000
   });
   assert.deepEqual(userNewReply.map(x => x.text), ['用户新发后的回复']);
@@ -636,6 +638,103 @@ test('selectAutoSpeakReplies never replays history when entering idle or in-prog
     }),
     []
   );
+});
+
+test('自动朗读等待本次提问，忽略发送期间补齐、换 ID 和滞后返回的旧回复', () => {
+  const tracker = createAutoSpeakTracker();
+  const read = (allRows, active = false) =>
+    selectAutoSpeakReplies(tracker, { connection: 'live', allRows, active }).map(entry => entry.text);
+  const turn = (id, prompt, reply, saved = true) => ({
+    turn: { id, saved, status: reply ? 'completed' : 'inProgress' },
+    items: [
+      { kind: 'userMessage', id: id + '-user', text: prompt },
+      ...(reply ? [{ kind: 'agentMessage', id: id + '-reply', text: reply }] : [])
+    ]
+  });
+  const old = turn('desktop', '上一问', '上次的预览', false);
+  const backfill = turn('saved', '上一问', '上次的完整回答');
+  const prompt = turn('live', '新问题', '', false);
+  const final = turn('new', '新问题', '这才是新回复');
+  assert.deepEqual(read([old]), []);
+  tracker.pendingPrompt = { text: '新问题', baseUserIds: ['desktop-user'] };
+  assert.deepEqual(read([old, turn('desktop-rebuilt', '上一问', '上次的完整回答。', false)], true), []);
+  assert.deepEqual(read([backfill, prompt], true), []);
+  assert.deepEqual(read([turn('other-id', '上一问', '上次的完整回答（已保存）')]), []);
+  assert.deepEqual(read([backfill, final]), ['这才是新回复']);
+  assert.deepEqual(read([backfill, final]), []);
+  assert.ok(!tracker.pendingPrompt);
+  assert.deepEqual(read([turn('restored', '历史提问', '丢失锚点后的历史回复')]), []);
+});
+
+test('自动朗读只处理最后一条已发送提问之后的回复，排队不提前结束朗读段落', () => {
+  const tracker = createAutoSpeakTracker();
+  const read = (...allRows) =>
+    selectAutoSpeakReplies(tracker, { connection: 'live', active: true, allRows }).map(entry => entry.text);
+  const user = (id, text) => ({ kind: 'userMessage', id, text });
+  const reply = (id, text) => ({ kind: 'agentMessage', id, text });
+  const current = {
+    turn: { id: 'current', status: 'inProgress' },
+    items: [user('q1', '第一问'), reply('a1', '原来的半句话')]
+  };
+  const queued = { turn: { id: 'queued', status: 'pending', queued: true }, items: [user('q2', '第二问')] };
+  assert.deepEqual(read(current), []);
+  assert.deepEqual(read(current, queued), []);
+  const steer = {
+    turn: current.turn,
+    items: [current.items[0], reply('a1', '之前的完整回答'), user('q2', '第二问')]
+  };
+  assert.deepEqual(read(steer), []);
+  const afterTool = { turn: current.turn, items: [...steer.items, reply('a2', '正在检查'), { kind: 'tool' }] };
+  assert.deepEqual(read(afterTool), ['正在检查']);
+  const next = {
+    turn: { id: 'next', status: 'completed' },
+    items: [user('q3', '第三问'), reply('a3', '第三问的回答')]
+  };
+  assert.deepEqual(read({ ...afterTool, items: [...afterTool.items, reply('late', '迟到的第二问回答')] }, next), ['第三问的回答']);
+});
+
+test('首条提问的回复随历史记录一次到达时仅朗读新回复，同一句回答可在新一轮再次朗读', () => {
+  const tracker = createAutoSpeakTracker();
+  const read = allRows => selectAutoSpeakReplies(tracker, { connection: 'live', allRows }).map(entry => entry.id);
+  const row = id => ({
+    turn: { id, status: 'completed', saved: true },
+    items: [
+      { kind: 'userMessage', id: 'u' + id, text: '准备好了吗' },
+      { kind: 'agentMessage', id: 'a' + id, text: '准备好了。' }
+    ]
+  });
+  assert.deepEqual(read([]), []);
+  tracker.pendingPrompt = { text: '准备好了吗', baseUserIds: [] };
+  assert.deepEqual(read([row(1), row(2)]), ['a2']);
+  tracker.pendingPrompt = { text: '准备好了吗', baseUserIds: ['u1', 'u2'] };
+  assert.deepEqual(read([row(1), row(2)]), []);
+  assert.deepEqual(read([row(1), row(2), row(3)]), ['a3']);
+  assert.deepEqual(read([row(1), row(2), row(3)]), []);
+});
+
+test('语音等待在发送中断或失败后结束，不读半截内容也不挡住后续回复', () => {
+  for (const status of ['failed', 'interrupted']) {
+    const tracker = createAutoSpeakTracker();
+    const read = (rows, active = false) => selectAutoSpeakReplies(tracker, {
+      connection: 'live', allRows: rows, active
+    }).map(entry => entry.text);
+    const aborted = {
+      turn: { id: 'aborted', saved: true, status },
+      items: [
+        { id: 'q', kind: 'userMessage', text: '失败的问题' },
+        { id: 'partial', kind: 'agentMessage', text: '未完成的回答' }
+      ]
+    };
+    assert.deepEqual(read([]), []);
+    tracker.pendingPrompt = { text: '失败的问题', baseUserIds: [] };
+    assert.deepEqual(read([aborted]), []);
+    assert.ok(!tracker.pendingPrompt);
+    const next = {
+      turn: { id: 'next', status: 'completed' },
+      items: [{ id: 'q2', kind: 'userMessage', text: '新问题' }, { id: 'a2', kind: 'agentMessage', text: '新的回复' }]
+    };
+    assert.deepEqual(read([aborted, next]), ['新的回复']);
+  }
 });
 
 test('desktop speech keeps a single media session across chunks and releases it on stop', async t => {

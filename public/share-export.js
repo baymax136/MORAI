@@ -435,6 +435,7 @@ export function openSubagentsSheet({ showSheet, api, agentBase, threadId }) {
     detail.replaceChildren();
     const backBtn = element('button', '← 返回子代理列表', 'action-button');
     backBtn.type = 'button';
+    backBtn.dataset.backButton = '';
     backBtn.addEventListener('click', () => {
       detail.hidden = true;
       list.hidden = false;

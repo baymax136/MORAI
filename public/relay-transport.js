@@ -777,6 +777,7 @@ export function installRelayStatusUi(controller) {
   const reconnect = make('button', '', '重新连接');
   const reset = make('button', '', '移回会话底部');
   const hide = make('button', '', '隐藏角标');
+  hide.id = 'morai-relay-hide';
   const unbind = make('button', 'danger', '解绑此电脑');
   actions.append(reconnect, reset, hide, unbind);
   const test = make('button', '', '测试延迟');
@@ -1149,6 +1150,7 @@ export async function initRelayTransport({ autoConnect = true, onHostChange, onT
   let ui = null;
   const autoKey = 'morai:relay:auto-select';
   let automatic = Boolean(android?.measureRelay) && readJsonStorage(autoKey, true) !== false;
+  let lastWake = 0;
   let lastProbe = 0;
   let lastSwitch = 0;
   let testing = false;
@@ -1249,6 +1251,48 @@ export async function initRelayTransport({ autoConnect = true, onHostChange, onT
     get serverInfo() { return serverInfo; },
     getActiveProfile: () => (profile ? { ...profile } : null),
     savedMachines: () => Object.values(loadProfiles()).map(({ hostId, machineName }) => ({ hostId, machineName })),
+    rememberActivityHost(host) {
+      const profiles = loadProfiles();
+      if (!Object.hasOwn(profiles, host.hostId)) saveProfile(accountHostProfile(host), { activate: false });
+    },
+    openActivity(hostId, account) {
+      const profiles = loadProfiles();
+      const saved = Object.hasOwn(profiles, hostId) && profiles[hostId];
+      const target = account ? accountHostProfile(account) : saved;
+      if (!target || target.hostId !== hostId || saved && saved.hostPublicKey !== target.hostPublicKey) {
+        throw Object.assign(new Error('请重新确认电脑身份。'), { status: 403 });
+      }
+      const connection = pairedClient(target, { enableP2p: false, connectTimeoutMs: 4000 });
+      const EventSource = createTunnelEventSourceClass(() => connection);
+      return {
+        async read(signal) {
+          const response = await connection.fetch('/api/activity', { signal });
+          if (!response.ok) throw Object.assign(new Error(), { status: response.status });
+          return response.json();
+        },
+        events: () => new EventSource('/api/activity/events'),
+        close: () => connection.close()
+      };
+    },
+    openCopy(hostId) {
+      const profiles = loadProfiles();
+      const target = Object.hasOwn(profiles, hostId) && profiles[hostId];
+      if (!target || hostId === profile?.hostId) throw new Error('请选择另一台已经配对的电脑。');
+      const connection = pairedClient(target, { enableP2p: false });
+      return {
+        async call(action, payload) {
+          if (!['targets', 'folders', 'begin', 'write', 'cancel'].includes(action)) throw new Error('无效的接收操作。');
+          const res = await connection.fetch('/api/configuration/copy/' + action, {
+            method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload), signal: AbortSignal.timeout?.(90000)
+          });
+          const result = await res.json().catch(() => null);
+          if (!res.ok || !result) throw new Error(result?.error || '请检查接收端连接和 MORAI 版本。');
+          return result;
+        },
+        close: () => connection.close()
+      };
+    },
     async applyConfiguration(hostId, document, { backup = false } = {}) {
       const profiles = loadProfiles();
       const target = Object.hasOwn(profiles, hostId) ? profiles[hostId] : null;
@@ -1310,10 +1354,10 @@ export async function initRelayTransport({ autoConnect = true, onHostChange, onT
     },
     async reconnect() {
       if (!client) return;
-      await client.connect().catch(() => {});
+      await client.resume().catch(() => {});
     },
-    async fetchOnlineHosts() {
-      return relayJsonFetch('/api/account/online-hosts', { method: 'GET' });
+    async fetchOnlineHosts(signal) {
+      return relayJsonFetch('/api/account/online-hosts', { method: 'GET', signal });
     },
     async accountLogin({ email, password }) {
       return relayJsonFetch('/api/account/login', {
@@ -1330,9 +1374,9 @@ export async function initRelayTransport({ autoConnect = true, onHostChange, onT
     async accountLogout() {
       return relayJsonFetch('/api/account/logout', { method: 'POST', body: '{}' });
     },
-    switchAccountHost(host) {
+    switchAccountHost(host, url) {
       saveProfile(accountHostProfile(host), { activate: false });
-      controller.switchSavedMachine(host.hostId);
+      controller.switchSavedMachine(host.hostId, url);
     },
     async connectAccountHost({ pairingCode = '', ...host }) {
       profile = saveProfile(accountHostProfile(host));
@@ -1397,6 +1441,7 @@ export async function initRelayTransport({ autoConnect = true, onHostChange, onT
   }
 
   function startClient(pairingCode = '') {
+    lastWake = 0;
     const previous = client;
     client = null;
     previous?.close();
@@ -1418,6 +1463,23 @@ export async function initRelayTransport({ autoConnect = true, onHostChange, onT
     client = next;
     void computeKeyFingerprint(profile.hostPublicKey).then(() => ui?.render(controller.getStatus())).catch(() => {});
   }
+
+  // Run before the app's visibility/online listeners queue requests on a stale tunnel.
+  function wakeRelay(event) {
+    if (document.hidden && event.type !== 'morai:foreground') {
+      lastWake = 0;
+      return;
+    }
+    if (!client || lastAuthError || (event.type === 'pageshow' && !event.persisted)) return;
+    const now = Date.now();
+    if (now - lastWake < 500) return;
+    lastWake = now;
+    void client.resume().catch(() => {});
+  }
+  document.addEventListener('visibilitychange', wakeRelay, true);
+  window.addEventListener('morai:foreground', wakeRelay, true);
+  window.addEventListener('online', wakeRelay, true);
+  window.addEventListener('pageshow', wakeRelay, true);
 
   ui = installRelayStatusUi(controller);
   if (android?.measureRelay) {

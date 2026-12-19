@@ -219,10 +219,13 @@ public class DirectActivity extends AppCompatActivity {
         if (path == null) return null;
         String type = switch (path) {
             case "/message.js", "/workspace-link.js", "/workspace-files.js", "/workspace-download.js", "/android-direct-download.js",
-                "/workspace-preview.js", "/workspace-html.js", "/sheet-worker.js", "/vendor/xlsx.js",
-                "/android-tts.js", "/tts-player.js", "/pet.js", "/voice.js", "/voice-focus.js", "/error-text.js" -> "text/javascript";
+                "/workspace-preview.js", "/preview-zoom.js", "/workspace-html.js", "/sheet-worker.js", "/vendor/xlsx.js",
+                "/android-tts.js", "/android-pull-refresh.js", "/quick-settings.js", "/setting-controls.js", "/tts-player.js", "/pet.js",
+                "/voice.js", "/voice-focus.js", "/voice-stream.js", "/phone-speech.js", "/speech-sample.js", "/speech-format.js", "/speech-text.js", "/speech-numbers.js", "/speech-consensus.js",
+                "/speech-arbitration.js", "/speech-intent.js", "/speech-lite.js", "/speech-lite-model.js",
+                "/speech-tools.js", "/speech-diagnostics.js", "/speech-recovery.js", "/voice-worklet.js", "/error-text.js" -> "text/javascript";
             case "/workspace-runner.html" -> "text/html";
-            case "/android-pet-visibility.css" -> "text/css";
+            case "/android-pet-visibility.css", "/android-pull-refresh.css", "/quick-settings.css" -> "text/css";
             default -> null;
         };
         if (type == null) return null;
@@ -236,6 +239,7 @@ public class DirectActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        TaskNotificationBridge.foreground(page);
         if (speech != null) speech.resume();
         if (petSource != null) petSource.resume();
     }
@@ -261,6 +265,7 @@ public class DirectActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        if (page != null) TaskMessageService.unwatch(page);
         finishMicRequest(false);
         if (speech != null) speech.pause();
         if (fileSaver != null) fileSaver.close();

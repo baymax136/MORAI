@@ -70,14 +70,13 @@ export function installTtsControls({ player, claim, locate, openList }) {
 
   list.onclick = () => openList(content => {
     const dialog = content.closest('dialog');
-    const top = element('div', '', 'tts-list-header');
-    const summary = element('span', '', 'subtext');
-    const clear = textButton('action-button');
+    const summary = element('div', '', 'subtext tts-list-summary');
+    const clear = textButton('action-button tts-clear-list');
     clear.textContent = '清空列表';
     clear.onclick = () => player.stop();
-    top.append(summary, clear);
+    dialog.querySelector('#sheet-close').before(clear);
     const rows = element('ol', '', 'tts-list');
-    content.append(top, rows);
+    content.append(summary, rows);
     function render() {
       const items = player.playlist();
       const active = player.activeId();
@@ -121,7 +120,7 @@ export function installTtsControls({ player, claim, locate, openList }) {
     render();
     rows.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
     const unsubscribe = player.subscribe(render);
-    return () => { unsubscribe(); rows.replaceChildren(); };
+    return () => { unsubscribe(); clear.remove(); rows.replaceChildren(); };
   });
   return () => list.click();
 }

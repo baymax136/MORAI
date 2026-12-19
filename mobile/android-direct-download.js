@@ -1,5 +1,10 @@
 import { downloadWorkspaceLink } from './workspace-files.js?v=resume-1';
 import './android-tts.js';
+import './android-pull-refresh.js';
+import { installQuickSettings } from './quick-settings.js';
+
+// Direct connections may still use the previous desktop's settings menu.
+installQuickSettings();
 
 async function api(path) {
   const response = await fetch(path, { cache: 'no-store' });

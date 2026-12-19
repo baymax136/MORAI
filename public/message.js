@@ -1,3 +1,4 @@
+import { zoomableImage } from './preview-zoom.js';
 import { Marked } from '/vendor/marked.js';
 import DOMPurify from '/vendor/dompurify.js';
 import { icon, iconButton, referenceIcon } from './icons.js';
@@ -306,11 +307,17 @@ function previewImage(image, name) {
       }, await response.blob());
     } catch { save.textContent = '保存失败，点此重试'; }
   });
-  dialog.append(close, save, full);
+  const controller = new AbortController();
+  dialog.append(close, save);
+  zoomableImage(dialog, full, controller.signal);
+  close.addEventListener('click', () => dialog.close());
   dialog.addEventListener('click', event => {
-    if (event.target !== full) dialog.close();
+    if (event.target === dialog) dialog.close();
   });
-  dialog.addEventListener('close', () => dialog.remove(), { once: true });
+  dialog.addEventListener('close', () => {
+    controller.abort();
+    dialog.remove();
+  }, { once: true });
   document.body.append(dialog);
   dialog.showModal();
 }
@@ -554,7 +561,7 @@ function renderUserText(container, text, replies) {
   return [rows.map(row => row.speaker ? row.speaker + '：' + row.text : row.text).join('\n'), comment].filter(Boolean).join('\n\n');
 }
 
-export function createMessage(item, loadText, threadId, tts, onPromote, onHandoff, workspace = directWorkspace(threadId)) {
+export function createMessage(item, loadText, threadId, tts, onPromote, onHandoff, workspace = directWorkspace(threadId), onCancelQueued) {
   const node = element('article', '', 'message ' + item.kind);
   const user = item.kind === 'userMessage';
   const assistant = item.kind === 'agentMessage';
@@ -576,24 +583,32 @@ export function createMessage(item, loadText, threadId, tts, onPromote, onHandof
   const promoteButton = element('button', t('引导'), 'queue-promote-btn');
   promoteButton.type = 'button';
   promoteButton.hidden = true;
+  const cancelButton = element('button', t('取消发送'), 'queue-cancel-btn');
+  cancelButton.type = 'button';
+  cancelButton.hidden = true;
   let currentItem = item;
-  let promoting = false;
-  promoteButton.addEventListener('click', async () => {
-    if (promoting || !onPromote) return;
-    promoting = true;
-    promoteButton.disabled = true;
-    promoteButton.textContent = t('正在提交…');
+  let queueBusy = false;
+  const queueButtonText = item => t(item.queueState === 'held' ? '处理手机消息' :
+    item.queueState === 'failed' || item.queueAction === 'retry' ? '重试发送' :
+      item.queueAction === 'next' ? '优先发送' : '引导');
+  async function runQueueAction(button, action, label) {
+    if (queueBusy || button.hidden || !action) return;
+    queueBusy = true;
+    promoteButton.disabled = cancelButton.disabled = true;
+    button.textContent = t(label);
     try {
-      await onPromote(currentItem);
+      await action(currentItem, threadId);
     } catch {
       // The transcript owner displays the delivery error.
     } finally {
-      promoting = false;
-      promoteButton.disabled = false;
-      promoteButton.textContent = t(currentItem.queueState === 'failed' || currentItem.queueAction === 'retry'
-        ? '重试发送' : currentItem.queueAction === 'next' ? '优先发送' : '引导');
+      queueBusy = false;
+      promoteButton.disabled = cancelButton.disabled = false;
+      promoteButton.textContent = queueButtonText(currentItem);
+      cancelButton.textContent = t('取消发送');
     }
-  });
+  }
+  promoteButton.addEventListener('click', () => runQueueAction(promoteButton, onPromote, '正在提交…'));
+  cancelButton.addEventListener('click', () => runQueueAction(cancelButton, onCancelQueued, '正在取消…'));
   const time = element('time');
   let lastText = '';
   let preview = '';
@@ -801,7 +816,7 @@ export function createMessage(item, loadText, threadId, tts, onPromote, onHandof
     } finally { more.disabled = false; }
   }
   more.addEventListener('click', () => void loadMore());
-  let speakButton, unsubscribeSpeak;
+  let speakButton, unsubscribeSpeak, unsubscribeTranslate;
   let speakId = item.id;
   let syncSpeak = () => {};
   if (translatable) {
@@ -819,7 +834,7 @@ export function createMessage(item, loadText, threadId, tts, onPromote, onHandof
         void runTranslate({ force: true });
       }
     });
-    const unsubscribeTranslate = subscribeTranslation(() => {
+    unsubscribeTranslate = subscribeTranslation(() => {
       if (!node.isConnected) {
         if (everConnected) {
           clearTimeout(autoTranslateTimer);
@@ -863,11 +878,11 @@ export function createMessage(item, loadText, threadId, tts, onPromote, onHandof
     });
     unsubscribeSpeak = tts.subscribe(() => { if (speakButton.isConnected) syncSpeak(); });
     syncSpeak();
-    metadata.append(queueStatus, promoteButton, time, translateButton, speakButton, copyButton(() => activeDisplayedText()));
+    metadata.append(queueStatus, promoteButton, cancelButton, time, translateButton, speakButton, copyButton(() => activeDisplayedText()));
   } else if (translatable) {
-    metadata.append(queueStatus, promoteButton, time, translateButton, copyButton(() => activeDisplayedText()));
+    metadata.append(queueStatus, promoteButton, cancelButton, time, translateButton, copyButton(() => activeDisplayedText()));
   } else {
-    metadata.append(queueStatus, promoteButton, time, copyButton(() => user ? userCopy : lastText));
+    metadata.append(queueStatus, promoteButton, cancelButton, time, copyButton(() => user ? userCopy : lastText));
   }
   const handoff = assistant && onHandoff && handoffButton([text, translatedBody], activeDisplayedText,
     (excerpt, hasSelection) => onHandoff({ threadId, text: excerpt, partial: !hasSelection && !more.hidden }));
@@ -877,7 +892,12 @@ export function createMessage(item, loadText, threadId, tts, onPromote, onHandof
   return {
     node,
     loadMore,
-    dispose() { unsubscribeSpeak?.(); },
+    dispose() {
+      clearTimeout(autoTranslateTimer);
+      clearTimeout(retryTimer);
+      unsubscribeTranslate?.();
+      unsubscribeSpeak?.();
+    },
     searchText: () => lastText,
     update(next) {
       currentItem = next;
@@ -910,17 +930,10 @@ export function createMessage(item, loadText, threadId, tts, onPromote, onHandof
       queueStatus.textContent = next.queueStatus || '';
       queueStatus.hidden = !next.queueStatus;
       const showPromote = Boolean(onPromote && (next.queueState === 'queued' && next.canPromote ||
-        next.queueState === 'failed' && next.localQueueId));
+        ['failed', 'held'].includes(next.queueState) && next.localQueueId));
       promoteButton.hidden = !showPromote;
-      if (showPromote && !promoting) promoteButton.textContent = t(next.queueState === 'failed' || next.queueAction === 'retry'
-        ? '重试发送' : next.queueAction === 'next' ? '优先发送' : '引导');
-      if (!showPromote) {
-        promoting = false;
-        promoteButton.disabled = false;
-        promoteButton.textContent = t('引导');
-      } else if (!promoting) {
-        promoteButton.textContent = t('引导');
-      }
+      cancelButton.hidden = !(onCancelQueued && next.queueState === 'queued' && next.canCancel);
+      if (!queueBusy) promoteButton.textContent = queueButtonText(next);
       text.hidden = !next.text && !next.html && !(next.questionReplies?.length);
       const ctxSig = JSON.stringify(next.contextBlocks ?? []);
       if (ctxSig !== lastContextBlocks) {

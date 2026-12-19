@@ -66,6 +66,16 @@
               <summary>各模式有什么区别？</summary>
               <div id="mode-guide-content" class="mode-guide-content"></div>
             </details>
+            <details id="mac-access" class="mode-guide" hidden>
+              <summary id="mac-access-summary" aria-live="polite">正在检查 macOS 权限…</summary>
+              <div id="mac-access-list"></div>
+              <p class="muted">文件夹用于工作区预览和保存更新，本地网络用于连接已配对的设备。若访问受限，请在「系统设置 → 隐私与安全性」中允许 MORAI，然后重新检查。</p>
+              <div class="mac-access-actions">
+                <button class="secondary btn-sm" id="mac-access-files" type="button">文件与文件夹设置</button>
+                <button class="secondary btn-sm" id="mac-access-network" type="button">本地网络设置</button>
+                <button class="secondary btn-sm" id="mac-access-check" type="button">重新检查</button>
+              </div>
+            </details>
             <p id="error" class="error" hidden></p>
           </section>
 
@@ -74,13 +84,17 @@
               <div class="card-header">
                 <div>
                   <h2>桌面端接入</h2>
-                  <p class="muted">本地 AI 客户端桥接与实时协议状态</p>
+                  <p id="engine-count" class="muted">尚未允许任何引擎</p>
                 </div>
-                <span class="subtle-tag">3 个引擎</span>
+                <button id="engine-picker" type="button" class="secondary btn-sm" aria-haspopup="dialog">选择引擎</button>
               </div>
 
-              <div class="client-list">
-                <article class="client-row">
+              <div class="client-list" id="engine-list">
+                <div id="engine-empty" class="engine-empty">
+                  <strong>从一款常用的 AI 应用开始</strong>
+                  <p>点击「选择引擎」自动检测本机应用。手机和网页只能添加你已允许的引擎。</p>
+                </div>
+                <article class="client-row" id="codex-panel" hidden>
                   <div class="client-main">
                     <div class="client-icon client-icon-codex" aria-hidden="true">
                       <svg viewBox="0 0 18 18"><path d="M5.5 6.2 2.8 9l2.7 2.8M12.5 6.2 15.2 9l-2.7 2.8M10.2 4.4 7.8 13.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -99,7 +113,7 @@
                   </div>
                 </article>
 
-                <article class="client-row" id="antigravity-panel">
+                <article class="client-row" id="antigravity-panel" hidden>
                   <div class="client-main">
                     <div class="client-icon client-icon-agy" aria-hidden="true">
                       <svg viewBox="0 0 18 18"><path d="M9 2.6 14.4 14.6h-2.5l-1.1-2.6H7.2l-1.1 2.6H3.6L9 2.6Zm0 3.9-1.1 3.3h2.2L9 6.5Z" fill="currentColor"/></svg>
@@ -118,7 +132,7 @@
                   </div>
                 </article>
 
-                <article class="client-row" id="kimi-panel">
+                <article class="client-row" id="kimi-panel" hidden>
                   <div class="client-main">
                     <div class="client-icon client-icon-kimi" aria-hidden="true">
                       <svg viewBox="0 0 18 18"><path d="M5 3.6v10.8M5 9.2l5.6-5.6M8.1 6.7l4.9 7.7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -197,6 +211,20 @@
     </div>
   </div>
 
+  <dialog id="engine-dialog" class="settings-dialog engine-dialog" aria-labelledby="engine-title">
+    <div class="card-header">
+      <h2 id="engine-title">选择引擎</h2>
+      <button id="engine-scan" type="button" class="secondary btn-sm">重新检测</button>
+    </div>
+    <p class="muted">勾选允许接入的应用。取消勾选会断开该引擎，不会删除会话或账号。</p>
+    <div id="engine-choices" class="engine-choices"></div>
+    <p id="engine-note" class="muted" role="status"></p>
+    <div class="engine-footer">
+      <span id="engine-total"></span>
+      <button id="engine-cancel" type="button" class="secondary">取消</button>
+      <button id="engine-save" type="button" class="primary">保存</button>
+    </div>
+  </dialog>
   <dialog id="settings-dialog" class="settings-dialog">
     <div class="settings-shell">
       <div class="settings-header">

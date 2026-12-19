@@ -58,7 +58,7 @@ test('消息文件先预览，支持 Markdown、源代码、图像、视频、�
   t.after(()=>relay.close());
   const browser=await chromium.launch({ executablePath:chrome,headless:true });
   t.after(()=>browser.close());
-  const page=await browser.newPage({viewport:{width:390,height:800}, serviceWorkers:'block'});
+  const page=await browser.newPage({viewport:{width:390,height:800}, hasTouch:true, serviceWorkers:'block'});
   page.setDefaultTimeout(6000);
   const errors=[];
   page.on('pageerror',err=>errors.push(err.message));
@@ -73,6 +73,7 @@ test('消息文件先预览，支持 Markdown、源代码、图像、视频、�
     return route.fulfill({body:Buffer.from(contents[name]),contentType:'application/octet-stream'});
   });
   await page.goto('http://127.0.0.1:'+port+'/download.html');
+  await page.addStyleTag({ url: '/app.css' });
   await page.evaluate(async names=>{
     const {downloadWorkspaceLink}=await import('/workspace-files.js');
     window.__moraiRelay={active:true};
@@ -80,7 +81,8 @@ test('消息文件先预览，支持 Markdown、源代码、图像、视频、�
     window.moraiFileSaver={postMessage(raw) {
       const data=JSON.parse(raw);
       window.saves.push(data);
-      queueMicrotask(()=>this.onmessage({data:'{}'}));
+      const result = data.action === 'finish' ? { savedId: 'local-sheet' } : {};
+      queueMicrotask(()=>this.onmessage({data:JSON.stringify(result)}));
     }};
     document.body.replaceChildren();
     for(const name of names) {
@@ -150,6 +152,14 @@ test('消息文件先预览，支持 Markdown、源代码、图像、视频、�
   assert.equal(await canvas.evaluate(c=>c.getContext('2d').getImageData(5,5,1,1).data[0]),255);
   await dialog.getByText('放大').click();
   await page.waitForFunction(()=>document.querySelector('dialog canvas')?.style.width==='150%');
+  await dialog.getByRole('button',{name:/适应宽度/}).click();
+  await dialog.getByText('缩小').click();
+  assert.equal(await canvas.evaluate(c=>c.style.width),'75%');
+  await dialog.getByRole('button',{name:/适应宽度/}).click();
+  assert.equal(await canvas.evaluate(c=>c.style.width),'100%');
+  await dialog.getByText('上一页').click();
+  await dialog.getByText('1 / 2').waitFor();
+  assert.equal(await canvas.evaluate(c=>c.getContext('2d').getImageData(5,5,1,1).data[0]),0);
   await dialog.getByText('关闭').click();
   for(const [name,text] of [['bad.pdf','无法读取此文件的内容，请下载后查看。'],
     ['word.docx','文档正文'],['slides.pptx','幻灯片'],['note.odt','开放文档'],
@@ -157,15 +167,49 @@ test('消息文件先预览，支持 Markdown、源代码、图像、视频、�
     await page.getByRole('link',{name}).click();
     if(text) await dialog.getByText(text,{exact:true}).first().waitFor();
     else await page.waitForFunction(()=>document.querySelector('dialog img')?.naturalWidth===192);
+    if(name==='pic.png'){
+      const img = dialog.locator('.preview-image-view img');
+      const initial = (await img.boundingBox()).width;
+      await dialog.getByText('放大').click();
+      assert.ok((await img.boundingBox()).width > initial);
+      await dialog.getByRole('button',{name:/适应窗口/}).click();
+      assert.equal((await img.boundingBox()).width,initial);
+      const view = dialog.locator('.preview-image-view');
+      const rect = await view.boundingBox();
+      const x=rect.x + rect.width/2, y=rect.y + rect.height/2;
+      const touch = await page.context().newCDPSession(page);
+      const gesture = (type,dx) => touch.send('Input.dispatchTouchEvent', {type, touchPoints:
+        dx ? [{id:1,x:x-dx,y},{id:2,x:x+dx,y}] : []});
+      await gesture('touchStart',30);
+      await gesture('touchMove',55);
+      await gesture('touchMove',95);
+      await gesture('touchEnd');
+      await page.waitForFunction(()=>document.querySelector('.preview-image-view img').width > 390);
+      await page.mouse.move(x,y);
+      await page.mouse.down();
+      const before = await view.evaluate(el=>el.scrollLeft);
+      await page.mouse.move(x-45,y,{steps:4});
+      await page.mouse.up();
+      assert.ok(await view.evaluate(el=>el.scrollLeft)>before);
+      await dialog.getByRole('button',{name:/适应窗口/}).click();
+      assert.equal(await view.evaluate(el=>el.scrollLeft),0);
+    }
     assert.equal(await page.evaluate(()=>window.saves.length),0);
     if(name==='list.xlsx'){
       await dialog.locator('select').selectOption({label:'备注'});
       await dialog.getByText('第二页').waitFor();
       await dialog.getByText('下载文件').click();
-      await page.waitForFunction(()=>window.saves.at(-1)?.action==='finish');
+      await dialog.getByRole('button', { name: '再次下载' }).waitFor();
       const saves=await page.evaluate(()=>window.saves.splice(0));
       assert.equal(saves[0].name,name);
+      assert.equal(saves.at(-1).action, 'finish');
       assert.deepEqual(Buffer.concat(saves.filter(s=>s.action==='write').map(s=>Buffer.from(s.bytes,'base64'))),xlsx);
+      await dialog.getByText('关闭').click();
+      await page.getByRole('link',{name}).click();
+      await dialog.getByText('茶叶', { exact: true }).waitFor();
+      await dialog.getByRole('button', { name: '再次下载' }).waitFor();
+      await dialog.getByRole('button', { name: '用其他应用打开' }).click();
+      assert.deepEqual(await page.evaluate(()=>window.saves.splice(0)), [{ action: 'view', savedId: 'local-sheet' }]);
     }
     await dialog.getByText('关闭').click();
   }
@@ -339,6 +383,127 @@ test('手机菜单可设置分事件音效，消息中的本地路径可以打�
   assert.deepEqual(errors, []);
 });
 
+test('已下载文件按电脑、会话和路径匹配，历史记录保留各自的本地副本', { skip: !chrome }, async t => {
+  const relay = createRelayServer({ accessToken: 'saved', staticDir: '', stunUrls: [], logger: { log() {} } });
+  const { port } = await relay.listen({ host: '127.0.0.1', port: 0 });
+  t.after(() => relay.close());
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 360, height: 780 }, serviceWorkers: 'block' });
+  page.setDefaultTimeout(4500);
+  await page.route('**/app.js?*', route => route.abort());
+  await page.goto('http://127.0.0.1:' + port + '/?saved-test');
+  await page.evaluate(async () => {
+    const { openWorkspaceFilesSheet, setDownloadMachine, showDownloads } = await import('/workspace-files.js');
+    const url = '/api/agents/codex-work/threads/demo/file?' + new URLSearchParams({ path: '一/结果 + 1.txt', download: '1' });
+    const row = { name: '结果 + 1.txt', url, time: 1, status: '已完成', savedId: 'old' };
+    localStorage.setItem('morai:downloads:one', JSON.stringify([
+      { ...row, status: '下载失败', savedId: null }, { ...row, savedId: 'latest' }, row
+    ]));
+    window.views = [];
+    window.moraiFileSaver = { postMessage(raw) {
+      window.views.push(JSON.parse(raw));
+      queueMicrotask(() => this.onmessage({ data: '{}' }));
+    } };
+    const showSheet = () => {
+      const dialog = document.querySelector('#sheet');
+      if (!dialog.open) dialog.showModal();
+      const content = document.querySelector('#sheet-content');
+      content.replaceChildren();
+      return content;
+    };
+    const api = async () => {
+      if (window.missing) throw new Error('找不到该文件。');
+      return { kind: 'text', text: '文件内容', size: 12, mime: 'text/plain; charset=utf-8' };
+    };
+    setDownloadMachine(() => window.host);
+    window.preview = (host = 'one', threadId = 'demo', folder = '一') => {
+      window.host = host;
+      openWorkspaceFilesSheet({ showSheet, api, agentBase: () => '/api/agents/codex-work', threadId,
+        initialPath: folder + '/' + row.name });
+    };
+    window.historySheet = () => showDownloads({ showSheet, api });
+    window.preview();
+  });
+  const button = name => page.getByRole('button', { name, exact: true });
+  await page.getByText('文件内容', { exact: true }).waitFor();
+  await button('再次下载').waitFor();
+  await button('用其他应用打开').click();
+  assert.deepEqual(await page.evaluate(() => window.views), [{ action: 'view', savedId: 'latest' }]);
+  for (const args of [['two'], ['one', 'other'], ['one', 'demo', '二']]) {
+    await page.evaluate(args => window.preview(...args), args);
+    await button('下载文件').waitFor();
+    assert.equal(await button('用其他应用打开').count(), 0);
+  }
+  await page.evaluate(() => { window.missing = true; window.historySheet(); });
+  await button('结果 + 1.txt').last().click();
+  await page.getByText('找不到该文件。').waitFor();
+  await button('用其他应用打开').click();
+  assert.deepEqual(await page.evaluate(() => window.views.at(-1)), { action: 'view', savedId: 'old' });
+  await page.locator('.workspace-preview-dialog').getByRole('button', { name: '关闭', exact: true }).click();
+  await page.evaluate(() => {
+    window.missing = false;
+    delete window.moraiFileSaver;
+    window.fetch = async () => new Response('文件内容', { headers: { 'content-length': '12' } });
+    Object.defineProperties(navigator, {
+      canShare: { value: data => data.files[0].type === 'text/plain' },
+      share: { value: async ({ files: [file] }) => { window.shared = [file.name, await file.text()]; } }
+    });
+    window.preview();
+  });
+  await page.getByText('文件内容', { exact: true }).waitFor();
+  await button('用其他应用打开').click();
+  await page.waitForFunction(() => window.shared);
+  assert.deepEqual(await page.evaluate(() => window.shared), ['结果 + 1.txt', '文件内容']);
+});
+
+test('安卓下载等待首个数据块时顶部圆环静止，未知大小的传输沿底环转动', { skip: !chrome }, async t => {
+  const relay = createRelayServer({ accessToken: 'files', staticDir: '', stunUrls: [], logger: { log() {} } });
+  const { port } = await relay.listen({ host: '127.0.0.1', port: 0 });
+  t.after(() => relay.close());
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 375, height: 780 }, serviceWorkers: 'block', reducedMotion: 'no-preference'
+  });
+  page.setDefaultTimeout(4500);
+  await page.route('**/app.js?*', route => route.abort());
+  await page.goto('http://127.0.0.1:' + port + '/?download-ring');
+  await page.evaluate(async () => {
+    const { downloadWorkspaceFile, setDownloadMachine } = await import('/workspace-files.js');
+    setDownloadMachine(() => 'demo', document.getElementById('download-activity'));
+    window.moraiFileSaver = { postMessage(raw) {
+      if (JSON.parse(raw).action === 'open') window.choose = () => this.onmessage({ data: '{}' });
+      else queueMicrotask(() => this.onmessage({ data: '{}' }));
+    } };
+    window.fetch = async () => new Response(new ReadableStream({ start(controller) { window.stream = controller; } }));
+    window.download = downloadWorkspaceFile('/api/threads/demo/file?path=a.txt&download=1', 'a.txt');
+  });
+  const ring = page.locator('#download-activity');
+  const arc = ring.locator('.usage-value');
+  assert.equal(await ring.isVisible(), true);
+  assert.equal(await arc.isHidden(), true);
+  assert.equal(await ring.evaluate(button => button.getAnimations({ subtree: true }).length), 0);
+  await page.evaluate(() => window.choose());
+  await page.waitForFunction(() => Boolean(window.stream));
+  assert.equal(await arc.isHidden(), true);
+  await page.evaluate(() => window.stream.enqueue(new Uint8Array([1, 2, 3])));
+  await arc.waitFor({ state: 'visible' });
+  assert.equal(await arc.evaluate(circle => {
+    const [animation] = circle.getAnimations();
+    animation.pause();
+    const center = new DOMPoint(18, 18);
+    const track = center.matrixTransform(circle.parentNode.querySelector('.usage-track').getCTM());
+    return [0, 0.25, 0.5, 0.75].every(fraction => {
+      animation.currentTime = animation.effect.getTiming().duration * fraction;
+      const point = center.matrixTransform(circle.getCTM());
+      return Math.hypot(point.x - track.x, point.y - track.y) < 0.01;
+    });
+  }), true);
+  await page.evaluate(() => { window.stream.close(); return window.download; });
+  assert.equal(await ring.isHidden(), true);
+});
+
 test('对话文件归集、所在目录定位、跨目录多选和下载进度', { skip: !chrome }, async t => {
   const relay = createRelayServer({ accessToken: 'files', staticDir: '', stunUrls: [], logger: { log() {} } });
   const { port } = await relay.listen({ host: '127.0.0.1', port: 0 });
@@ -353,6 +518,15 @@ test('对话文件归集、所在目录定位、跨目录多选和下载进度',
   await page.goto('http://127.0.0.1:' + port + '/?batch-test');
   await page.evaluate(async () => {
     const { openWorkspaceFilesSheet, downloadWorkspaceLink, setDownloadMachine } = await import('/workspace-files.js');
+    const history = [
+      { name: '以前的文档.pdf', time: 2, status: '已完成', savedId: 'first' },
+      { name: '以前的文档.pdf', time: 1, status: '下载失败' },
+      { name: '保留.txt', time: 0, status: '已完成', savedId: 'second' }
+    ];
+    localStorage.setItem('morai:downloads:demo', JSON.stringify(history));
+    localStorage.setItem('morai:downloads:other', '[]');
+    window.forgotten = [];
+    window.moraiDownloadHistory = { postMessage(data) { window.forgotten.push(JSON.parse(data)); } };
     setDownloadMachine(() => 'demo', document.getElementById('download-activity'));
     const entry = path => ({ relPath: path, name: path.split('/').at(-1), size: 6, exists: true });
     const api = async path => {
@@ -419,10 +593,31 @@ test('对话文件归集、所在目录定位、跨目录多选和下载进度',
     } });
   });
   await page.getByText(/下载中/).waitFor({ timeout: 3000 });
+  const records = () => page.evaluate(() => JSON.parse(localStorage.getItem('morai:downloads:demo')));
+  const clear = page.getByRole('button', { name: '清空记录' });
+  assert.equal(await page.locator('.download-history-delete').count(), 3);
+  page.once('dialog', dialog => dialog.dismiss());
+  await clear.click();
+  assert.equal((await records()).length, 4);
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button', { name:'删除记录 · 以前的文档.pdf' }).first().click();
+  assert.deepEqual((await records()).map(row => row.status), ['下载中', '下载失败', '已完成']);
+  page.once('dialog', dialog => dialog.accept());
+  await clear.click();
+  assert.deepEqual((await records()).map(row => row.status), ['下载中']);
+  assert.deepEqual(await page.evaluate(() => window.forgotten), [['first'], ['second']]);
+  assert.equal(await clear.isDisabled(), true);
+  assert.equal(await page.locator('#download-activity .usage-value').getAttribute('stroke-dasharray'), '25 100');
   const [download] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => window.pending())]);
   assert.equal(download.suggestedFilename(), '工作区文件.zip');
   await page.getByText(/已完成/).waitFor({ timeout: 3000 });
   assert.equal(await page.locator('#download-activity').isHidden(), true);
+  assert.deepEqual((await records()).map(row => row.name), ['工作区文件.zip']);
+  page.once('dialog', dialog => dialog.accept());
+  await clear.click();
+  await page.getByText('尚无下载记录。').waitFor();
+  assert.equal(await records(), null);
+  assert.equal(await page.evaluate(() => localStorage.getItem('morai:downloads:other')), '[]');
   const zip = readFileSync(await download.path());
   assert.equal(zip.readUInt32LE(zip.length - 22), 0x06054b50);
   assert.equal(zip.readUInt16LE(zip.length - 12), 2);

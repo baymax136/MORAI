@@ -1,3 +1,12 @@
+import org.apache.commons.compress.archivers.zip.ZipFile
+import org.objectweb.asm.ClassReader
+import org.objectweb.asm.ClassWriter
+import org.objectweb.asm.tree.ClassNode
+import org.objectweb.asm.tree.MethodInsnNode
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+
 apply plugin: 'com.android.application'
 
 android {
@@ -30,7 +39,117 @@ repositories {
     }
 }
 
+// Only the bindings and the index of the verified AAR go into the APK.
+def sherpaVersion = '1.13.8'
+def sherpaName = "sherpa-onnx-static-link-onnxruntime-${sherpaVersion}.aar"
+def sherpaUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v${sherpaVersion}/$sherpaName"
+def sherpaFile = new File(gradle.gradleUserHomeDir, "caches/morai/$sherpaName")
+def prepareSherpa = tasks.register('prepareSherpa') {
+    outputs.file(sherpaFile)
+    outputs.upToDateWhen { false }
+    doLast {
+        def valid = { File file ->
+            if (!file.isFile() || file.length() != 38691998L) return false
+            def hash = java.security.MessageDigest.getInstance('SHA-256')
+            file.eachByte(65536) { bytes, count -> hash.update(bytes, 0, count) }
+            hash.digest().encodeHex().toString() == 'b22c3fc1b6a45666d28892bb2f7694beeb77a8362d7ebd77c1a5431ec9435471'
+        }
+        if (valid(sherpaFile)) return
+        if (gradle.startParameter.offline) throw new GradleException("请联网构建一次以缓存 $sherpaName")
+        sherpaFile.parentFile.mkdirs()
+        def part = File.createTempFile('sherpa-', '.part', sherpaFile.parentFile)
+        try {
+            def url = new URL(sherpaUrl)
+            url.withInputStream(connectTimeout: 20000, readTimeout: 90000) { input ->
+                part.withOutputStream { out -> out << input }
+            }
+            if (!valid(part)) throw new GradleException('语音运行库校验失败')
+            java.nio.file.Files.move(part.toPath(), sherpaFile.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        } finally { part.delete() }
+    }
+}
+
+def speechJar = layout.buildDirectory.file('generated/speech/sherpa-bindings.jar')
+def speechSource = layout.buildDirectory.dir('generated/speech/java')
+def prepareSpeechBindings = tasks.register('prepareSpeechBindings') {
+    dependsOn prepareSherpa
+    inputs.file(sherpaFile)
+    inputs.property('url', sherpaUrl)
+    outputs.file(speechJar)
+    outputs.dir(speechSource)
+    doLast {
+        def source = speechSource.get().file('com/huivos/morai/SpeechArchive.java').asFile
+        source.parentFile.mkdirs()
+        new ZipFile(sherpaFile).withCloseable { aar ->
+            // The download ranges and checksums must always refer to this exact release.
+            def libraries = aar.entries.toList().findAll { it.name ==~ /jni\/[^\/]+\/[^\/]+\.so/ }
+            if (!libraries) throw new GradleException('语音运行库缺少本机代码')
+            def entries = libraries.sort { it.name }.collect { entry ->
+                if (entry.method != ZipEntry.DEFLATED || entry.dataOffset < 0)
+                    throw new GradleException("未知的语音库压缩方式 ${entry.name}")
+                def (_, abi, name) = entry.name.split('/')
+                def hash = java.security.MessageDigest.getInstance('SHA-256')
+                aar.getInputStream(entry).withCloseable { input ->
+                    input.eachByte(65536) { bytes, count -> hash.update(bytes, 0, count) }
+                }
+                """new SpeechEngine.Library("$abi", "$name", ${entry.dataOffset}, ${entry.compressedSize}, ${entry.size}, "${hash.digest().encodeHex()}")"""
+            }
+            source.setText("""package com.huivos.morai;
+final class SpeechArchive {
+    static final String VERSION = "$sherpaVersion";
+    static final String URL = "$sherpaUrl";
+    static final long SIZE = ${sherpaFile.length()}L;
+    static final SpeechEngine.Library[] LIBRARIES = {
+        ${entries.join(',\n        ')}
+    };
+}
+""", 'UTF-8')
+            // Upstream initializers search the APK by name. Require our verified,
+            // absolute-path load before any of the JNI bindings can initialize.
+            int redirects = 0
+            new ZipInputStream(aar.getInputStream(aar.getEntry('classes.jar'))).withCloseable { jar ->
+                new ZipOutputStream(new FileOutputStream(speechJar.get().asFile)).withCloseable { output ->
+                    for (def entry = jar.nextEntry; entry != null; entry = jar.nextEntry) {
+                        byte[] bytes = jar.readAllBytes()
+                        if (entry.name.endsWith('.class')) {
+                            def type = new ClassNode()
+                            new ClassReader(bytes).accept(type, 0)
+                            boolean changed = false
+                            type.methods.each { method ->
+                                method.instructions.toArray().each { insn ->
+                                    if (insn instanceof MethodInsnNode && insn.owner == 'java/lang/System' && insn.name == 'loadLibrary') {
+                                        if (insn.previous.cst != 'sherpa-onnx-jni') throw new GradleException('未知的语音库依赖')
+                                        insn.owner = 'com/huivos/morai/SpeechEngine'
+                                        insn.name = 'requireLoaded'
+                                        changed = true
+                                        redirects++
+                                    }
+                                }
+                            }
+                            if (changed) {
+                                def writer = new ClassWriter(0)
+                                type.accept(writer)
+                                bytes = writer.toByteArray()
+                            }
+                        }
+                        output.putNextEntry(new ZipEntry(entry.name))
+                        output.write(bytes)
+                        output.closeEntry()
+                    }
+                }
+            }
+            if (!redirects) throw new GradleException('未找到语音库加载入口')
+        }
+    }
+}
+android.sourceSets.main.java.srcDir(speechSource)
+preBuild.dependsOn prepareSpeechBindings
+android.testOptions.unitTests.all { test -> test.systemProperty 'morai.sherpaAar', sherpaFile.absolutePath }
+
 dependencies {
+    implementation 'org.apache.commons:commons-compress:1.27.1'
+    implementation files(speechJar).builtBy(prepareSpeechBindings)
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.2.20'
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"

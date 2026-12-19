@@ -26,6 +26,22 @@ test('quota rejection before a turn starts is a failed send, not a pending deskt
   assert.equal(ledger.lookup('thread', 'timeout').status, 'uncertain');
 });
 
+test('已取消的排队消息保留回执，迟到的确认和断线重试不会让消息重发', t => {
+  const ledger = openSendLedger(':memory:');
+  t.after(() => ledger.close());
+  for (const status of ['sending', 'confirmed']) {
+    ledger.begin('thread', status, 'body');
+    if (status === 'confirmed') ledger.finish('thread', status, 'confirmed');
+    ledger.cancelQueued('other', status);
+    assert.equal(ledger.lookup('thread', status).status, status);
+    ledger.cancelQueued('thread', status);
+    ledger.finish('thread', status, 'confirmed');
+    assert.deepEqual(ledger.begin('thread', status, 'body'), {
+      accepted: false, result: { requestId: status, status: 'cancelled' }
+    });
+  }
+});
+
 test('a send receipt belongs to one thread and survives reopening the service', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'morai-send-ledger-'));
   const file = join(directory, 'queue.sqlite');

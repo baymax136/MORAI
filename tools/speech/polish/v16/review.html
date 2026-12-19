@@ -1,0 +1,58 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MORAI-Polish 1.6 ｜ 本地评测</title>
+<style>
+*{box-sizing:border-box}body{font:15px/1.65 "Microsoft YaHei UI",sans-serif;margin:0;background:#f4f6f6;color:#173348;--teal:#006e61}
+main{max-width:1030px;margin:auto;padding:42px 24px 80px}header{border-top:4px solid var(--teal);padding-top:18px;margin-bottom:24px}
+h1,h2,h3,p{margin:0 0 12px}h1{font-size:clamp(27px,5vw,42px);letter-spacing:-.04em}h2{font-size:21px}p{color:#476172}small{color:#55717a}header small{letter-spacing:.07em}
+.stats, .barrow{display:grid;grid-template-columns:repeat(3,1fr);gap:15px}.stats>div{background:#e4f0ed;padding:16px;border-radius:8px}.stats b{display:block;color:#075d51;font:600 29px/1.4 system-ui;font-variant-numeric:tabular-nums}
+section{margin-top:19px;background:white;border:1px solid #d9e3e5;border-radius:12px;padding:23px}label{display:flex;align-items:center;gap:8px;color:#425d69;min-width:0}
+.controls{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:18px}select,input{min-width:0;max-width:100%;border:1px solid #b7cdce;background:white;padding:9px;font:inherit;border-radius:6px;color:#173348}input{flex:1}
+.barrow{grid-template-columns:120px minmax(50px,1fr) 90px;margin:10px 0;align-items:center;gap:8px;font-variant-numeric:tabular-nums}
+.track{background:#edf1f4;border-radius:5px;height:21px;overflow:hidden}.fill{height:100%;background:#7094a4;border-radius:4px;transition:width .2s}.hot .fill{background:var(--teal)}.hot{color:var(--teal);font-weight:700}
+.barrow b{text-align:right}#foot{margin-top:20px;color:#415768;border-left:3px solid #9ab9b1;padding-left:12px}article{border-top:1px solid #e2eaeb;padding:16px 0 6px}
+.att{color:#935312}.yes{color:var(--teal)}article h3{font-size:16px;margin-top:6px}article div{display:grid;grid-template-columns:105px 1fr;margin:4px 0}article span{overflow-wrap:anywhere}.tag{color:#536876}
+@media(max-width:650px){body{font-size:14px}main{padding:19px 12px}.stats{grid-template-columns:1fr;gap:7px}.stats>div{display:flex;justify-content:space-between;align-items:center;padding:9px 13px}.stats b{font-size:21px}
+section{padding:15px}.barrow{grid-template-columns:84px 1fr 64px}article div{grid-template-columns:83px 1fr}.controls{gap:8px}.controls label{width:100%}select{flex:1;width:50px}input{width:100%}}
+</style></head><body><main>
+<header><small>MORAI　／　中文听写　　2026.12.18</small>
+<h1>MORAI-Polish 1.6</h1>
+<p>完整录音的默认纠错与 1.5 持平。GPU 缩短处理时间，保留完整录音时可以修复部分断流漏字。</p>
+<div class="stats"><div>公开真人录音<b>368 段</b></div><div>CUDA 整句中位耗时<b>59.28 ms</b></div><div>部署权重及布局<b>245.42 MB</b></div></div>
+</header><section><h2>同一份初稿，整理后差多少</h2>
+<div class="controls"><label>识别模型<select id="origin"><option value="small">Qwen3-ASR 0.6B</option><option value="large">Qwen3-ASR 1.7B</option></select></label>
+<label>录音<select id="group"><option value="all">全部 368 段</option><option value="old">上轮 160 段</option><option value="new">新增 208 段</option><option value="talk">自然对话 224 段</option><option value="read">朗读 144 段</option></select></label>
+<label>指标<select id="metric"><option value="cer">字符错误率 ↓</option><option value="exact">整句正确数 ↑</option><option value="damage">原稿正确却被改错 ↓</option></select></label></div>
+<div id="bars" aria-live="polite"></div>
+<div id="foot"></div>
+<p><small>按参考字符数加权，忽略标点和大小写。中文数字转为阿拉伯数字也可能被计错。保真模式是看过初步结果后新增的补充试验。两套识别器共用同一批录音。对话按逐字稿去掉指定犹豫音，改写和去重也可能被判错。</small></p><p id="blind" style="margin-top:15px"></p></section>
+<section><h2>初稿丢帧，完整音频还在</h2>
+<p>128 段录音的初次解码模拟丢失 280 至 600 毫秒，主程序得到缺口类型，不提供答案。以下为字符编辑错误数，越少越好。</p>
+<div id="drop"></div>
+<p><small>复听行额外使用原始音频。对照和纯文字模式只收到同一份受损初稿。此项不计入上面的 368 段，尚未在正式客户端验证。</small></p>
+</section>
+<section><h2>检查新增的 96 条文字题</h2><p>1.6 和说吧 4B 各完整匹配 62 条。切换筛选条件查看各自擅长与失误的例子。</p>
+<div class="controls"><label>筛选<select id="filter"><option value="all">全部</option><option value="win">1.6 对，4B 错</option><option value="lost">4B 对，1.6 错</option><option value="fixed">1.6 修复</option><option value="hurt">1.6 误改</option><option value="miss">两者都未命中</option></select></label>
+<label>类型<select id="kind"><option value="all">所有类型</option></select></label><input id="search" aria-label="按文字查找" type="search" placeholder="查找初稿或参考答案"></div>
+<small id="count" aria-live="polite"></small><div id="cases"></div></section><p><small>离线报告　·　所有筛选均在本机完成　·　无原始录音或私人对话</small></p></main>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+const data=JSON.parse(document.getElementById("data").textContent);
+const $=id=>document.getElementById(id);
+function el(tag,text,cls){const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;return e}
+function render(id,values,fmt,hot){const host=$(id);host.replaceChildren();let max=Math.max(...values.map(v=>v[1]),1);
+ for(const [label,num] of values){const bar=el('div','','barrow'+(hot===label?' hot':'')),track=el('div','','track'),fill=el('div','','fill');fill.style.width=(100*num/max)+'%';track.append(fill);bar.append(el('span',label),track,el('b',fmt(num)));host.append(bar)}}
+function compare(){const o=data.groups[$('origin').value][$('group').value],m=$('metric').value;
+ render('bars',[['初稿','asr'],['1.5','1.5'],['1.6','1.6'],['说吧 4B','4B'],['1.6 保真*','faithful']].map(([a,b])=>[a,o[b][m]]),n=>m==='cer'?n.toFixed(2)+'%':m==='exact'?n+'/'+o.asr.n:String(n),'1.6');
+ const blind=data.blind[$('origin').value].raw;
+ $('blind').textContent='追加独立复验 · 48 段自然对话（另计）　初稿 '+blind.asr.edits+' 处错误，1.5 为 '+blind['1.5'].edits+' 处，1.6 默认 '+blind['1.6'].edits+' 处，保真 '+blind.faithful.edits+' 处，说吧 4B 为 '+blind['4B'].edits+' 处。';
+ $('foot').textContent='参考文本共 '+o.asr.characters+' 字符。初稿有 '+o.asr.edits+' 个编辑错误，默认整理后为 '+o['1.6'].edits+' 个，保真模式为 '+o.faithful.edits+' 个。'}
+function filtered(){const box=$('cases');box.replaceChildren();const seek=$('search').value.toLowerCase();
+ for(const r of data.cases){const e=r.exact,a=e['1.6'],b=e['4B'],good=e.asr;if(!({all:true,win:a&&!b,lost:b&&!a,fixed:a&&!good,hurt:good&&!a,miss:!a&&!b}[$('filter').value]))continue;
+ if($('kind').value!=='all'&&r.group!==$('kind').value)continue;if(!(r.input+r.expected).toLowerCase().includes(seek))continue;
+ const entry=el('article');entry.append(el('small',String(r.id).padStart(2,'0')+'　'+r.group),el('h3',r.input));
+ for(const [a,k] of [['参考','ref'],['1.5','1.5'],['1.6','1.6'],['说吧 4B','4B']]){const line=el('div'),ref=k==='ref';line.append(el('span',a,'tag'),el('span',ref?r.expected:(e[k]?'✓ ':'✕ ')+r.output[k],ref?'':e[k]?'yes':'att'));entry.append(line)}box.append(entry)}
+ $('count').textContent='共 '+box.children.length+' 条'}
+for(const k of new Set(data.cases.map(r=>r.group)))$('kind').add(new Option(k,k));
+for(const k of ['origin','group','metric'])$(k).onchange=compare;
+for(const k of ['kind','filter','search'])$(k).oninput=filtered;
+compare();filtered();render('drop',data.loss,String,'全量复听');
+</script></body></html>

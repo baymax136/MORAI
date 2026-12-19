@@ -11,6 +11,8 @@ import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PluginCall;
+import java.util.ArrayList;
+import java.util.function.Consumer;
 
 final class DeviceDictation {
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -22,7 +24,7 @@ final class DeviceDictation {
         return Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context);
     }
 
-    void start(Context context, PluginCall call) {
+    void start(Context context, PluginCall call, Consumer<String> preview) {
         if (Build.VERSION.SDK_INT < 31 || !available(context)) {
             call.reject("设备不支持离线听写。");
             return;
@@ -37,7 +39,11 @@ final class DeviceDictation {
                 public void onRmsChanged(float rms) {}
                 public void onBufferReceived(byte[] data) {}
                 public void onEndOfSpeech() {}
-                public void onPartialResults(Bundle partial) {}
+                public void onPartialResults(Bundle partial) {
+                    if (pending != call || partial == null || !call.getBoolean("partial", false)) return;
+                    var texts = partial.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    if (texts != null && !texts.isEmpty()) preview.accept(texts.get(0));
+                }
                 public void onEvent(int type, Bundle params) {}
                 public void onError(int code) {
                     if (pending == call) finish(null, code == SpeechRecognizer.ERROR_NO_MATCH ||
@@ -53,7 +59,17 @@ final class DeviceDictation {
             });
             Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, call.getBoolean("partial", false).booleanValue())
                 .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
+            if (Build.VERSION.SDK_INT >= 33) {
+                var terms = call.getArray("hotwords");
+                ArrayList<String> words = new ArrayList<>();
+                for (int i = 0; terms != null && i < Math.min(24, terms.length()); i++) {
+                    String word = terms.optString(i, "");
+                    if (word.matches("[a-zA-Z0-9.\\-一-龥]{2,24}")) words.add(word);
+                }
+                if (!words.isEmpty()) intent.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, words);
+            }
             handler.postDelayed(timeout, 60000);
             recognizer.startListening(intent);
         } catch (RuntimeException error) { finish(null, "无法启动本机听写，请检查系统语音服务。"); }

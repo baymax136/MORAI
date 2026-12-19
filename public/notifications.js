@@ -129,6 +129,47 @@ export async function requestTaskNotificationPermission() {
   }
 }
 
+// Keep only event keys, never conversation titles or message contents. A
+// missing client or a failed request is not evidence that a prompt was closed.
+export function createActivityNotifier({ post, storage }) {
+  const saved = new Map();
+  return function observe({ machine, agents, at }, route) {
+    for (const agent of agents) {
+      const key = 'morai:activity-events:' + JSON.stringify([machine.id, agent.id]);
+      if (!saved.has(key)) {
+        try { saved.set(key, JSON.parse(storage?.getItem(key))); } catch {}
+      }
+      const previous = saved.get(key);
+      const last = new Map(previous?.events ?? []);
+      const events = new Map(agent.unavailable ? last : []);
+      function send(action, thread, fields) {
+        post({ action, ...route, machine: machine.id, agent: agent.id, thread, ...fields });
+      }
+      for (const row of [...agent.threads, ...(agent.recent ?? [])]) {
+        if (row.status === 'running') continue;
+        const complete = row.status === 'unread' || row.status === 'complete';
+        if (!complete && !['approval', 'question', 'attention'].includes(row.status)) continue;
+        const event = complete ? 'complete' : row.status;
+        const stamp = complete ? 'complete:' + row.resultAt : event + ':' + (row.requestKey || '');
+        const old = last.get(row.id);
+        const read = row.status === 'complete';
+        if (old?.stamp !== stamp) {
+          if (!read || previous?.at && row.resultAt > previous.at) {
+            send('show', row.id, { event, machineName: machine.name, agentLabel: agent.label, title: row.title });
+          } else if (old && !old.read) send('clear', row.id);
+        } else if (read && !old.read) send('clear', row.id);
+        events.set(row.id, { stamp, read });
+      }
+      for (const [id, old] of last) {
+        if (!events.has(id) && !old.read) send('clear', id);
+      }
+      const value = { at: agent.unavailable ? previous?.at : at, events: [...events] };
+      saved.set(key, value);
+      try { storage?.setItem(key, JSON.stringify(value)); } catch {}
+    }
+  };
+}
+
 function showBrowserNotification(title, body, silent) {
   if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false;
   try {
@@ -225,7 +266,7 @@ export function createTaskAlertMonitor({
           try { globalThis.moraiPetSounds.postMessage(JSON.stringify({ action: 'play', event: triggered.event, dedupKey })); }
           catch { /* The native window closed. */ }
         }
-        if (systemEnabled?.()) {
+        if (systemEnabled?.(triggered.event)) {
           const bridge = globalThis.moraiTaskNotifications;
           if (bridge) {
             try {

@@ -1,0 +1,82 @@
+MORAI-Polish 1.3 · Chinese dictation editing
+Copyright 2026 MORAI contributors
+
+The generative editor is a modified derivative of Google mT5-small.
+The mT5-based weights are distributed under Apache-2.0. The encoder is
+initialized from MORAI-Polish 0.6. Eight pretrained mT5 decoder layers
+with causal self-attention and cross-attention are adapted to generate
+edit spans and replacement characters. The mT5 output vocabulary is
+replaced by a compact vocabulary and dynamic input pointers. Pauses,
+punctuation and repeated-token features condition the encoder.
+The two existing fast-path ONNX models are preserved without changes.
+The original description below applies to these earlier fast models.
+
+Based on Google Research mT5 (Xue et al., 2021)
+https://github.com/google-research/multilingual-t5
+https://huggingface.co/google/mt5-small/tree/73fb5dbe4756edadc8fbe8c769b0a109493acf7a
+https://aclanthology.org/2021.naacl-main.41/
+
+FLEURS Mandarin (Google, Conneau et al., 2022), CC BY 4.0, supplied public
+transcripts and speech for derived examples. Partial takes were attenuated,
+resampled, spliced and transcribed. Train/dev/test splits were kept separate.
+Only the training partition of FLEURS was used to update weights. Neither personal recordings nor SayIt outputs were used
+as training data. The model bundle contains no recordings or ASR engines.
+Original code in this distribution is under the MIT license.
+https://huggingface.co/datasets/google/fleurs/tree/70bb2e84b976b7e960aa89f1c648e09c59f894dd
+https://creativecommons.org/licenses/by/4.0/
+
+MORAI-Polish 0.8 continues the MORAI-Polish 0.7 generator with additional
+disfluency and multi-turn repair data. Window-based re-decoding is optional.
+The ASR and SayIt models are separate, not included in this distribution.
+
+Version 0.9 continues the 0.8 checkpoint with additional simulated restarts,
+speech repairs and aligned ASR examples. A new optional acoustic comparison
+uses existing PCM and ASR results without additional learned weights.
+
+The evaluation recipes natural8.py and talk.py reference ASCEND (Lovenia et al.).
+The annotation offsets therein are distributed under CC BY-SA 4.0.
+These older evaluation samples use clips converted to PCM. Edited references
+mark limited disfluencies and are not official benchmark answers.
+https://huggingface.co/datasets/CAiRE/ASCEND/tree/737e9800ae31be9932ba8464c80366559bd28424
+https://creativecommons.org/licenses/by-sa/4.0/
+
+MORAI-Polish 1.0 continues the 0.9 checkpoint with mined and hand-annotated
+spontaneous Mandarin repairs, independently decoded ASR alignments, timing
+features and synthetic cases of repeated changes of mind. The source of
+additional training data is the ASCEND training partition, excluding
+speakers 9 and 16 throughout. These two speakers and the official validation
+and test sets supply evaluation clips. Audio and full transcriptions are
+not included. Annotation offsets in speech_pairs.py and fieldtalk.py and
+derived dataset annotations are offered under CC BY-SA 4.0. Retain the
+source credits, license links and modification notices when reusing them.
+
+ASCEND: A Spontaneous Chinese-English Dataset for Code-switching in
+Multi-turn Conversation, Lovenia et al., LREC 2022.
+https://github.com/CAiRE/ASCEND
+https://huggingface.co/datasets/CAiRE/ASCEND/tree/737e9800ae31be9932ba8464c80366559bd28424
+https://creativecommons.org/licenses/by-sa/4.0/
+The model and accompanying code do not distribute the separate ASR,
+TTS or SayIt runtimes or any private recordings.
+
+Version 1.1 fine-tunes the 1.0 generator with a contrastive loss on paired
+tokens and partially relabeled and extended spontaneous speech data.
+The deletion ranges for training in labels11.py and for held-out evaluation
+in session11.py are project annotations derived from the same ASCEND
+revision and are offered under CC BY-SA 4.0 as described above.
+The earlier training, model and data attributions remain applicable.
+
+Version 1.2 continues the 1.1 generator with contextual spelling candidates,
+paired substitution and preservation training, and explicit lexical prompts.
+The new public conversational evaluation offsets in session12.py are our
+adaptation of the ASCEND transcripts and use CC BY-SA 4.0 as above.
+No comparison model output or personal recordings were used for training.
+
+1.3 adapts the 1.2 model to phonetic and discourse candidate verification.
+session13.py uses new ASCEND annotation offsets under CC BY-SA 4.0 as above.
+The local pronunciation index is compiled using single-character readings
+from pypinyin 0.55.0 (https://github.com/mozillazg/python-pinyin) and
+filtered, rounded frequencies from jieba 0.42.1 (https://github.com/fxsjy/jieba).
+See pypinyin.LICENSE and jieba.LICENSE. Neither package is needed for inference.
+No private audio, SayIt worker, comparative model or ASR weights are included.
+
+Earlier model notice follows.

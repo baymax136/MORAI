@@ -38,6 +38,11 @@ nsis:
   artifactName: MORAI-Windows-x64-Setup.${ext}
 mac:
   category: public.app-category.productivity
+  extendInfo:
+    NSLocalNetworkUsageDescription: "MORAI 需要通过本地网络与已配对的手机、平板和浏览器连接，传输会话和远程画面。"
+    NSDesktopFolderUsageDescription: "MORAI 需要访问桌面上的工作区，供已配对的设备浏览、预览和下载项目文件。"
+    NSDocumentsFolderUsageDescription: "MORAI 需要访问文稿中的工作区，供已配对的设备浏览、预览和下载项目文件。"
+    NSDownloadsFolderUsageDescription: "MORAI 需要访问下载文件夹以保存已校验的更新包，并预览工作区中的下载文件。"
   artifactName: MORAI-Mac-${arch}.${ext}
   target:
     - target: dmg

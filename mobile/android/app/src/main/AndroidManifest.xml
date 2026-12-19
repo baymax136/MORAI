@@ -36,6 +36,8 @@
         <activity android:name=".DirectActivity" android:exported="false" android:theme="@style/AppTheme.NoActionBar" />
         <activity android:name=".TaskSoundsActivity" android:exported="false" android:theme="@style/AppTheme.PetOverlayDialog" />
         <activity android:name=".PetOverlayActivity" android:exported="false" android:theme="@style/AppTheme.PetOverlayDialog" />
+        <service android:name=".TaskMessageService" android:exported="false" android:stopWithTask="true"
+            android:foregroundServiceType="remoteMessaging" />
         <service android:name=".PetOverlayService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Displays a user-enabled, movable MORAI desktop pet with live task status and a long-press menu" />
@@ -62,5 +64,6 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 </manifest>

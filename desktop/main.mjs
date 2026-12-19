@@ -11,7 +11,10 @@ import { defaultLauncherMode, launcherModes, launcherScript, parseLauncherLine }
 import { closeActionForDialog, validCloseAction } from './close-action.mjs';
 import { createConfigurationClient } from './configuration.mjs';
 import { prioritizeQrEndpoints, qrPairingUrl } from './qr-endpoints.mjs';
-import { closeAntigravityDesktop, closeCodexDesktop, detectAntigravityCdp, detectCodexCdp, detectDesktopCdpStates, launchAntigravityCdp, runningAntigravityTaskCount, runningCodexTasks } from './cdp.mjs';
+import { closeAntigravityDesktop, closeCodexDesktop, detectAntigravityCdp, detectCodexCdp, detectDesktopCdpStates,
+  discoverDesktopEngines, startDesktopChat, launchAntigravityCdp, runningAntigravityTaskCount, runningCodexTasks } from './cdp.mjs';
+import { launcherModeFor, validateEngines } from '../lib/engine-selection.mjs';
+import { createMacAccessCheck, macSettingsUrl } from './mac-access.mjs';
 
 const execute = promisify(execFile);
 const workspace = fileURLToPath(new URL('../', import.meta.url));
@@ -25,6 +28,8 @@ const state = {
     `macOS（${process.arch === 'arm64' ? 'Apple 芯片（M 系列）' : 'Intel 芯片（x86）'}）`,
   modes: launcherModes(),
   mode: defaultLauncherMode(),
+  engines: [],
+  chats: {},
   server: 'stopped',
   closeAction: 'ask',
   qrEndpoints: [],
@@ -43,6 +48,28 @@ let publishTimer;
 let lastCdpProbeAt = 0;
 let probing = false;
 let quitting = false;
+const accessAbort = new AbortController();
+const checkMacAccess = process.platform === 'darwin' && createMacAccessCheck(id => app.getPath(id), { signal: accessAbort.signal });
+let accessCheckedAt = 0;
+
+async function refreshMacAccess() {
+  if (!checkMacAccess || quitting || state.checkingMacAccess) return;
+  try {
+    const result = await checkMacAccess(id => {
+      state.checkingMacAccess = id;
+      publish();
+    });
+    if (quitting) return;
+    if (JSON.stringify(state.macAccess) !== JSON.stringify(result)) {
+      console.info('[MORAI] macOS access', JSON.stringify(result));
+    }
+    state.macAccess = result;
+  } finally {
+    accessCheckedAt = Date.now();
+    state.checkingMacAccess = false;
+    publish();
+  }
+}
 
 async function checkUpdates(manual = false) {
   if (quitting || state.updating) return;
@@ -192,9 +219,22 @@ async function updateQr(url) {
 
 let closeAction = 'ask';
 
-async function saveMode() {
+async function saveMode(engines = state.engines, mode = state.mode) {
   await mkdir(dirname(settingsPath), { recursive: true });
-  await writeFile(settingsPath, JSON.stringify({ mode: state.mode, closeAction }), 'utf8');
+  await writeFile(settingsPath, JSON.stringify({ mode, closeAction, engines }), 'utf8');
+}
+
+async function selectEngines(ids) {
+  const engines = validateEngines(ids);
+  if (JSON.stringify(engines) === JSON.stringify(state.engines)) return;
+  const mode = launcherModeFor(engines, state.mode);
+  await saveMode(engines, mode);
+  state.engines = engines;
+  state.mode = mode;
+  state.chats = {};
+  publish(true);
+  if (runtime) await startServer(mode);
+  await refreshCdp(true);
 }
 
 async function childProcesses(pid) {
@@ -237,6 +277,7 @@ async function stopServer() {
 }
 
 async function startServer(mode) {
+  if (mode !== launcherModeFor(state.engines, mode)) throw new Error('请先在「选择引擎」中允许 Codex，再切换到共享模式。');
   const script = launcherScript(mode);
   if (runtime) await stopServer();
   state.mode = mode;
@@ -256,7 +297,7 @@ async function startServer(mode) {
   const child = spawn(process.execPath, [join(workspace, 'scripts', script)], {
     cwd: workspace,
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', MORAI_DESKTOP_LAUNCHER: '1',
-      MORAI_LAUNCHER_SETTINGS_FILE: settingsPath },
+      MORAI_LAUNCHER_SETTINGS_FILE: settingsPath, MORAI_ENABLED_ENGINES: state.engines.join(',') },
     windowsHide: true,
     detached: process.platform !== 'win32',
     stdio: ['ignore', 'pipe', 'pipe']
@@ -297,6 +338,7 @@ function enqueue(work) {
 }
 
 async function restartToCdp() {
+  if (!state.engines.includes('codex')) throw new Error('请先允许接入 Codex。');
   const desktop = await detectCodexCdp();
   if (!desktop.supported) throw new Error('当前系统暂不支持 CDP 启动器。');
   if (desktop.multiple) throw new Error('检测到多个 Codex 桌面主进程，请先只保留一个窗口。');
@@ -321,6 +363,7 @@ async function restartToCdp() {
 }
 
 async function restartAntigravityToCdp() {
+  if (!state.engines.includes('antigravity')) throw new Error('请先允许接入 Antigravity。');
   const desktop = await detectAntigravityCdp();
   if (!desktop.supported) throw new Error('当前系统暂不支持 Antigravity CDP 启动器。');
   if (!desktop.installed) throw new Error('当前电脑未检测到 Antigravity 桌面安装包。');
@@ -356,14 +399,20 @@ async function refreshCdp(force = false) {
     const prevCodex = JSON.stringify(state.cdp);
     const prevAgy = JSON.stringify(state.antigravityCdp);
     const prevKimi = JSON.stringify(state.kimiState);
-    const { codex, antigravity, kimi } = await detectDesktopCdpStates({
+    const engines = state.engines;
+    const prevChats = JSON.stringify(state.chats);
+    const { codex, antigravity, kimi, chats } = await detectDesktopCdpStates({
       codex: state.cdp,
-      antigravity: state.antigravityCdp
-    });
+      antigravity: state.antigravityCdp,
+      chats: state.chats
+    }, engines);
+    if (engines !== state.engines) return;
+    state.chats = chats;
     state.cdp = codex;
     state.antigravityCdp = antigravity;
     if (kimi) state.kimiState = kimi;
-    if (JSON.stringify(codex) !== prevCodex || JSON.stringify(antigravity) !== prevAgy || JSON.stringify(state.kimiState) !== prevKimi) {
+    if (JSON.stringify(codex) !== prevCodex || JSON.stringify(antigravity) !== prevAgy ||
+        JSON.stringify(state.kimiState) !== prevKimi || JSON.stringify(chats) !== prevChats) {
       publish();
     }
   } finally {
@@ -455,6 +504,7 @@ function createWindow() {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     mainWindow.show();
     syncMaximized();
+    void refreshMacAccess();
   });
   mainWindow.on('maximize', syncMaximized);
   mainWindow.on('unmaximize', syncMaximized);
@@ -478,6 +528,8 @@ function createWindow() {
   });
   mainWindow.on('focus', () => {
     if (Date.now() - lastCdpProbeAt > 5000) void refreshCdp(true);
+    if (state.macAccess && Date.now() - accessCheckedAt > 500 &&
+        Object.values(state.macAccess).some(value => value !== 'available')) void refreshMacAccess();
   });
   mainWindow.on('hide', () => stopCdpPolling());
   mainWindow.on('minimize', () => stopCdpPolling());
@@ -520,6 +572,7 @@ else {
     if (quitting) return;
     event.preventDefault();
     quitting = true;
+    accessAbort.abort();
     stopCdpPolling();
     if (publishTimer) { clearTimeout(publishTimer); publishTimer = undefined; }
     void stopServer().finally(() => {
@@ -533,7 +586,9 @@ else {
       const settings = JSON.parse(await readFile(settingsPath, 'utf8'));
       if (state.modes.some(mode => mode.id === settings.mode)) state.mode = settings.mode;
       closeAction = validCloseAction(settings.closeAction);
+      state.engines = validateEngines(settings.engines ?? []);
     } catch {}
+    state.mode = launcherModeFor(state.engines, state.mode);
     ipcMain.handle('window:minimize', () => {
       mainWindow?.minimize();
     });
@@ -548,6 +603,17 @@ else {
     });
     ipcMain.handle('window:is-maximized', () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isMaximized()));
     ipcMain.handle('state:get', () => ({ ...state, closeAction }));
+    if (checkMacAccess) {
+      ipcMain.handle('mac-access:check', () => refreshMacAccess());
+      ipcMain.handle('mac-access:settings', (_event, section) => shell.openExternal(macSettingsUrl(section)));
+    }
+    ipcMain.handle('engines:discover', () => discoverDesktopEngines());
+    ipcMain.handle('engines:select', (_event, ids) => enqueue(() => selectEngines(ids)));
+    ipcMain.handle('engines:connect', (_event, id) => enqueue(async () => {
+      if (!state.engines.includes(id)) throw new Error('请先允许接入此引擎。');
+      await startDesktopChat(id);
+      await refreshCdp(true);
+    }));
     ipcMain.handle('updates:check', () => checkUpdates(true));
     ipcMain.handle('mode:set', (_event, mode) => enqueue(() => startServer(mode)));
     ipcMain.handle('server:start', (_event, mode) => enqueue(() => startServer(mode)));

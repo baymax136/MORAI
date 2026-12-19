@@ -63,6 +63,17 @@ test('已开启端口先验归属并重连，未启动应用仅启动，托盘�
   assert.deepEqual(events, [['verify', 13451], ['attach', 23], ['launch', '/fixture/Codex'], ['attach', 42]]);
 });
 
+test('重新连接只复用确认时的 CDP 端口，变化后不重启也不接入', async () => {
+  const { events, state, prepare, start, finish } = fixture();
+  state.process = { pid: 21, port: 9222, ready: true };
+  const plan = await prepare();
+  state.process.port = 9444;
+  const result = await finish(start(plan));
+  assert.equal(result.state, 'failed');
+  assert.match(result.error, /桌面状态已变化/);
+  assert.deepEqual(events, []);
+});
+
 test('确认前后任务或主进程变化、管理权限失效都不能退出应用', async () => {
   const { events, state, prepare, start, finish } = fixture();
   state.busy = true;

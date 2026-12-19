@@ -1,4 +1,5 @@
 import { element } from './message.js';
+import { previewZoom } from './preview-zoom.js';
 
 class PdfResources {
   async fetch({ filename }) {
@@ -32,53 +33,57 @@ async function pdfPreview(box, bytes, signal) {
   const view = element('div', '', 'pdf-page');
   const canvas = element('canvas');
   view.append(canvas);
-  let number = 1, zoom = 1;
+  let number = 1, busy = false, pending = false, lastDraw;
   function button(title, click) {
     const control = element('button', title, 'action-button');
     control.type = 'button';
     control.onclick = click;
     return control;
   }
-  const previous = button('上一页', () => draw(number - 1, zoom));
-  const next = button('下一页', () => draw(number + 1, zoom));
-  const smaller = button('缩小', () => draw(number, zoom - 0.5));
-  const larger = button('放大', () => draw(number, zoom + 0.5));
-  tools.append(previous, status, next, smaller, larger);
+  const previous = button('上一页', () => draw(number - 1));
+  const next = button('下一页', () => draw(number + 1));
+  tools.append(previous, status, next);
   box.append(tools, view);
+  const zoom = previewZoom(view, canvas, tools, signal, () => draw(number));
 
-  async function draw(pageNumber, scale) {
-    for (const control of [previous, next, smaller, larger]) control.disabled = true;
-    status.textContent = '加载中…';
+  async function draw(pageNumber) {
+    if (signal.aborted) return;
+    if (busy) { pending = true; return; }
+    const width = Math.max(1, view.clientWidth) * zoom();
+    const key = pageNumber + '/' + width;
+    if (key === lastDraw) return;
+    busy = true;
+    previous.disabled = next.disabled = true;
+    if (pageNumber !== number || !lastDraw) status.textContent = '加载中…';
     try {
       const page = await doc.getPage(pageNumber);
       if (signal.aborted) return;
       const base = page.getViewport({ scale: 1 });
-      const width = Math.max(1, view.clientWidth) * scale;
       const factor = Math.min(width * Math.min(devicePixelRatio, 2) / base.width,
         4096 / Math.max(base.width, base.height), Math.sqrt(8000000 / (base.width * base.height)));
       const viewport = page.getViewport({ scale: factor });
       canvas.width = Math.ceil(viewport.width);
       canvas.height = Math.ceil(viewport.height);
-      canvas.style.width = (scale * 100) + '%';
       canvas.setAttribute('aria-label', 'PDF 第 ' + pageNumber + ' 页');
-      view.replaceChildren(canvas);
-      view.scrollTo(0, 0);
+      if (!canvas.isConnected) view.replaceChildren(canvas);
+      if (pageNumber !== number) view.scrollTo(0, 0);
       rendering = page.render({ canvasContext: canvas.getContext('2d'), viewport });
       await rendering.promise;
+      lastDraw = key;
       page.cleanup();
     } catch {
+      lastDraw = undefined;
       if (!signal.aborted) view.replaceChildren(element('p', '本页无法显示，请尝试翻页或下载原文件。', 'subtext'));
     } finally {
+      busy = false;
       number = pageNumber;
-      zoom = scale;
       previous.disabled = number <= 1;
       next.disabled = number >= doc.numPages;
-      smaller.disabled = zoom <= 1;
-      larger.disabled = zoom >= 4;
       status.textContent = number + ' / ' + doc.numPages;
+      if (pending) { pending = false; void draw(number); }
     }
   }
-  await draw(1, 1);
+  await draw(1);
 }
 
 async function archivePreview(box, ext, bytes, signal) {

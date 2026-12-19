@@ -13,6 +13,7 @@ import { createKimiQuotaReader, parseKimiQuotaPayload } from '../lib/providers/k
 import { createKimiReferenceCatalog } from '../lib/providers/kimi/references.mjs';
 import { createKimiTranscriptStore, parseKimiWire } from '../lib/providers/kimi/transcript-store.mjs';
 import { createKimiProvider } from '../lib/providers/kimi/index.mjs';
+import { modelRetryLabel } from '../public/error-text.js';
 
 function makeTempKimiHome() {
   const root = mkdtempSync(join(tmpdir(), 'morai-kimi-test-'));
@@ -384,7 +385,11 @@ test('Kimi prioritizes exactly the selected message when ACP does not offer stee
     await provider.send(fixture.sessionId, { text: 'Running' });
     await waitForPrompt(1);
     await provider.send(fixture.sessionId, { text: 'FIFO', requestId: 'fifo', delivery: 'queue' });
+    await provider.send(fixture.sessionId, { text: '撤回编辑', requestId: 'edit', delivery: 'queue' });
     await provider.send(fixture.sessionId, { text: 'Selected', requestId: 'selected', delivery: 'queue' });
+    assert.deepEqual(await provider.cancelQueued(fixture.sessionId, { itemId: 'edit' }),
+      { text: '撤回编辑', requestId: 'edit', attachments: [], references: [] });
+    await assert.rejects(provider.cancelQueued(fixture.sessionId, { itemId: 'edit' }), { status: 404 });
     await assert.rejects(provider.promote(fixture.sessionId, { itemId: 'missing' }), { status: 404 });
     assert.deepEqual(await provider.promote(fixture.sessionId, { itemId: 'selected' }), { delivery: 'next' });
     assert.deepEqual(prompts(), ['Running']);
@@ -401,6 +406,27 @@ test('Kimi prioritizes exactly the selected message when ACP does not offer stee
   }
 });
 
+test('Kimi KAP 只取消仍在排队的指定手机消息', async t => {
+  const { root: home, sessionId } = makeTempKimiHome();
+  const requests = [];
+  const prompts = { active: { prompt_id: 'running', status: 'running' }, queued: [] };
+  const server = { async request(path, body) {
+    requests.push(path);
+    if (path.endsWith('/prompts')) prompts.queued.push({ ...body, status: 'queued' });
+    if (path.endsWith('/prompts/edit:abort')) return { aborted: true };
+  } };
+  const provider = createKimiProvider({ home, acpClient: { close: async () => {} }, kapClient: {
+    available: () => true, close: async () => {}, findSession: async () => ({ prompts, server })
+  } });
+  t.after(async () => { await provider.close(); rmSync(home, { recursive: true, force: true }); });
+  await provider.send(sessionId, { text: '稍后再发', delivery: 'queue', requestId: 'edit' });
+  await assert.rejects(provider.cancelQueued(sessionId, { itemId: 'running' }), { status: 404 });
+  assert.deepEqual(await provider.cancelQueued(sessionId, { itemId: 'edit' }),
+    { requestId: 'edit', text: '稍后再发', attachments: [], references: [] });
+  const base = '/api/v1/sessions/' + sessionId;
+  assert.deepEqual(requests, [base + '/prompts', base + '/prompts/edit:abort']);
+});
+
 test('parseKimiWire marks last turn inProgress when running is true', () => {
   const parsed = parseKimiWire([
     { type: 'turn.prompt', turnId: 't1', input: [{ type: 'text', text: 'hello' }], timestamp: 1700000001000 },
@@ -408,6 +434,74 @@ test('parseKimiWire marks last turn inProgress when running is true', () => {
   ], { running: true });
   assert.equal(parsed.turns.length, 1);
   assert.equal(parsed.turns[0].status, 'inProgress');
+});
+
+test('Kimi only shows retries of the current unanswered step, including after reloading its wire', () => {
+  const loop = (type, fields) => ({ type: 'context.append_loop_event', event: { type, step: 1, ...fields } });
+  const begin = loop('step.begin');
+  const failed = loop('step.end', { finishReason: 'error' });
+  const prompt = { type: 'turn.prompt', turnId: 0, input: '继续' };
+  const rows = [prompt, begin, failed, begin, failed];
+  const read = (...tail) => parseKimiWire([...rows, ...tail], { running: true }).modelRetry;
+  assert.deepEqual(read(), { turnId: 'turn-0', step: 1, attempt: 2, waiting: true });
+  assert.equal(modelRetryLabel(read(begin)), '模型请求失败，正在进行第 3 次尝试');
+  assert.equal(parseKimiWire(rows).modelRetry, undefined);
+  assert.equal(read(loop('step.begin', { step: 2 })), undefined);
+  for (const next of [
+    loop('step.end', { finishReason: 'interrupted' }),
+    loop('content.part', { part: { type: 'think', think: '分析' } }),
+    loop('tool.call', { name: 'Read' }),
+    { type: 'turn.ended', reason: 'failed', error: 'Request timed out.' },
+    { ...prompt, turnId: 1 }
+  ]) assert.equal(read(begin, next), undefined);
+});
+
+test('Kimi stream keeps a short KAP timeout visible during the next attempt, then clears it on output', { timeout: 6000 }, async t => {
+  const { root: home, sessionId, sessionDir } = makeTempKimiHome();
+  const wire = join(sessionDir, 'agents', 'main', 'wire.jsonl');
+  const rows = [{ type: 'turn.prompt', turnId: 25, promptId: 'p25', input: '你好' }];
+  const event = (type, fields) => rows.push({ type: 'context.append_loop_event', event: { type, step: 1, ...fields } });
+  const save = () => writeFileSync(wire, rows.map(row => JSON.stringify(row)).join('\n') + '\n');
+  event('step.begin');
+  for (let i = 0; i < 2; i++) {
+    event('step.end', { finishReason: 'error' });
+    event('step.begin');
+  }
+  save();
+  let watches = 0, closed = 0;
+  const server = {
+    watchRetries(id, report) {
+      assert.equal(id, sessionId);
+      watches++;
+      report({ turnId: 'turn-25', step: 1, failedAttempt: 2, maxAttempts: 10, timeout: true });
+      return () => closed++;
+    }
+  };
+  const provider = createKimiProvider({ home, acpClient: { close: async () => {} }, kapClient: {
+    available: () => true, close: async () => {},
+    findSession: async () => ({ server, session: { activity: 'turn' },
+      prompts: { active: { status: 'running', prompt_id: 'p25' }, queued: [] } })
+  } });
+  const response = new EventEmitter();
+  t.after(async () => { response.emit('close'); await provider.close(); rmSync(home, { recursive: true, force: true }); });
+  const retrying = Promise.withResolvers(), recovered = Promise.withResolvers();
+  response.writeHead = () => {};
+  response.write = chunk => {
+    if (!chunk.startsWith('event: state')) return;
+    const view = JSON.parse(chunk.split('data: ')[1]);
+    if (view.items.some(item => item.variant === 'modelRetry')) retrying.resolve(view);
+    if (view.items.at(-1)?.text === '已恢复') recovered.resolve(view);
+  };
+  provider.stream(sessionId, response);
+  const view = await retrying.promise;
+  assert.equal(view.active, true);
+  assert.equal(view.items.at(-1).text, '模型请求超时，正在进行第 3/10 次尝试');
+  event('content.part', { part: { type: 'text', text: '已恢复' } });
+  save();
+  assert.ok(!(await recovered.promise).items.some(item => item.variant === 'modelRetry'));
+  response.emit('close');
+  assert.equal(watches, 1);
+  assert.equal(closed, 1);
 });
 
 test('Kimi wire preserves structured and legacy quota errors after completion and a stale running flag', () => {

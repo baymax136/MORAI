@@ -193,10 +193,14 @@ test('workspace files download through the encrypted relay from both lists and t
   assert.deepEqual(publicImageRequests, []);
   await page.getByAltText('启动页').click({ timeout: 3000 });
   await page.locator('dialog.reply-image-preview[open] img').waitFor({ timeout: 2000 });
-  await page.locator('dialog.reply-image-preview button').click();
+  const preview = page.locator('dialog.reply-image-preview');
+  await preview.getByText('放大', { exact:true }).click();
+  await preview.getByRole('button', { name:'适应窗口，当前 150%' }).click();
+  assert.equal(await preview.isVisible(), true);
+  await preview.getByRole('button', { name:'关闭' }).click();
   await page.locator('#image-test').evaluate(node => node.remove());
 
-  const rowDownload = page.getByText('下载', { exact: true });
+  const rowDownload = page.locator('.workspace-file-row').getByRole('button', { name: '再次下载', exact: true });
   async function verifyDownload(action, afterStart) {
     const [download] = await Promise.all([
       page.waitForEvent('download', { timeout: 5000 }),
@@ -209,7 +213,14 @@ test('workspace files download through the encrypted relay from both lists and t
     assert.deepEqual(await readFile(await download.path()), bytes);
   }
 
-  await verifyDownload(rowDownload, download => {
+  async function redownloadFromMessage() {
+    await page.getByRole('link', { name: 'Mac 消息文件' }).click();
+    const dialog = page.locator('dialog.workspace-preview-dialog[open]');
+    await dialog.getByText(/此格式暂不支持预览/).waitFor({ timeout: 5000 });
+    await verifyDownload(dialog.getByRole('button', { name: '再次下载' }));
+    await dialog.getByRole('button', { name: '关闭', exact: true }).click();
+  }
+  await verifyDownload(page.getByText('下载', { exact: true }), download => {
     assert.ok(releaseRemainder);
     assert.match(download.url(), /\/__morai-download\//);
     // Withhold the remaining bytes until the browser has opened the download.
@@ -218,7 +229,7 @@ test('workspace files download through the encrypted relay from both lists and t
   await mkdir(join(directory, '目录'));
   await writeFile(join(directory, file.relPath), bytes);
   ranged = true;
-  await verifyDownload(page.getByRole('link', { name: 'Mac 消息文件' }));
+  await redownloadFromMessage();
   assert.ok(interrupt > 0);
   assert.ok(ranges[interrupt].tag);
   assert.deepEqual(ranges[interrupt + 1], ranges[interrupt]);
@@ -229,9 +240,9 @@ test('workspace files download through the encrypted relay from both lists and t
   await page.getByRole('button', { name: '项目目录' }).click();
   await verifyDownload(rowDownload);
   await page.getByRole('button', { name: file.name, exact: false }).click();
-  const previewDownload = page.getByText('下载文件', { exact: true });
+  const previewDownload = page.locator('main .workspace-preview-actions').getByText('再次下载', { exact: true });
   await verifyDownload(previewDownload);
-  await verifyDownload(page.getByRole('link', { name: 'Mac 消息文件' }));
+  await redownloadFromMessage();
   assert.equal(requests.length, 4);
 
   present = false;
@@ -247,7 +258,8 @@ test('workspace files download through the encrypted relay from both lists and t
       postMessage(message) {
         const request = JSON.parse(message);
         window.fileMessages.push(request);
-        const result = request.action === 'open' && window.cancelSave ? { cancelled: true } : {};
+        const result = request.action === 'open' && window.cancelSave ? { cancelled: true } :
+          request.action === 'finish' ? { savedId: 'downloaded-bin' } : {};
         queueMicrotask(() => this.onmessage({ data: JSON.stringify(result) }));
       }
     };
@@ -272,5 +284,9 @@ test('workspace files download through the encrypted relay from both lists and t
   await rowDownload.click();
   await page.getByRole('status').waitFor({ state: 'hidden', timeout: 5000 });
   assert.deepEqual(await page.evaluate(() => window.fileMessages), [{ action: 'open', name: file.name }]);
+  await page.locator('.workspace-file-main').click();
+  await page.getByText('此格式暂不支持预览。可用其他应用打开。').waitFor({ timeout: 5000 });
+  await page.getByRole('button', { name: '用其他应用打开' }).click();
+  assert.deepEqual(await page.evaluate(() => window.fileMessages.at(-1)), { action: 'view', savedId: 'downloaded-bin' });
   assert.equal(requests.length, 5);
 });

@@ -78,6 +78,7 @@ export function installTaskPanels({ sheet, openSheet, commandsButton, progressBu
     view.detail = detail;
     const back = element('button', '返回任务列表', 'action-button');
     back.type = 'button';
+    back.dataset.backButton = '';
     back.addEventListener('click', () => {
       detail.cancel();
       view.detail = undefined;

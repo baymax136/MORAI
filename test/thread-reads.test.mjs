@@ -43,12 +43,16 @@ test('Codex window includes descendants from source, spawn edges and attached pa
   db.exec(`CREATE TABLE threads(id, name, title, first_user_message, cwd, project_id, is_pinned,
     rollout_path, source, archived DEFAULT 0, attached_thread_parent_id, recency_at_ms, updated_at_ms);
     CREATE TABLE thread_spawn_edges(child_thread_id, parent_thread_id);
+    CREATE TABLE thread_read_receipts(thread_id, first_unread_turn, last_published_turn);
+    INSERT INTO thread_read_receipts VALUES ('parent', 'unread', 'new'), ('edge', NULL, 'seen');
     INSERT INTO thread_spawn_edges VALUES ('edge', 'child'), ('parent', 'edge');
     INSERT INTO threads(id, source, attached_thread_parent_id, updated_at_ms) VALUES
       ('child', '{"subagent":{"thread_spawn":{"parent_thread_id":"parent","agent_nickname":"James"}}}', NULL, 3),
       ('edge', 'cli', NULL, 2), ('attached', 'cli', 'parent', 1), ('parent', 'cli', NULL, 0);`);
   const catalog = prepareCodexCatalog(db);
   assert.equal(catalog.listThreads.all().length, 4);
+  assert.equal(catalog.listThreads.all().find(row => row.id === 'parent').nativeUnread, 1);
+  assert.equal(catalog.listThreads.all().find(row => row.id === 'edge').readTurn, 'seen');
   const children = catalog.listSubagents('parent');
   assert.deepEqual(children.map(row => row.id), ['child', 'edge', 'attached']);
   assert.equal(children[0].name, 'James');

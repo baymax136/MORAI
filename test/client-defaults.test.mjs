@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
+  applyCodexDesktopDefaults,
+  codexStartSettings,
   codexPermissionModeToAppServer,
   loadClientDefaults,
   normalizeClientDefaults,
@@ -60,6 +62,35 @@ test('client-defaults validates, persists atomically, preserves untouched client
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('Codex 新建会话传递模型与推理强度，等待目标窗口就绪后再应用桌面设置', async () => {
+  const defaults = { model: 'gpt-test', effort: 'high', permissionMode: 'manual' };
+  assert.deepEqual(codexStartSettings(defaults), { model: 'gpt-test', config: { model_reasoning_effort: 'high' } });
+  assert.deepEqual(codexStartSettings({ model: 'auto', effort: 'high' }), {});
+  assert.deepEqual(codexStartSettings({ effort: 'low' }), { config: { model_reasoning_effort: 'low' } });
+  assert.deepEqual(codexStartSettings(null), {});
+  const views = [undefined, { canSend: true }, { canSend: true, model: 'old' }];
+  const calls = [];
+  const desktop = {
+    async snapshot(id) {
+      assert.equal(id, 'new');
+      return views.shift() ?? (views.length ? undefined : { canSend: true, model: 'gpt-test' });
+    },
+    async setPermissionMode(...args) { calls.push(args); },
+    async setModelSettings(...args) { calls.push(args); }
+  };
+  const apply = () => applyCodexDesktopDefaults(desktop, 'new', defaults, () => ({ models: [] }));
+  assert.equal(await apply(), undefined);
+  assert.equal(views.length, 0);
+  assert.deepEqual(calls, [
+    ['new', { permissionMode: 'manual', confirmFullAccess: false }],
+    ['new', { model: 'gpt-test', effort: 'high', confirmUltra: false }, { models: [] }]
+  ]);
+  desktop.setModelSettings = async () => { throw new Error('模型不可用'); };
+  assert.match(await apply(), /模型不可用/);
+  desktop.setModelSettings = async () => ({ operation: 'confirmation' });
+  assert.match(await apply(), /弹窗/);
 });
 
 test('Kimi and Antigravity createThread automatically apply configured default permission, model, and effort', async () => {

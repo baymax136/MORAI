@@ -323,6 +323,11 @@ test('Antigravity distinguishes a provider failure from a retry, user text, or t
   assert.match(limited.turns[0].error, /限流/);
 });
 
+async function waitFor(predicate) {
+  for (let i = 0; i < 100 && !predicate(); i++) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.ok(predicate());
+}
+
 test('Antigravity quota errors release a stuck desktop turn and permit a new send', async t => {
   const home = makeTempAntigravityHome();
   const id = '11111111-1111-4111-8111-111111111111';
@@ -349,10 +354,6 @@ test('Antigravity quota errors release a stuck desktop turn and permit a new sen
   response.writeHead = () => {};
   response.write = chunk => {
     if (chunk.startsWith('event: state')) view = JSON.parse(chunk.split('data: ')[1]);
-  };
-  const waitFor = async predicate => {
-    for (let i = 0; i < 100 && !predicate(); i++) await new Promise(resolve => setTimeout(resolve, 20));
-    assert.ok(predicate());
   };
   assert.equal((await provider.listThreads()).threads.find(row => row.id === id).running, false);
   provider.stream(id, response);
@@ -408,6 +409,15 @@ test('Antigravity provider displays queued follow-up messages while a turn is ru
     assert.ok(queuedItem, 'expected queued user message bubble to be present in SSE state');
     assert.equal(queuedItem.text, '运行中追加的第二条消息');
     assert.match(queuedItem.queueStatus, /已排队/);
+    assert.ok(!queuedItem.canCancel);
+    await agy.send(threadId, { text: '等待编辑', delivery: 'queue', requestId: 'edit' });
+    await waitFor(() => events.at(-1).items.some(item => item.requestId === 'edit'));
+    const edit = events.at(-1).items.find(item => item.requestId === 'edit');
+    assert.ok(edit.canPromote && edit.canCancel);
+    assert.deepEqual(await agy.cancelQueued(threadId, { itemId: edit.id }),
+      { requestId: 'edit', text: '等待编辑', attachments: [], references: [] });
+    await waitFor(() => !events.at(-1).items.some(item => item.requestId === 'edit'));
+    assert.equal(sent.length, 1);
 
     // Once Antigravity dequeues and writes the message to transcript.jsonl, queued synthetic item disappears with no duplicate.
     const transcriptPath = join(home, 'brain', threadId, '.system_generated', 'logs', 'transcript.jsonl');

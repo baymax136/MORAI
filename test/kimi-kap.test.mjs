@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { WebSocketServer } from 'ws';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +14,44 @@ async function register(home, port, product) {
     host: '127.0.0.1', port, pid: process.pid, product
   }));
 }
+
+test('KAP subscription filters foreign retries and retains only safe attempt metadata', { timeout: 5000 }, async t => {
+  const home = await mkdtemp(join(tmpdir(), 'morai-kap-retry-'));
+  const ws = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  t.after(async () => {
+    for (const socket of ws.clients) socket.terminate();
+    ws.close();
+    await rm(home, { recursive: true, force: true });
+  });
+  await once(ws, 'listening');
+  await register(home, ws.address().port, 'kimi-code-cli');
+  await writeFile(join(home, 'server.token'), 'fixture-token');
+  const kap = createKimiKapClient({ home, cliSpec: null, fetchImpl: async () =>
+    Response.json({ code: 0, data: { kimi_agent_protocol_version: '1', home_dir: home } }) });
+  t.after(() => kap.close());
+  const [server] = await kap.servers();
+  const connected = once(ws, 'connection');
+  const seen = Promise.withResolvers();
+  const stop = server.watchRetries('target', seen.resolve);
+  t.after(stop);
+  const [socket, req] = await connected;
+  assert.equal(req.url, '/api/v1/ws');
+  assert.equal(req.headers.authorization, 'Bearer fixture-token');
+  const [request] = await once(socket, 'message');
+  assert.equal(JSON.parse(request).session_id, 'target');
+  const send = fields => socket.send(JSON.stringify({ session_id: 'target', agent_id: 'main', ...fields }));
+  send({ type: 'turns', turns: [{ turn_id: 'abc', turn_number: 0, steps: [] }] });
+  send({ type: 'turn.updated', turn_id: 'abc', step: { index: 2, finish_reason: 'error' } });
+  const update = { type: 'turn.updated', turn_id: 'abc', retry: {
+    attempt: 2, next_attempt: 3, max_attempts: 10, error: { name: 'timeout', message: 'Request timed out. private' }
+  } };
+  const other = { ...update, retry: { ...update.retry, attempt: 1 } };
+  send({ ...other, session_id: 'unrelated' });
+  send({ ...other, agent_id: 'another' });
+  send({ ...other, turn_id: 'old' });
+  send(update);
+  assert.deepEqual(await seen.promise, { turnId: 'turn-0', step: 2, failedAttempt: 2, maxAttempts: 10, timeout: true });
+});
 
 test('uses each Kimi home token and selects the KAP instance running the shared session', async t => {
   const root = await mkdtemp(join(tmpdir(), 'morai-kap-'));

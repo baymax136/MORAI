@@ -73,10 +73,9 @@ export function speechFingerprint(text) {
   return String(text || '').trim().replace(/\s+/g, ' ').slice(0, 240);
 }
 
-export function createAutoSpeakTracker(now = Date.now()) {
+export function createAutoSpeakTracker() {
   return {
-    openedAt: now,
-    userSentAt: 0,
+    pendingPrompt: undefined,
     seeded: false,
     hydratedReplies: false,
     hasSavedHistory: false,
@@ -106,170 +105,92 @@ export function selectAutoSpeakReplies(tracker, {
   active = false,
   allRows = [],
   liveRows = allRows,
-  now = Date.now(),
-  graceMs = 2500
+  comparablePrompt = text => String(text || '').trim()
 } = {}) {
   if (!tracker) return [];
 
-  const collectDone = rows => {
-    const out = [];
-    for (let rowIndex = 0; rowIndex < rows.length; rowIndex++) {
-      const row = rows[rowIndex];
-      const rowItems = row.items || [];
-      const turnId = row.turn?.id || '';
-      const turnDone = row.turn?.status === 'completed' || (row.turn?.saved && !active);
-      for (let itemIndex = 0; itemIndex < rowItems.length; itemIndex++) {
-        const item = rowItems[itemIndex];
-        if (item.kind !== 'agentMessage' || !item.text) continue;
-        // A message bubble is finalized once its turn completes, OR once a subsequent item
-        // (e.g. a Codex tool call or next reply bubble) has already appeared after it.
-        // Never mark a still-streaming tail bubble as done just because its phase is final_answer.
-        const followedByLaterItem = itemIndex < rowItems.length - 1 || rowIndex < rows.length - 1;
-        const done = Boolean(turnDone || followedByLaterItem);
-        if (done) {
-          out.push({
-            id: item.id,
-            turnId: turnId || item.turnId || '',
-            saved: Boolean(row.turn?.saved),
-            rowIndex,
-            text: item.text,
-            fp: speechFingerprint(item.text)
-          });
-        } else {
-          if (item.id) tracker.inProgressIds.add(item.id);
-          if (turnId) tracker.inProgressIds.add(turnId);
+  // A queued prompt is not part of the running turn. In particular it cannot
+  // finalize a streaming bubble or move the start of the reply we are watching.
+  const rows = liveRows.filter(row => !row.turn?.queued);
+  const promptRow = rows.findLastIndex(row => row.items?.some(item => item.kind === 'userMessage'));
+  const promptItems = rows[promptRow]?.items ?? [];
+  const promptIndex = promptItems.findLastIndex(item => item.kind === 'userMessage');
+  // Answers to an agent's clarification questions are user messages too.
+  const prompt = promptItems.findLast(item => item.kind === 'userMessage' && !item.questionReplies?.length);
+  const pending = tracker.pendingPrompt;
+  const matchesSend = pending && prompt && (pending.requestId && prompt.requestId
+    ? pending.requestId === prompt.requestId
+    : !pending.baseUserIds.includes(prompt.id) && (!pending.text || comparablePrompt(prompt.text).endsWith(pending.text)));
+  const aborted = turn => turn?.status === 'failed' || turn?.status === 'interrupted';
+
+  const completed = [];
+  const candidates = [];
+  const streaming = new Set();
+  for (let rowIndex = 0; rowIndex < rows.length; rowIndex++) {
+    const { turn, items = [] } = rows[rowIndex];
+    const turnDone = turn?.status === 'completed' || (turn?.saved && !active);
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.kind !== 'agentMessage' || !item.text) continue;
+      const turnId = turn?.id || item.turnId || '';
+      const afterPrompt = rowIndex > promptRow || (rowIndex === promptRow && i > promptIndex);
+      // A tool call or another bubble in the same turn finishes a commentary.
+      // A new question must never make the preceding reply eligible for speech.
+      if (!turnDone && !aborted(turn) && i === items.length - 1 && rowIndex === rows.length - 1) {
+        if (afterPrompt && (!pending || matchesSend)) {
+          if (item.id) streaming.add(item.id);
+          if (turnId) streaming.add(turnId);
         }
+        continue;
       }
+      const entry = { id: item.id, turnId, saved: Boolean(turn?.saved), rowIndex,
+        text: item.text, fp: speechFingerprint(item.text) };
+      completed.push(entry);
+      if (afterPrompt && !aborted(turn)) candidates.push(entry);
     }
-    return out;
-  };
-
-  const allCompleted = collectDone(allRows);
-  const liveCompleted = liveRows === allRows ? allCompleted : collectDone(liveRows);
-
-  const remember = (entries, rows) => {
-    for (const row of rows || []) {
-      if (row.turn?.id) tracker.knownTurnIds.add(row.turn.id);
-    }
-    for (const entry of entries) {
-      if (entry.id) tracker.spokenIds.add(entry.id);
-      if (entry.fp) tracker.spokenTexts.add(entry.fp);
-    }
-  };
-
-  const hasAnySavedRow = rows => (rows || []).some(row => row.turn?.saved);
-
-  if (connection !== 'live') {
-    remember(allCompleted, allRows);
-    if (allCompleted.length > 0) tracker.hydratedReplies = true;
-    if (hasAnySavedRow(allRows)) tracker.hasSavedHistory = true;
-    return [];
   }
 
-  if (!tracker.seeded) {
-    remember(allCompleted, allRows);
-    if (allCompleted.length > 0) tracker.hydratedReplies = true;
-    if (hasAnySavedRow(allRows)) tracker.hasSavedHistory = true;
-    // Do not finalize seeding on an empty snapshot while an active thread is still hydrating.
-    if (allRows.length > 0 || !active) tracker.seeded = true;
-    return [];
-  }
-
-  const freshList = liveCompleted.filter(entry =>
-    (!entry.id || !tracker.spokenIds.has(entry.id)) &&
-    (!entry.fp || !tracker.spokenTexts.has(entry.fp))
-  );
-  if (!freshList.length) {
-    for (const row of allRows) {
-      if (row.turn?.id) tracker.knownTurnIds.add(row.turn.id);
-      if (row.turn?.saved) tracker.hasSavedHistory = true;
-    }
-    return [];
-  }
-
+  // Snapshot the previous anchors before recording this frame. This also marks
+  // late historical rows as seen even when we are still waiting for the send.
   const wasStreaming = entry =>
-    (entry.id && tracker.inProgressIds.has(entry.id)) ||
-    (entry.turnId && tracker.inProgressIds.has(entry.turnId));
+    tracker.inProgressIds.has(entry.id) || tracker.inProgressIds.has(entry.turnId);
+  const rowIsKnown = row => tracker.knownTurnIds.has(row.turn?.id) || row.items?.some(item =>
+    item.kind === 'agentMessage' && item.text && (
+      tracker.spokenIds.has(item.id) || tracker.spokenTexts.has(speechFingerprint(item.text))
+    )
+  );
+  const lastKnown = rows.findLastIndex(rowIsKnown);
+  const firstSaved = !tracker.hasSavedHistory && allRows.some(row => row.turn?.saved);
+  const fresh = candidates.filter(entry => !tracker.spokenIds.has(entry.id) &&
+    (!tracker.spokenTexts.has(entry.fp) || (matchesSend && entry.id)));
 
-  // Late hydration of historical replies on thread entry (when initial live snapshot had 0 completed replies):
-  // seed them silently unless the entry was already observed streaming or the user sent a prompt here.
-  if (!tracker.hydratedReplies) {
-    const confirmedNew = freshList.filter(entry => wasStreaming(entry) || (tracker.userSentAt > 0 && !entry.saved));
-    remember(freshList, allRows);
-    tracker.hydratedReplies = true;
-    if (hasAnySavedRow(allRows)) tracker.hasSavedHistory = true;
-    if (!confirmedNew.length) {
-      // Single non-streaming reply arriving right after opening an empty snapshot is still initial hydration.
-      return [];
-    }
-    for (const entry of confirmedNew) {
-      if (entry.id) tracker.inProgressIds.delete(entry.id);
-      if (entry.turnId) tracker.inProgressIds.delete(entry.turnId);
-    }
-    return confirmedNew;
+  let replies = [];
+  if (connection === 'live' && matchesSend) {
+    // A fast reply may first appear in the saved history, with no streaming frame.
+    replies = fresh;
+    if (candidates.length || aborted(rows[promptRow].turn)) tracker.pendingPrompt = undefined;
+  } else if (connection === 'live' && tracker.seeded && !pending) {
+    // Entering a thread can asynchronously replace the visible desktop tail
+    // with many saved replies. Only a known stream can bypass these guards.
+    const bulk = new Set(fresh.filter(entry => !wasStreaming(entry)).map(entry => entry.rowIndex)).size > 2;
+    replies = fresh.filter(entry => wasStreaming(entry) || (
+      tracker.hydratedReplies && lastKnown !== -1 && entry.rowIndex >= lastKnown &&
+      !(firstSaved && entry.saved) && !bulk
+    ));
   }
 
-  // First arrival of saved rollout history (e.g. Codex CDP initially streamed only the visible DOM tail,
-  // then refreshSavedHistory asynchronously backfilled 8 saved turns / 48 historical replies).
-  // Seed all saved historical replies silently so switching back to Codex never replays old messages.
-  let candidates = freshList;
-  if (!tracker.hasSavedHistory && hasAnySavedRow(allRows)) {
-    tracker.hasSavedHistory = true;
-    const savedBackfill = freshList.filter(entry => entry.saved && !wasStreaming(entry));
-    if (savedBackfill.length) {
-      remember(savedBackfill, allRows.filter(row => row.turn?.saved));
-      candidates = freshList.filter(entry => !entry.saved || wasStreaming(entry));
-      if (!candidates.length) {
-        remember(freshList, allRows);
-        return [];
-      }
-    }
+  for (const row of allRows) {
+    if (row.turn?.id) tracker.knownTurnIds.add(row.turn.id);
   }
-
-  // Anchor lastKnownRowIndex by BOTH turn ID and message ID/text fingerprint so synthetic->saved
-  // turn ID transitions (e.g. Codex desktop turn -> rollout UUID) never lose the tail anchor.
-  const rowIsKnown = row => {
-    if (row.turn?.id && tracker.knownTurnIds.has(row.turn.id)) return true;
-    return (row.items || []).some(item =>
-      item.kind === 'agentMessage' && item.text && (
-        (item.id && tracker.spokenIds.has(item.id)) ||
-        tracker.spokenTexts.has(speechFingerprint(item.text))
-      )
-    );
-  };
-  const lastKnownRowIndex = liveRows.reduce((max, row, idx) => rowIsKnown(row) ? idx : max, -1);
-
-  // If the anchor was completely lost (e.g. full thread reload/replacement), never replay historical turns.
-  if (lastKnownRowIndex === -1) {
-    const tailIndex = liveRows.length - 1;
-    const confirmedNew = candidates.filter(entry =>
-      wasStreaming(entry) || (tracker.userSentAt > 0 && entry.rowIndex === tailIndex)
-    );
-    remember(freshList, allRows);
-    for (const entry of confirmedNew) {
-      if (entry.id) tracker.inProgressIds.delete(entry.id);
-      if (entry.turnId) tracker.inProgressIds.delete(entry.turnId);
-    }
-    return confirmedNew;
+  for (const entry of completed) {
+    if (entry.id) tracker.spokenIds.add(entry.id);
+    if (entry.fp) tracker.spokenTexts.add(entry.fp);
   }
-
-  // Guard against bulk multi-turn historical backfill arriving in a single frame.
-  const nonStreamingTurnIndexes = new Set(candidates.filter(e => !wasStreaming(e)).map(e => e.rowIndex));
-  const looksLikeBulkBackfill = nonStreamingTurnIndexes.size > 2 && !tracker.userSentAt;
-
-  const toSpeak = [];
-  for (const entry of candidates) {
-    const isAtOrAfterTail = entry.rowIndex >= lastKnownRowIndex;
-    const isNew = wasStreaming(entry) || (!looksLikeBulkBackfill && isAtOrAfterTail);
-    if (isNew) {
-      toSpeak.push(entry);
-      if (entry.id) tracker.inProgressIds.delete(entry.id);
-      if (entry.turnId) tracker.inProgressIds.delete(entry.turnId);
-    }
-  }
-
-  remember(freshList, allRows);
-  return toSpeak;
+  tracker.inProgressIds = streaming;
+  if (firstSaved) tracker.hasSavedHistory = true;
+  if (completed.length) tracker.hydratedReplies = true;
+  if (connection === 'live' && (rows.length || !active)) tracker.seeded = true;
+  return replies;
 }
 
 let nextAndroidSpeechId = 0;

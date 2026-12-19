@@ -1,0 +1,185 @@
+MORAI-Polish 1.7
+Copyright 2026 MORAI contributors
+This version reuses the frozen MORAI-Polish 1.6 graphs. A new preference
+and span-width head is trained on synthetic perturbations of public FLEURS
+and ASCEND training transcripts and then adapted on aligned ASR examples
+from the public training split. The earlier and new recovery weights are
+distributed together in FP16. The model retains the Apache-2.0 terms for
+the modified derivative. New original code is MIT-licensed.
+Modified ASCEND annotations remain under CC BY-SA 4.0. No training
+recordings, personal dictation, comparator outputs or application binaries
+are included. Test data and SayIt outputs were not used for weight updates.
+Credits, changes and source links from the preceding releases follow.
+
+MORAI-Polish 1.6
+Copyright 2026 MORAI contributors
+The 1.6 addition trains a residual recovery head with boundary and span
+classification on the frozen 1.5 representation. The deployment archive
+contains one shared quantized graph, auxiliary hidden outputs, the layout
+of the tensors and the additional head. The CUDA path uses the same graph
+and constructs temporary floating point tensors. No external model is
+fetched at inference. The 1.6 model components retain the Apache-2.0
+distribution terms for this derivative. Earlier notices follow.
+Training uses synthetic omissions of 1-3 characters in the public FLEURS
+Mandarin and ASCEND Mandarin training texts. An experimental alignment
+stage based on ASR hypotheses was evaluated separately. Modified ASCEND
+transcript annotations follow CC BY-SA 4.0. No public audio, private
+dictation, test ASR hypotheses, comparator model or runtime is included
+in the release archive.
+
+MORAI-Polish 1.5
+Copyright 2026 MORAI contributors
+This release adapts Google's Chinese BERT masked-language model. The new
+character model is a modified derivative distributed under Apache-2.0.
+https://huggingface.co/google-bert/bert-base-chinese/tree/8f23c25b06e129b6c986331a13d8d025a92cf0ea
+https://github.com/google-research/bert
+See LICENSE-Apache-2.0.txt. Changes include tied vocabulary pruning, sequence
+length reduction, speech-error fine-tuning, fitting against aligned ASR
+substitutions and per-channel INT8 storage. The existing mT5-based pointer
+editor is repacked in FP16 storage with FP32 arithmetic. Earlier credits
+below remain applicable. No ASR, SayIt worker or SayIt weights are bundled.
+The new editor was trained on publicly released FLEURS Mandarin transcripts
+and ASCEND Mandarin training split material, with synthetic corruption
+and aligned ASR drafts. See data sources and licenses below. Their audio,
+the paired corpora and private recordings are not distributed here.
+Any modified ASCEND transcript annotations follow CC BY-SA 4.0.
+Selection scripts are for evaluation and are not required for inference.
+
+MORAI-Polish 1.4 · Chinese dictation editing
+Copyright 2026 MORAI contributors
+
+The generative editor is a modified derivative of Google mT5-small.
+The mT5-based weights are distributed under Apache-2.0. The encoder is
+initialized from MORAI-Polish 0.6. Eight pretrained mT5 decoder layers
+with causal self-attention and cross-attention are adapted to generate
+edit spans and replacement characters. The mT5 output vocabulary is
+replaced by a compact vocabulary and dynamic input pointers. Pauses,
+punctuation and repeated-token features condition the encoder.
+The two existing fast-path ONNX models are preserved without changes.
+The original description below applies to these earlier fast models.
+
+Based on Google Research mT5 (Xue et al., 2021)
+https://github.com/google-research/multilingual-t5
+https://huggingface.co/google/mt5-small/tree/73fb5dbe4756edadc8fbe8c769b0a109493acf7a
+https://aclanthology.org/2021.naacl-main.41/
+
+FLEURS Mandarin (Google, Conneau et al., 2022), CC BY 4.0, supplied public
+transcripts and speech for derived examples. Partial takes were attenuated,
+resampled, spliced and transcribed. Train/dev/test splits were kept separate.
+Only the training partition of FLEURS was used to update weights. Neither personal recordings nor SayIt outputs were used
+as training data. The model bundle contains no recordings or ASR engines.
+Original code in this distribution is under the MIT license.
+https://huggingface.co/datasets/google/fleurs/tree/70bb2e84b976b7e960aa89f1c648e09c59f894dd
+https://creativecommons.org/licenses/by/4.0/
+
+MORAI-Polish 0.8 continues the MORAI-Polish 0.7 generator with additional
+disfluency and multi-turn repair data. Window-based re-decoding is optional.
+The ASR and SayIt models are separate, not included in this distribution.
+
+Version 0.9 continues the 0.8 checkpoint with additional simulated restarts,
+speech repairs and aligned ASR examples. A new optional acoustic comparison
+uses existing PCM and ASR results without additional learned weights.
+
+The evaluation recipes natural8.py and talk.py reference ASCEND (Lovenia et al.).
+The annotation offsets therein are distributed under CC BY-SA 4.0.
+These older evaluation samples use clips converted to PCM. Edited references
+mark limited disfluencies and are not official benchmark answers.
+https://huggingface.co/datasets/CAiRE/ASCEND/tree/737e9800ae31be9932ba8464c80366559bd28424
+https://creativecommons.org/licenses/by-sa/4.0/
+
+MORAI-Polish 1.0 continues the 0.9 checkpoint with mined and hand-annotated
+spontaneous Mandarin repairs, independently decoded ASR alignments, timing
+features and synthetic cases of repeated changes of mind. The source of
+additional training data is the ASCEND training partition, excluding
+speakers 9 and 16 throughout. These two speakers and the official validation
+and test sets supply evaluation clips. Audio and full transcriptions are
+not included. Annotation offsets in speech_pairs.py and fieldtalk.py and
+derived dataset annotations are offered under CC BY-SA 4.0. Retain the
+source credits, license links and modification notices when reusing them.
+
+ASCEND: A Spontaneous Chinese-English Dataset for Code-switching in
+Multi-turn Conversation, Lovenia et al., LREC 2022.
+https://github.com/CAiRE/ASCEND
+https://huggingface.co/datasets/CAiRE/ASCEND/tree/737e9800ae31be9932ba8464c80366559bd28424
+https://creativecommons.org/licenses/by-sa/4.0/
+The model and accompanying code do not distribute the separate ASR,
+TTS or SayIt runtimes or any private recordings.
+
+Version 1.1 fine-tunes the 1.0 generator with a contrastive loss on paired
+tokens and partially relabeled and extended spontaneous speech data.
+The deletion ranges for training in labels11.py and for held-out evaluation
+in session11.py are project annotations derived from the same ASCEND
+revision and are offered under CC BY-SA 4.0 as described above.
+The earlier training, model and data attributions remain applicable.
+
+Version 1.2 continues the 1.1 generator with contextual spelling candidates,
+paired substitution and preservation training, and explicit lexical prompts.
+The new public conversational evaluation offsets in session12.py are our
+adaptation of the ASCEND transcripts and use CC BY-SA 4.0 as above.
+No comparison model output or personal recordings were used for training.
+
+1.3 adapts the 1.2 model to phonetic and discourse candidate verification.
+session13.py uses new ASCEND annotation offsets under CC BY-SA 4.0 as above.
+The local pronunciation index is compiled using single-character readings
+from pypinyin 0.55.0 (https://github.com/mozillazg/python-pinyin) and
+filtered, rounded frequencies from jieba 0.42.1 (https://github.com/fxsjy/jieba).
+See pypinyin.LICENSE and jieba.LICENSE. Neither package is needed for inference.
+No private audio, SayIt worker, comparative model or ASR weights are included.
+
+Earlier model notice follows.
+
+1.4 fine-tunes the 1.3 derived generator with paired contexts and real Qwen3-ASR
+outputs for the above FLEURS and ASCEND training partitions. Evaluation uses
+additional FLEURS test utterances, and previously unused ASCEND audio.
+The annotated offsets in session14.py are adapted under CC BY-SA 4.0 as above.
+ASR, user audio and the separate SayIt evaluation engine are not bundled.
+
+
+MORAI-Polish 0.6 · supervised speech transcript editing for Chinese
+Copyright 2026 MORAI contributors
+
+The distributed model is a modified derivative of Google mT5-small under the
+Apache License, Version 2.0. See LICENSE-Apache-2.0.txt. The original work
+is by Google Research and contributors, Xue et al. (NAACL 2021).
+https://huggingface.co/google/mt5-small/tree/73fb5dbe4756edadc8fbe8c769b0a109493acf7a
+https://github.com/google-research/multilingual-t5
+https://aclanthology.org/2021.naacl-main.41/
+
+Changes include reduced lexical embeddings, fine-tuning the eight encoder
+layers, a learned boundary embedding and a new non-autoregressive edit and
+punctuation decoder. The original autoregressive decoder is not included.
+Export uses per-channel INT8 weights and floating-point inference.
+Version 0.2 continues training from the MORAI-Polish 0.1 checkpoint with
+expanded edit labels, contextual contrasts and spoken self-corrections.
+Version 0.3 continues from 0.2, adds contrastive context and fluency
+examples and interpolates two related editor checkpoints before export.
+Version 0.4 fine-tunes the verified 0.3 checkpoint with spoken corrections,
+contrasting contexts and restarts. The vocabulary and graph are unchanged.
+Version 0.5 continues the 0.4 editor on speech restarts, deliberate repetition
+and text corrections. Paired public recordings from the FLEURS Mandarin
+training split were transcribed locally with Qwen3-ASR 0.6B INT8. Selected
+character edits and short lexical contrasts were added to the output head.
+The public validation split is used for development only. The FLEURS test
+recordings and all personal audio are excluded from both training passes.
+Version 0.6 continues from 0.5 with false starts, repeated fragments,
+contextual spelling pairs and contrasting negatives. Simulated interruptions
+were formed by splicing time-adjusted partial takes of FLEURS training speech
+into the corresponding waveform, then transcribed locally with Qwen3-ASR.
+Only identifiable repeated spans were used as deletion targets. No personal
+recordings or SayIt outputs were used for training. Where present, the anchor
+is an unmodified copy of the 0.5 MORAI-Polish ONNX graph, also under Apache 2.0.
+
+Training text includes deduplicated Mandarin transcripts from Google FLEURS
+(Conneau et al., 2022), CC BY 4.0. Changes include synthetic disfluencies,
+punctuation changes and substitutions for supervised correction. Development
+text is used for validation. No source dataset or speech is redistributed.
+https://huggingface.co/datasets/google/fleurs/tree/70bb2e84b976b7e960aa89f1c648e09c59f894dd
+https://creativecommons.org/licenses/by/4.0/
+Upstream mT5 is pre-trained on mC4. Original web content remains subject to
+its source terms. Attribution does not imply endorsement.
+
+New MORAI source code and the synthetic example generator are MIT-licensed.
+See LICENSE-MIT.txt. No external ASR, SayIt executable, third-party polishing
+model or private test data is bundled in this model release.
+
+

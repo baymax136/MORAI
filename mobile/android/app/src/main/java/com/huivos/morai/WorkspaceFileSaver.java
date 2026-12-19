@@ -2,6 +2,7 @@ package com.huivos.morai;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.provider.DocumentsContract;
 import android.util.Base64;
@@ -16,9 +17,12 @@ import androidx.webkit.WebViewFeature;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 final class WorkspaceFileSaver {
@@ -64,9 +68,7 @@ final class WorkspaceFileSaver {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return;
         WebViewCompat.addWebMessageListener(view, "moraiFileSaver", Collections.singleton(origin),
             (webView, message, sourceOrigin, isMainFrame, reply) -> {
-                if (!isMainFrame || webView.getUrl() == null) return;
-                String path = Uri.parse(webView.getUrl()).getPath();
-                if (!"/".equals(path) && !"/index.html".equals(path) && !"/settings".equals(path)) return;
+                if (!isMainFrame || !isDownloadPage(webView)) return;
                 try {
                     JSONObject data = new JSONObject(message.getData());
                     String action = data.optString("action");
@@ -78,6 +80,49 @@ final class WorkspaceFileSaver {
                     reply.postMessage("{\"error\":\"无法启动文件保存。\"}");
                 }
             });
+        // Do not use the file writer's reply channel while a transfer is active.
+        WebViewCompat.addWebMessageListener(view, "moraiDownloadHistory", Collections.singleton(origin),
+            (webView, message, sourceOrigin, isMainFrame, reply) -> {
+                if (!isMainFrame || !isDownloadPage(webView)) return;
+                try {
+                    JSONArray keys = new JSONArray(message.getData());
+                    if (keys.length() > 80) return;
+                    Set<String> ids = new HashSet<>();
+                    for (int i = 0; i < keys.length(); i++) {
+                        String id = keys.optString(i);
+                        if (id.equals(java.util.UUID.fromString(id).toString())) ids.add(id);
+                    }
+                    writer.execute(() -> forgetSaved(ids));
+                } catch (Exception ignored) { }
+            });
+    }
+
+    private static boolean isDownloadPage(WebView view) {
+        String url = view.getUrl();
+        if (url == null) return false;
+        String path = Uri.parse(url).getPath();
+        return "/".equals(path) || "/index.html".equals(path) || "/settings".equals(path);
+    }
+
+    private void forgetSaved(Set<String> ids) {
+        SharedPreferences saved = activity.getSharedPreferences("morai-downloads", 0);
+        SharedPreferences.Editor changes = saved.edit();
+        Set<String> removed = new HashSet<>();
+        for (String id : ids) {
+            String value = saved.getString(id, null);
+            if (value == null) continue;
+            removed.add(value);
+            changes.remove(id);
+        }
+        changes.apply();
+        removed.removeAll(saved.getAll().values());
+        if (document != null) removed.remove(document.toString());
+        for (String uri : removed) {
+            try {
+                activity.getContentResolver().releasePersistableUriPermission(
+                    Uri.parse(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (RuntimeException ignored) { }
+        }
     }
 
     private void viewSaved(JavaScriptReplyProxy reply, String id) {

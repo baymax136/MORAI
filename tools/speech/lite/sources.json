@@ -1,0 +1,54 @@
+{
+  "base": {
+    "repo": "k2-fsa/icefall-asr-zipformer-wenetspeech-streaming-small",
+    "revision": "26e0e0501af3b8b32da2e2a600ae350e114111d2",
+    "files": {
+      "tokens.txt": {
+        "path": "data/lang_char/tokens.txt",
+        "size": 48697,
+        "hash": "8c50422d89670967ef2f910db94aa13fef8cf29b"
+      },
+      "decoder.onnx": {
+        "path": "exp/decoder-epoch-12-avg-2-chunk-16-left-256.onnx",
+        "size": 12408860,
+        "hash": "53aee85802b4d57237457382aa92ceb18811b3333650ef008e3864be59abf7ff"
+      },
+      "encoder.onnx": {
+        "path": "exp/encoder-epoch-12-avg-2-chunk-16-left-256.int8.onnx",
+        "size": 26246290,
+        "hash": "da5009f42dd5af5a26cca798cd9365aafcd5fd85e377df1fcc8a75624ebc2108"
+      },
+      "joiner.onnx": {
+        "path": "exp/joiner-epoch-12-avg-2-chunk-16-left-256.onnx",
+        "size": 11362391,
+        "hash": "3a2bcfd3837c04232022e34c0bf4215fb2746e707c30b61de5490c1d6a465985"
+      }
+    }
+  },
+  "data": {
+    "repo": "datasets/google/fleurs",
+    "revision": "70bb2e84b976b7e960aa89f1c648e09c59f894dd",
+    "files": {
+      "dev.tar.gz": {
+        "path": "data/cmn_hans_cn/audio/dev.tar.gz",
+        "size": 217347747,
+        "hash": "3bc33212d5974eef7feb04bc4792458d6cd7e14ff10a1a24772f3c45ea87a822"
+      },
+      "train.tar.gz": {
+        "path": "data/cmn_hans_cn/audio/train.tar.gz",
+        "size": 1771862730,
+        "hash": "812346f79314a46347e1ed481c4948626fa63a6220e511907d1ec5860855df68"
+      },
+      "dev.tsv": {
+        "path": "data/cmn_hans_cn/dev.tsv",
+        "size": 205248,
+        "hash": "bd100387f1cc9861653500cbfeda3270d0e8dddf"
+      },
+      "train.tsv": {
+        "path": "data/cmn_hans_cn/train.tsv",
+        "size": 1658957,
+        "hash": "bec324393c5018fbb00c48021cb4a4b3f56f0250"
+      }
+    }
+  }
+}

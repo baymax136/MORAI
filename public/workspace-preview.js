@@ -1,6 +1,7 @@
 import DOMPurify from '/vendor/dompurify.js';
 import { element, renderCodeBlock, renderMarkdown } from './message.js';
 import { fetchWorkspaceDownload } from './workspace-download.js';
+import { zoomableImage } from './preview-zoom.js';
 
 export function canPreview(name) {
   return /^(?:dockerfile|makefile|readme|license|gemfile|procfile)$/i.test(name) ||
@@ -308,7 +309,7 @@ async function switchablePreview(box, data, ext, signal, svgBlob, url) {
     image.src = URL.createObjectURL(svgBlob.slice(0, svgBlob.size, 'image/svg+xml'));
     signal.addEventListener('abort', () => URL.revokeObjectURL(image.src), { once: true });
     image.onerror = () => image.replaceWith(element('p', '图片加载失败，可切换到源码查看。', 'subtext'));
-    rendered.append(image);
+    zoomableImage(rendered, image, signal);
   } else if (/^x?html?$/.test(ext) && data.projectHtml && data.relPath) {
     const status = element('span', '', 'subtext');
     toolbar.append(status);
@@ -333,7 +334,7 @@ async function switchablePreview(box, data, ext, signal, svgBlob, url) {
   } else await structuredPreview(rendered, ext, text);
 }
 
-export async function renderPreview(box, data, url, signal, cache, onProgress) {
+export async function renderPreview(box, data, url, signal, cache, onProgress, unavailable) {
   const ext = data.name.split('.').pop().toLowerCase();
   const documentFile = /^(pdf|docx|pptx|odt|odp|zip)$/.test(ext);
   const spreadsheet = /^(xlsx?|xlsm|xlsb|ods)$/.test(ext);
@@ -346,7 +347,7 @@ export async function renderPreview(box, data, url, signal, cache, onProgress) {
     if (!direct) {
       const limit = spreadsheet ? 12 : media ? 96 : 32;
       if (data.size > limit * 1024 ** 2) {
-        box.append(element('p', '此文件超出预览上限（' + limit + ' MB），请下载原文件。', 'subtext'));
+        unavailable('此文件超出预览上限（' + limit + ' MB）。');
         return;
       }
       const progress = element('p', '正在加载预览…', 'subtext');
@@ -381,15 +382,16 @@ export async function renderPreview(box, data, url, signal, cache, onProgress) {
     if (media) { view.controls = true; view.preload = 'metadata'; view.playsInline = true; }
     else view.alt = data.name;
     view.onerror = () => {
-      if (!signal.aborted) view.replaceWith(element('p', '当前设备无法预览此格式，请下载原文件。', 'subtext'));
+      if (!signal.aborted) unavailable('当前设备无法预览此格式。');
     };
     view.src = src;
-    box.append(view);
+    if (media) box.append(view);
+    else zoomableImage(box, view, signal);
   } else if (data.kind === 'markdown' || data.kind === 'text' && /^(x?html?|csv|tsv|jsonl?|ndjson|xml)$/.test(ext)) {
     await switchablePreview(box, data, ext, signal, null, url);
   } else if (data.kind === 'text') {
     await sourcePreview(box, data.name, ext, data.text);
   } else {
-    box.append(element('p', '此格式暂不支持预览，请下载原文件。', 'subtext'));
+    unavailable('此格式暂不支持预览。');
   }
 }

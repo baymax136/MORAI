@@ -40,6 +40,7 @@
     "playwright-core": "^1.65.1",
     "qrcode": "^1.5.4",
     "sherpa-onnx-node": "^2.0.3",
+    "smol-toml": "1.9.1",
     "undici": "^7.30.5",
     "werift": "0.24.2",
     "ws": "^8.23.0"

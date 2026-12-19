@@ -231,6 +231,7 @@ export function showRemoteControl({
   actions.id = 'remote-actions';
   actions.hidden = true;
   const menu = controlButton('关闭菜单', 'action-button remote-menu-toggle', () => toggleMenu(false));
+  menu.dataset.backButton = '';
   menu.setAttribute('aria-controls', actions.id);
   menu.setAttribute('aria-expanded', 'true');
   const close = controlButton('×', 'action-button remote-close', () => sheet.close(), '关闭远程画面');

@@ -1,4 +1,5 @@
 const paths = {
+  inbox: '<path d="m3 13 3.6-9h10.8l3.6 9v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 13h5a4 4 0 0 0 8 0h5"/>',
   pause: '<path d="M8 5v14M16 5v14" stroke-width="3"/>',
   play: '<path d="m7 4 13 8-13 8Z" fill="currentColor" stroke="none"/>',
   locate: '<circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>',
@@ -8,7 +9,10 @@ const paths = {
   'arrow-up': '<path d="M12 19V5m-6 6 6-6 6 6"/>',
   'arrow-down': '<path d="M12 5v14m-6-6 6 6 6-6"/>',
   handoff: '<path d="M4 18v-3a5 5 0 0 1 5-5h10m-5-5 5 5-5 5"/>',
+  undo: '<path d="m9 4-5 5 5 5M4 9h10a5 5 0 0 1 0 10H8"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  lock: '<rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v2"/>',
+  unlock: '<rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10-1M12 15v2"/>',
   more: '<circle cx="5" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="19" cy="12" r="1" fill="currentColor"/>',
   folder: '<path d="M3 7v12h16l2-8H7l-2 8M3 7V5h6l2 2h7v4"/>',
   'folder-open': '<path d="M3 7v12h16l2-10H7L3 19M3 7V5h6l2 2h7v2"/>',

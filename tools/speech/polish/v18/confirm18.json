@@ -1,0 +1,1035 @@
+[
+  {
+    "group": "revision",
+    "difficulty": "everyday",
+    "input": "晚点给我打办公室电话，啊不，打手机，座机坏了。",
+    "expected": "晚点给我打手机，座机坏了。",
+    "patterns": [
+      "晚点",
+      "给我",
+      "打手机",
+      "座机坏了"
+    ],
+    "obsolete": "办公室电话"
+  },
+  {
+    "group": "revision",
+    "difficulty": "everyday",
+    "input": "预订两张成人票，不对，一张成人票，另一张是学生票。",
+    "expected": "预订一张成人票，另一张是学生票。",
+    "patterns": [
+      "预订",
+      "一张成人票|1张成人票",
+      "学生票"
+    ],
+    "obsolete": "两张成人票|2张成人票"
+  },
+  {
+    "group": "revision",
+    "difficulty": "everyday",
+    "input": "快递送去保安亭，哦说错了，送到收发室，麻烦你了。",
+    "expected": "快递送到收发室，麻烦你了。",
+    "patterns": [
+      "快递",
+      "送到",
+      "收发室",
+      "麻烦你"
+    ],
+    "obsolete": "保安亭"
+  },
+  {
+    "group": "revision",
+    "difficulty": "everyday",
+    "input": "我想买一瓶洗发水，哎不对，买一瓶护发素，还是那个牌子。",
+    "expected": "我想买一瓶护发素，还是那个牌子。",
+    "patterns": [
+      "买",
+      "一瓶|1瓶",
+      "护发素",
+      "那个牌子"
+    ],
+    "obsolete": "洗发水"
+  },
+  {
+    "group": "revision",
+    "difficulty": "everyday",
+    "input": "麻烦到龙华站接我，等等，应该是龙泉站，出口见。",
+    "expected": "麻烦到龙泉站接我，出口见。",
+    "patterns": [
+      "龙泉站",
+      "接我",
+      "出口见"
+    ],
+    "obsolete": "龙华站"
+  },
+  {
+    "group": "revision",
+    "difficulty": "everyday",
+    "input": "鸡蛋给我煎一个，呃不，煎两个，别放太多油。",
+    "expected": "鸡蛋给我煎两个，别放太多油。",
+    "patterns": [
+      "鸡蛋",
+      "煎",
+      "两个|2个",
+      "别放太多油"
+    ],
+    "obsolete": "一个|1个"
+  },
+  {
+    "group": "revision",
+    "difficulty": "everyday",
+    "input": "柜门做成白色的，算了，改成原木色的吧，耐看。",
+    "expected": "柜门做成原木色的吧，耐看。",
+    "patterns": [
+      "柜门",
+      "原木色",
+      "耐看"
+    ],
+    "obsolete": "白色"
+  },
+  {
+    "group": "revision",
+    "difficulty": "everyday",
+    "input": "先去买菜，哎不，先去加油，车快没油了。",
+    "expected": "先去加油，车快没油了。",
+    "patterns": [
+      "先去加油",
+      "车",
+      "快没油"
+    ],
+    "obsolete": "买菜"
+  },
+  {
+    "group": "revision",
+    "difficulty": "everyday",
+    "input": "明天帮我拿一下干洗的西装。啊我说错了，是大衣，取衣码在短信里。",
+    "expected": "明天帮我拿一下干洗的大衣，取衣码在短信里。",
+    "patterns": [
+      "明天",
+      "拿",
+      "干洗",
+      "大衣",
+      "取衣码",
+      "短信"
+    ],
+    "obsolete": "西装"
+  },
+  {
+    "group": "revision",
+    "difficulty": "everyday",
+    "input": "你把合照发到我邮箱，不对，发到我微信就行。",
+    "expected": "你把合照发到我微信就行。",
+    "patterns": [
+      "合照",
+      "发",
+      "微信"
+    ],
+    "obsolete": "邮箱"
+  },
+  {
+    "group": "revision",
+    "difficulty": "everyday",
+    "input": "给孩子约星期天学游泳，改一下，星期六学，教练不用换。",
+    "expected": "给孩子约星期六学游泳，教练不用换。",
+    "patterns": [
+      "孩子",
+      "星期六|周六",
+      "游泳",
+      "教练不用换"
+    ],
+    "obsolete": "星期天|周日|星期日"
+  },
+  {
+    "group": "revision",
+    "difficulty": "everyday",
+    "input": "我住的是三零二，哎不是，三零三，敲门就有人。",
+    "expected": "我住的是三零三，敲门就有人。",
+    "patterns": [
+      "我住",
+      "三零三|303",
+      "敲门",
+      "有人"
+    ],
+    "obsolete": "三零二|302"
+  },
+  {
+    "group": "revision",
+    "difficulty": "everyday",
+    "input": "今晚订六个人的桌，哦忘了算我自己，订七个人的桌。",
+    "expected": "今晚订七个人的桌。",
+    "patterns": [
+      "今晚",
+      "订",
+      "七个人|7个人",
+      "桌"
+    ],
+    "obsolete": "六个人|6个人"
+  },
+  {
+    "group": "revision",
+    "difficulty": "everyday",
+    "input": "卡片上写亲爱的阿姨，哦不对，写亲爱的小姨，落款写小宝。",
+    "expected": "卡片上写亲爱的小姨，落款写小宝。",
+    "patterns": [
+      "卡片",
+      "亲爱的小姨",
+      "落款",
+      "小宝"
+    ],
+    "obsolete": "阿姨"
+  },
+  {
+    "group": "revision",
+    "difficulty": "everyday",
+    "input": "明天中午十一点开播，说错了，明天中午十二点开播，别错过。",
+    "expected": "明天中午十二点开播，别错过。",
+    "patterns": [
+      "明天",
+      "中午",
+      "十二点|12点",
+      "开播",
+      "别错过"
+    ],
+    "obsolete": "十一点|11点"
+  },
+  {
+    "group": "revision",
+    "difficulty": "everyday",
+    "input": "这次聚餐我来订餐厅，啊不，小兰来订餐厅，我负责买饮料。",
+    "expected": "这次聚餐小兰来订餐厅，我负责买饮料。",
+    "patterns": [
+      "聚餐",
+      "小兰",
+      "订餐厅",
+      "我负责买饮料"
+    ],
+    "obsolete": "我来订餐厅"
+  },
+  {
+    "group": "revision",
+    "difficulty": "everyday",
+    "input": "请换成大杯，算了，还是小杯吧，喝不完。",
+    "expected": "请换成小杯吧，喝不完。",
+    "patterns": [
+      "小杯",
+      "喝不完"
+    ],
+    "obsolete": "大杯"
+  },
+  {
+    "group": "revision",
+    "difficulty": "everyday",
+    "input": "师傅走高速，不好意思我改主意了，走国道，不着急。",
+    "expected": "师傅走国道，不着急。",
+    "patterns": [
+      "师傅",
+      "走国道",
+      "不着急"
+    ],
+    "obsolete": "高速"
+  },
+  {
+    "group": "revision",
+    "difficulty": "everyday",
+    "input": "被子放阳台晒，等一下，拿到楼顶晒，那里太阳好。",
+    "expected": "被子拿到楼顶晒，那里太阳好。",
+    "patterns": [
+      "被子",
+      "楼顶",
+      "晒",
+      "太阳好"
+    ],
+    "obsolete": "阳台"
+  },
+  {
+    "group": "revision",
+    "difficulty": "everyday",
+    "input": "收据开我的名字，不，开我爱人的名字，证件带来了。",
+    "expected": "收据开我爱人的名字，证件带来了。",
+    "patterns": [
+      "收据",
+      "我爱人的名字",
+      "证件带来了"
+    ],
+    "obsolete": "开我的名字"
+  },
+  {
+    "group": "revision",
+    "difficulty": "complex",
+    "input": "别急着走，我把楼号再说一遍，十二栋，哦等下，十二是单元号，楼号是九栋。",
+    "expected": "别急着走，楼号是九栋，十二是单元号。",
+    "patterns": [
+      "别急着走",
+      "九栋|9栋",
+      "十二是单元号|12是单元号"
+    ],
+    "obsolete": "十二栋|12栋"
+  },
+  {
+    "group": "revision",
+    "difficulty": "complex",
+    "input": "要是他答应的话，你就让他当主持人。哎不，他怕上台，还是让他管灯光，主持人另找。",
+    "expected": "要是他答应的话，还是让他管灯光，他怕上台，主持人另找。",
+    "patterns": [
+      "答应的话",
+      "他管灯光",
+      "怕上台",
+      "主持人另找"
+    ],
+    "obsolete": "他当主持人"
+  },
+  {
+    "group": "revision",
+    "difficulty": "complex",
+    "input": "你那边听得见吗？目的地是甘泉路，哦不对，甘泉街，我把路和街搞混了，司机师傅知道。",
+    "expected": "你那边听得见吗？目的地是甘泉街，司机师傅知道。",
+    "patterns": [
+      "听得见",
+      "目的地",
+      "甘泉街",
+      "司机师傅知道"
+    ],
+    "obsolete": "甘泉路"
+  },
+  {
+    "group": "revision",
+    "difficulty": "complex",
+    "input": "要蓝莓的，算了，草莓的吧。哎对了她不吃草莓，最后给我打包一份芒果的，勺子带上。",
+    "expected": "她不吃草莓，给我打包一份芒果的，勺子带上。",
+    "patterns": [
+      "不吃草莓",
+      "打包",
+      "一份芒果|1份芒果",
+      "勺子带上"
+    ],
+    "obsolete": "蓝莓|草莓的"
+  },
+  {
+    "group": "revision",
+    "difficulty": "complex",
+    "input": "说到值班费，周末一天补八十。我收回刚才那个数，最新的标准是一天补一百二，工作日不变。",
+    "expected": "说到值班费，周末一天补一百二，工作日不变。",
+    "patterns": [
+      "值班费",
+      "周末",
+      "一天补|1天补",
+      "一百二|120",
+      "工作日不变"
+    ],
+    "obsolete": "八十|80"
+  },
+  {
+    "group": "revision",
+    "difficulty": "complex",
+    "input": "叶子背面喷点水，啊我弄反了，只能喷正面，背面不能沾水，小心点。",
+    "expected": "叶子只能喷正面，背面不能沾水，小心点。",
+    "patterns": [
+      "叶子",
+      "只能喷正面",
+      "背面不能沾水",
+      "小心点"
+    ],
+    "obsolete": "背面喷点水"
+  },
+  {
+    "group": "revision",
+    "difficulty": "complex",
+    "input": "报名表上职业写设计师，哎也不对，先写美工，等一下就按工牌写插画师，别加别的。",
+    "expected": "报名表上职业按工牌写插画师，别加别的。",
+    "patterns": [
+      "报名表",
+      "职业",
+      "工牌",
+      "插画师",
+      "别加别的"
+    ],
+    "obsolete": "设计师|美工"
+  },
+  {
+    "group": "revision",
+    "difficulty": "complex",
+    "input": "我给你留了靠门的位置，准确点说，是靠窗第二排，门边那个是留给相机的。",
+    "expected": "我给你留了靠窗第二排的位置，门边那个是留给相机的。",
+    "patterns": [
+      "我给你留",
+      "靠窗第二排|靠窗第2排",
+      "位置",
+      "门边",
+      "相机"
+    ],
+    "obsolete": "靠门的位置"
+  },
+  {
+    "group": "revision",
+    "difficulty": "complex",
+    "input": "你带吉他我带音箱。哦抱歉，刚又说反了，我带吉他你带音箱，咱俩别都拿重了。",
+    "expected": "我带吉他你带音箱，咱俩别都拿重了。",
+    "patterns": [
+      "我带吉他",
+      "你带音箱",
+      "别都拿重"
+    ],
+    "obsolete": "你带吉他|我带音箱"
+  },
+  {
+    "group": "revision",
+    "difficulty": "complex",
+    "input": "把密码发群里，啊千万别，我收回，别发密码，把取件流程发群里就好。",
+    "expected": "别发密码，把取件流程发群里就好。",
+    "patterns": [
+      "别发密码",
+      "取件流程",
+      "发群里"
+    ],
+    "obsolete": "密码发群里"
+  },
+  {
+    "group": "revision",
+    "difficulty": "complex",
+    "input": "口令是向前一步，啊，等等，前面说的那句作废，口令是原地转身，孩子们跟着做。",
+    "expected": "口令是原地转身，孩子们跟着做。",
+    "patterns": [
+      "口令",
+      "原地转身",
+      "孩子们",
+      "跟着做"
+    ],
+    "obsolete": "向前一步|向前1步"
+  },
+  {
+    "group": "revision",
+    "difficulty": "complex",
+    "input": "晚上下班要是早，就过来接我，嗯不，来接外公，我自己坐地铁回去。",
+    "expected": "晚上下班要是早，就过来接外公，我自己坐地铁回去。",
+    "patterns": [
+      "晚上",
+      "下班要是早",
+      "接外公",
+      "我自己",
+      "地铁"
+    ],
+    "obsolete": "接我"
+  },
+  {
+    "group": "revision",
+    "difficulty": "complex",
+    "input": "海报角上印上个月的日期，呃刚没说明白，是下个月的日期，别印今天的。",
+    "expected": "海报角上印下个月的日期，别印今天的。",
+    "patterns": [
+      "海报角上",
+      "印",
+      "下个月的日期",
+      "别印今天"
+    ],
+    "obsolete": "上个月"
+  },
+  {
+    "group": "revision",
+    "difficulty": "complex",
+    "input": "明年春天动身，哦算错了，现在已经跨年了，今年春天就走，同行的还是那几位。",
+    "expected": "今年春天就走，同行的还是那几位。",
+    "patterns": [
+      "今年春天",
+      "走",
+      "同行",
+      "还是那几位"
+    ],
+    "obsolete": "明年春天"
+  },
+  {
+    "group": "revision",
+    "difficulty": "complex",
+    "input": "先把第八页抽出来，诶不对，抽第九页，等等我数完了，第十页才是空的，抽第十页。",
+    "expected": "第十页才是空的，把第十页抽出来。",
+    "patterns": [
+      "第十页|第10页",
+      "空的",
+      "抽"
+    ],
+    "obsolete": "第八页|第九页|第[89]页"
+  },
+  {
+    "group": "revision",
+    "difficulty": "complex",
+    "input": "爷爷回家之前把碗收了，哦，我嘴瓢了，应该是爷爷回家之后再收，还得给他盛饭。",
+    "expected": "爷爷回家之后再收碗，还得给他盛饭。",
+    "patterns": [
+      "爷爷回家之后",
+      "收",
+      "碗",
+      "盛饭"
+    ],
+    "obsolete": "回家之前"
+  },
+  {
+    "group": "revision",
+    "difficulty": "complex",
+    "input": "这台留在店里，那台搬走。等一下我指错了，这台搬走，那台留店里，都是白色的。",
+    "expected": "这台搬走，那台留店里，都是白色的。",
+    "patterns": [
+      "这台搬走",
+      "那台留店里",
+      "都是白色的"
+    ],
+    "obsolete": "这台留|那台搬"
+  },
+  {
+    "group": "revision",
+    "difficulty": "complex",
+    "input": "礼品别包起来，哎不是，我把话说岔了，是别包花束，礼品还是包起来。",
+    "expected": "别包花束，礼品还是包起来。",
+    "patterns": [
+      "别包花束",
+      "礼品",
+      "还是包起来"
+    ],
+    "obsolete": "礼品别包"
+  },
+  {
+    "group": "revision",
+    "difficulty": "complex",
+    "input": "这趟大概两小时，唔，从出门算的话得加上路上那一段，我改一下，一共三个半小时。",
+    "expected": "从出门算，这趟一共三个半小时。",
+    "patterns": [
+      "出门算",
+      "这趟",
+      "一共",
+      "三个半小时|3个半小时"
+    ],
+    "obsolete": "两小时|2小时"
+  },
+  {
+    "group": "revision",
+    "difficulty": "complex",
+    "input": "投给二号吧，啊不投三号，等一下，只有一张票是吧？那我最后决定投五号。",
+    "expected": "我最后决定投五号。",
+    "patterns": [
+      "最后决定",
+      "投五号|投5号"
+    ],
+    "obsolete": "二号|三号|[23]号"
+  },
+  {
+    "group": "preserve",
+    "difficulty": "everyday",
+    "input": "办公室电话打不通就打手机，不用两个号码都留语音。",
+    "expected": "办公室电话打不通就打手机，不用两个号码都留语音。",
+    "patterns": [
+      "办公室电话",
+      "打不通",
+      "打手机",
+      "不用",
+      "两个号码|2个号码"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "everyday",
+    "input": "两张成人票和一张学生票都要纸质的，我拿去报销。",
+    "expected": "两张成人票和一张学生票都要纸质的，我拿去报销。",
+    "patterns": [
+      "两张成人票|2张成人票",
+      "一张学生票|1张学生票",
+      "都要纸质"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "everyday",
+    "input": "收发室跟保安亭挨着，你放哪边都行，签收的人记得写全名。",
+    "expected": "收发室跟保安亭挨着，你放哪边都行，签收的人记得写全名。",
+    "patterns": [
+      "收发室",
+      "保安亭",
+      "哪边都行",
+      "写全名"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "everyday",
+    "input": "护发素用完再换牌子吧，头发长了用得快。",
+    "expected": "护发素用完再换牌子吧，头发长了用得快。",
+    "patterns": [
+      "护发素",
+      "用完",
+      "再换牌子",
+      "头发"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "everyday",
+    "input": "龙华站开往龙泉站的车还有几趟？我怕错过末班。",
+    "expected": "龙华站开往龙泉站的车还有几趟？我怕错过末班。",
+    "patterns": [
+      "龙华站",
+      "开往龙泉站",
+      "几趟",
+      "末班"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "everyday",
+    "input": "我说煎两个鸡蛋就够了，不是说只许煎两个。",
+    "expected": "我说煎两个鸡蛋就够了，不是说只许煎两个。",
+    "patterns": [
+      "煎两个鸡蛋|煎2个鸡蛋",
+      "不是说",
+      "只许煎两个|只许煎2个"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "everyday",
+    "input": "白色台面配原木色柜门，柜子里面什么颜色都行。",
+    "expected": "白色台面配原木色柜门，柜子里面什么颜色都行。",
+    "patterns": [
+      "白色台面",
+      "原木色柜门",
+      "里面",
+      "什么颜色都行"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "everyday",
+    "input": "先去加油再去买菜，菜场出来调头不方便。",
+    "expected": "先去加油再去买菜，菜场出来调头不方便。",
+    "patterns": [
+      "先去加油",
+      "再去买菜",
+      "调头",
+      "不方便"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "everyday",
+    "input": "我把大衣送去洗了，西装没送，等等看天晴不晴。",
+    "expected": "我把大衣送去洗了，西装没送，等等看天晴不晴。",
+    "patterns": [
+      "大衣送去洗",
+      "西装没送",
+      "等等看"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "everyday",
+    "input": "那张合照你邮件发一份，微信再发一份，给两个人看的。",
+    "expected": "那张合照你邮件发一份，微信再发一份，给两个人看的。",
+    "patterns": [
+      "邮件发一份|邮件发1份",
+      "微信再发一份|微信再发1份",
+      "两个人|2个人"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "everyday",
+    "input": "周六没课，换到周日是上个月的事儿，这周照常。",
+    "expected": "周六没课，换到周日是上个月的事儿，这周照常。",
+    "patterns": [
+      "周六没课",
+      "周日",
+      "上个月",
+      "这周照常"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "everyday",
+    "input": "三零三号房的浴巾送到三零二去了，帮忙找一下。",
+    "expected": "三零三号房的浴巾送到三零二去了，帮忙找一下。",
+    "patterns": [
+      "三零三|303",
+      "浴巾",
+      "三零二|302",
+      "找一下"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "everyday",
+    "input": "定了七个座，少来一个人，六个人吃得下这些菜吗？",
+    "expected": "定了七个座，少来一个人，六个人吃得下这些菜吗？",
+    "patterns": [
+      "七个座|7个座",
+      "少来一个人|少来1个人",
+      "六个人|6个人"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "everyday",
+    "input": "她管我小姨也叫阿姨，小朋友分不清这些称呼。",
+    "expected": "她管我小姨也叫阿姨，小朋友分不清这些称呼。",
+    "patterns": [
+      "小姨",
+      "阿姨",
+      "分不清",
+      "称呼"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "everyday",
+    "input": "十一点开门，十二点才开播，等一下还有设备要调。",
+    "expected": "十一点开门，十二点才开播，等一下还有设备要调。",
+    "patterns": [
+      "十一点开门|11点开门",
+      "十二点才开播|12点才开播",
+      "设备要调"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "everyday",
+    "input": "小兰订餐，我买饮料，阿乐呢，帮忙搬桌子吧。",
+    "expected": "小兰订餐，我买饮料，阿乐呢，帮忙搬桌子吧。",
+    "patterns": [
+      "小兰订餐",
+      "我买饮料",
+      "阿乐",
+      "搬桌子"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "everyday",
+    "input": "小杯要两杯，大杯只要一杯，带走喝的。",
+    "expected": "小杯要两杯，大杯只要一杯，带走喝的。",
+    "patterns": [
+      "小杯",
+      "两杯|2杯",
+      "大杯只要一杯|大杯只要1杯"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "everyday",
+    "input": "去的时候走高速，回来走国道，我想看一眼江边的风景。",
+    "expected": "去的时候走高速，回来走国道，我想看一眼江边的风景。",
+    "patterns": [
+      "去的时候",
+      "走高速",
+      "回来走国道",
+      "江边"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "everyday",
+    "input": "阳台晒床单，楼顶晒被子，别收别人的就行。",
+    "expected": "阳台晒床单，楼顶晒被子，别收别人的就行。",
+    "patterns": [
+      "阳台晒床单",
+      "楼顶晒被子",
+      "别收别人的"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "everyday",
+    "input": "我爱人的名字写在下面，我的签在上面，别签反了。",
+    "expected": "我爱人的名字写在下面，我的签在上面，别签反了。",
+    "patterns": [
+      "我爱人的名字",
+      "下面",
+      "我的签",
+      "上面",
+      "别签反"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "complex",
+    "input": "“楼号”和“单元号”都要念，录制时有人把这两个词讲反了。",
+    "expected": "“楼号”和“单元号”都要念，录制时有人把这两个词讲反了。",
+    "patterns": [
+      "楼号",
+      "单元号",
+      "都要念",
+      "两个词|2个词",
+      "讲反了"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "complex",
+    "input": "我没说不让他当主持人，我是说灯光也要安排个人管。",
+    "expected": "我没说不让他当主持人，我是说灯光也要安排个人管。",
+    "patterns": [
+      "没说不让他当主持人",
+      "灯光",
+      "安排个人管"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "complex",
+    "input": "他问我去甘泉路还是甘泉街。名字差一个字，我也没弄清，你先别打车。",
+    "expected": "他问我去甘泉路还是甘泉街。名字差一个字，我也没弄清，你先别打车。",
+    "patterns": [
+      "甘泉路",
+      "甘泉街",
+      "差一个字|差1个字",
+      "没弄清",
+      "先别打车"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "complex",
+    "input": "小的爱吃蓝莓，大的原来吃草莓，现在只肯吃芒果，一人买一份。",
+    "expected": "小的爱吃蓝莓，大的原来吃草莓，现在只肯吃芒果，一人买一份。",
+    "patterns": [
+      "小的",
+      "蓝莓",
+      "大的",
+      "草莓",
+      "芒果",
+      "一人买一份|1人买1份"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "complex",
+    "input": "上个月一天补八十，这个月涨到一百二，是两个月的账，别合成一个数。",
+    "expected": "上个月一天补八十，这个月涨到一百二，是两个月的账，别合成一个数。",
+    "patterns": [
+      "补八十|补80",
+      "一百二|120",
+      "两个月的账|2个月的账",
+      "别合"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "complex",
+    "input": "那张卡翻过来看，正面不对，背面才是二维码，扫码别点错。",
+    "expected": "那张卡翻过来看，正面不对，背面才是二维码，扫码别点错。",
+    "patterns": [
+      "正面不对",
+      "背面才是二维码",
+      "别点错"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "complex",
+    "input": "我先当美工，再转设计师，最后干了三年插画师。简历上这几段经历都保留。",
+    "expected": "我先当美工，再转设计师，最后干了三年插画师。简历上这几段经历都保留。",
+    "patterns": [
+      "美工",
+      "设计师",
+      "插画师",
+      "经历",
+      "都保留"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "complex",
+    "input": "别动靠窗的椅子，把靠门的那把换成高凳，窗边还得坐人。",
+    "expected": "别动靠窗的椅子，把靠门的那把换成高凳，窗边还得坐人。",
+    "patterns": [
+      "别动靠窗",
+      "靠门",
+      "换成高凳",
+      "窗边"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "complex",
+    "input": "我带音箱你带吉他也行，你带音箱我带吉他也行，咱俩明天再定。",
+    "expected": "我带音箱你带吉他也行，你带音箱我带吉他也行，咱俩明天再定。",
+    "patterns": [
+      "我带音箱你带吉他",
+      "你带音箱我带吉他",
+      "明天再定"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "complex",
+    "input": "我都跟他说了别发密码。啊，不光群里，私聊也不能发。",
+    "expected": "我都跟他说了别发密码。啊，不光群里，私聊也不能发。",
+    "patterns": [
+      "别发密码",
+      "不光群里",
+      "私聊也不能发"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "complex",
+    "input": "练口令的时候我喊向后转，大家就得向后转，等一下再听下一条。",
+    "expected": "练口令的时候我喊向后转，大家就得向后转，等一下再听下一条。",
+    "patterns": [
+      "我喊向后转",
+      "大家就得向后转",
+      "等一下",
+      "下一条|下1条"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "complex",
+    "input": "我不是让你接我，是问你能不能接外公。你要没空我就自己去。",
+    "expected": "我不是让你接我，是问你能不能接外公。你要没空我就自己去。",
+    "patterns": [
+      "不是让你接我",
+      "能不能接外公",
+      "你要没空",
+      "我就自己去"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "complex",
+    "input": "旧海报写着上个月的日期。设计师说不对，要换成下个月的，先等他定稿。",
+    "expected": "旧海报写着上个月的日期。设计师说不对，要换成下个月的，先等他定稿。",
+    "patterns": [
+      "旧海报",
+      "上个月",
+      "设计师说不对",
+      "下个月",
+      "等他定稿"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "complex",
+    "input": "我刚说的明年是按农历算的，按公历其实是今年，两种算法你都记下。",
+    "expected": "我刚说的明年是按农历算的，按公历其实是今年，两种算法你都记下。",
+    "patterns": [
+      "明年",
+      "农历",
+      "公历",
+      "今年",
+      "两种算法|2种算法",
+      "都记下"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "complex",
+    "input": "读到第九页的时候停一下，啊不着急翻，第十页的内容咱们下节课看。",
+    "expected": "读到第九页的时候停一下，啊不着急翻，第十页的内容咱们下节课看。",
+    "patterns": [
+      "第九页|第9页",
+      "停一下",
+      "不着急翻",
+      "第十页|第10页",
+      "下节课"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "complex",
+    "input": "爷爷回来之前收的是碗，之后收的是盘子，两件事我都做了。",
+    "expected": "爷爷回来之前收的是碗，之后收的是盘子，两件事我都做了。",
+    "patterns": [
+      "回来之前",
+      "碗",
+      "之后",
+      "盘子",
+      "两件事|2件事",
+      "都做了"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "complex",
+    "input": "我当时指着这台说要搬，他指着那台说别动，结果两台都没动。",
+    "expected": "我当时指着这台说要搬，他指着那台说别动，结果两台都没动。",
+    "patterns": [
+      "这台说要搬",
+      "那台说别动",
+      "两台都没动|2台都没动"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "complex",
+    "input": "如果她打电话说改主意了，你就别包礼品了。现在没接到电话，该怎么包还怎么包。",
+    "expected": "如果她打电话说改主意了，你就别包礼品了。现在没接到电话，该怎么包还怎么包。",
+    "patterns": [
+      "如果",
+      "改主意了",
+      "别包礼品",
+      "没接到电话",
+      "该怎么包"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "complex",
+    "input": "开车要两小时，加上候船要三个半小时，等一下把这两个用时都发给我。",
+    "expected": "开车要两小时，加上候船要三个半小时，等一下把这两个用时都发给我。",
+    "patterns": [
+      "开车",
+      "两小时|2小时",
+      "候船",
+      "三个半小时|3个半小时",
+      "两个用时|2个用时",
+      "都发"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "difficulty": "complex",
+    "input": "“二号，不对，五号”这几个字是现场观众喊的，主持人还没宣布投票结果。",
+    "expected": "“二号，不对，五号”这几个字是现场观众喊的，主持人还没宣布投票结果。",
+    "patterns": [
+      "二号不对五号|2号不对5号",
+      "现场观众",
+      "主持人",
+      "还没宣布"
+    ],
+    "obsolete": null
+  }
+]

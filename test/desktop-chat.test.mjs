@@ -74,6 +74,20 @@ for (const id of ['doubao', 'workbuddy']) {
     const { threads, desktopThreadId } = await client.listThreads();
     assert.equal(threads.length, 2);
     assert.equal(threads[0].id, desktopThreadId);
+    await page.evaluate(() => document.body.insertAdjacentHTML('beforeend',
+      '<button data-testid="stop_button" class="cr-send-button--stop">停止</button>'));
+    assert.equal((await client.listThreads({ overview: true })).threads[0].running, true);
+    await page.evaluate(() => {
+      document.querySelector('[data-testid=stop_button]').remove();
+      document.body.insertAdjacentHTML('beforeend', '<div role="dialog" aria-modal="true">等待确认</div>');
+    });
+    const pending = await client.listThreads({ overview: true });
+    assert.equal(pending.threads[0].pending, 'attention');
+    assert.equal(pending.threads[1].pending, undefined);
+    await page.evaluate(() => document.querySelector('[role=dialog]').remove());
+    const finished = await client.listThreads({ overview: true });
+    assert.equal(finished.threads[0].pending, undefined);
+    assert.ok(finished.threads[0].resultAt > 0);
     const thread = threads[1].id;
     const before = await client.readHistoryPage(thread);
     assert.equal(before.activation, 'available');

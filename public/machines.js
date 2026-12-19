@@ -55,6 +55,7 @@ export function installMachines({ trigger, openSheet, scan }) {
     const buttons = element('div', '', 'create-form-actions');
     const back = element('button', '返回电脑列表', 'action-button');
     back.type = 'button';
+    back.dataset.backButton = '';
     back.addEventListener('click', show);
     const submit = element('button', '打开并配对', 'action-button primary');
     submit.type = 'submit';
@@ -172,7 +173,12 @@ export function installMachines({ trigger, openSheet, scan }) {
         remove.setAttribute('aria-label', '移除 ' + row.name);
         remove.title = '移除电脑记录';
         remove.append(icon('close'));
-        remove.addEventListener('click', () => { directory = directory.filter(item => item.origin !== row.origin); save(); show(); });
+        remove.addEventListener('click', () => {
+          directory = directory.filter(item => item.origin !== row.origin);
+          try { localStorage.removeItem('morai:activity-grant:' + row.origin); } catch {}
+          save();
+          show();
+        });
         entry.append(remove);
       }
       list.append(entry);

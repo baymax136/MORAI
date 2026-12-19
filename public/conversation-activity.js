@@ -1,0 +1,550 @@
+import { icon, iconButton } from './icons.js';
+import { element } from './message.js';
+import { t } from './i18n.js';
+import { lockControls } from './setting-controls.js';
+import { createActivityNotifier } from './notifications.js?v=activity-1';
+import { mergeSharedActivity, sharedThreadAccounts } from './activity-threads.js';
+
+const labels = { approval: '待审批', question: '待回答', attention: '待确认', running: '运行中', unread: '已完成未读', complete: '已完成' };
+const filters = { all: '全部', pending: '待处理', running: labels.running, unread: labels.unread };
+const states = { loading: '连接中', ready: '在线', offline: '离线', grant: '需要授权', auth: '需要配对',
+  unavailable: '连接失败', outdated: '请更新电脑端', mismatch: '电脑身份已变更' };
+const category = status => ['running', 'unread'].includes(status) ? status : 'pending';
+const priority = { pending: 0, running: 1, unread: 2 };
+const grantKey = origin => 'morai:activity-grant:' + origin;
+
+function readGrant(origin) {
+  try {
+    const grant = JSON.parse(localStorage.getItem(grantKey(origin)));
+    if (grant?.expires > Date.now()) return grant.token;
+  } catch {}
+}
+
+async function withDeadline(parent, ms, run) {
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  const timeout = setTimeout(cancel, ms);
+  parent.addEventListener('abort', cancel, { once: true });
+  try {
+    return await Promise.race([run(controller.signal), new Promise((_, reject) => {
+      controller.signal.addEventListener('abort', () => reject(new Error('timeout')), { once: true });
+    })]);
+  } finally {
+    clearTimeout(timeout);
+    parent.removeEventListener('abort', cancel);
+  }
+}
+
+function directSocket(origin, stream = false) {
+  const token = readGrant(origin);
+  if (!token) throw Object.assign(new Error(), { reason: 'grant' });
+  const socket = new WebSocket(origin.replace(/^http/, 'ws') + '/api/activity/shared' + (stream ? '?stream=1' : ''));
+  socket.onopen = () => socket.send(token);
+  return socket;
+}
+
+function readDirect(origin, signal) {
+  if (window.__moraiAndroid?.directActivity) {
+    return window.__moraiAndroid.directActivity(origin).then(({ status, data }) => {
+      if (status !== 200) throw Object.assign(new Error(), { status });
+      return data;
+    });
+  }
+  return new Promise((resolve, reject) => {
+    const socket = directSocket(origin);
+    const close = () => socket.close();
+    signal.addEventListener('abort', close, { once: true });
+    socket.onmessage = event => {
+      try { resolve(JSON.parse(event.data)); } catch (error) { reject(error); }
+      close();
+    };
+    socket.onclose = event => {
+      signal.removeEventListener('abort', close);
+      reject(Object.assign(new Error(), { reason: event.code === 4001 ? 'grant' : 'unavailable' }));
+    };
+  });
+}
+
+function conversationUrl(host, row) {
+  const url = new URL('/', host.origin || location.origin);
+  url.searchParams.set('activity', host.data.machine.id);
+  if (row.agent === 'chatgpt') {
+    url.searchParams.set('mode', 'chatgpt');
+    url.searchParams.set('chat', row.id);
+  } else {
+    url.searchParams.set('agent', row.agent);
+    url.searchParams.set('thread', row.id);
+  }
+  return url;
+}
+
+// Keep the routing identity independent from the display name. One computer
+// can be reachable via multiple LAN addresses as well as a relay.
+function grouped(hosts, acknowledged) {
+  const byMachine = new Map();
+  for (const host of hosts.values()) {
+    const key = host.data?.machine.id || host.id || host.key;
+    const previous = byMachine.get(key);
+    if (previous && (previous.data || !host.data)) continue;
+    const rows = [];
+    const recent = [];
+    const unavailable = [];
+    for (const agent of host.data?.agents ?? []) {
+      if (agent.unavailable) unavailable.push(agent.label);
+      const accounts = host.peers?.get(agent.id) || [agent.id];
+      for (const row of [...agent.threads, ...(agent.recent || [])]) {
+        if (!Object.hasOwn(labels, row.status)) continue;
+        const seen = row.status === 'unread' &&
+          accounts.some(id => row.resultAt <= acknowledged.get(JSON.stringify([key, id, row.id])));
+        const status = seen ? 'complete' : row.status;
+        const entry = { ...row, status, kind: category(status), agent: agent.id, label: agent.label };
+        (status === 'complete' ? recent : rows).push(entry);
+      }
+    }
+    rows.sort((a, b) => priority[a.kind] - priority[b.kind] || b.updatedAt - a.updatedAt);
+    recent.sort((a, b) => b.resultAt - a.resultAt);
+    byMachine.set(key, { ...host, rows, recent, unavailable });
+  }
+  return [...byMachine.values()];
+}
+
+export function installConversationActivity({ trigger, homeTrigger, api, machines, relay, currentMachine, acknowledged,
+  openPanel, jumpLocal, relativeTime, report, notificationsEnabled, setSystemNotifications }) {
+  const badge = element('span', '', 'activity-count');
+  badge.hidden = true;
+  badge.setAttribute('aria-hidden', 'true');
+  trigger.append(badge);
+  const hosts = new Map();
+  let panel, running, directoryTimer, wakeTimer, directoryRequest, popup, connectedMachine;
+  let relayState = relay.active && relay.getStatus().state;
+  let filter = 'all';
+  let directory, directoryAt = 0;
+  const bridge = globalThis.moraiTaskNotifications;
+  const watching = () => Boolean(running && bridge && notificationsEnabled());
+  const post = message => {
+    if (message.action === 'show' && message.relayHost) {
+      const host = hosts.get('relay:' + message.relayHost);
+      if (host?.account) relay.rememberActivityHost(host.account);
+    }
+    bridge.postMessage(JSON.stringify(message));
+  };
+  const notify = bridge && createActivityNotifier({ post, storage: localStorage });
+  function watch() {
+    try { if (bridge) post({ action: 'watch', enabled: watching() }); } catch {}
+    if (panel?.toggle) panel.toggle.textContent = t(watching() ? '关闭系统通知' : '开启系统通知');
+  }
+
+  function jump(host, row) {
+    try {
+      if (host.current) return jumpLocal(row);
+      const url = row && conversationUrl(host, row);
+      if (host.origin) return Promise.resolve(machines.connect(url?.href || host.origin)).catch(report);
+      if (host.account) relay.switchAccountHost(host.account, url);
+      else relay.switchSavedMachine(host.hostId, url);
+    } catch (error) { report(error); }
+  }
+
+  function authorize(host) {
+    const url = new URL('/activity-access.html', host.origin);
+    url.searchParams.set('source', location.origin);
+    const target = window.open(url.href, '_blank');
+    if (!target) return report(new Error('请允许弹出授权页。'));
+    popup = { target, origin: host.origin };
+  }
+  window.addEventListener('message', event => {
+    if (!popup || event.source !== popup.target || event.origin !== popup.origin || event.data?.type !== 'morai-activity-grant') return;
+    const { token, expires } = event.data.grant ?? {};
+    if (!/^[\w-]{43}$/.test(token) || !Number.isSafeInteger(expires)) return;
+    try { localStorage.setItem(grantKey(popup.origin), JSON.stringify({ token, expires })); }
+    catch { return report(new Error('无法保存会话动态授权。')); }
+    popup = null;
+    void refresh(true);
+  });
+
+  function section(host, rows, duplicate) {
+    const group = element('section', '', 'activity-host');
+    const head = element('div', '', 'activity-head');
+    const name = element('strong', host.name);
+    name.dataset.noUiI18n = '';
+    head.append(icon('computer'), name);
+    if (host.current) head.append(element('small', '当前'));
+    const state = element('span', states[host.state], 'activity-connection');
+    state.dataset.state = host.state;
+    head.append(state);
+    group.append(head);
+    if (duplicate) group.append(element('small', host.origin || host.hostId?.slice(-8), 'subtext'));
+    if (host.state === 'grant') {
+      const grant = element('button', '授权查看', 'action-button');
+      grant.onclick = () => authorize(host);
+      head.append(grant);
+    } else if (!host.current && host.state === 'auth') {
+      const pair = element('button', '打开并配对', 'action-button');
+      pair.onclick = () => jump(host);
+      head.append(pair);
+    }
+    if (!rows.length && host.data && !host.unavailable.length && !host.recent.length) group.append(element('p', '暂无会话动态', 'subtext'));
+    function threadButton(row) {
+      const button = element('button', '', 'thread-row activity-row');
+      button.type = 'button';
+      button.dataset.kind = row.status === 'complete' ? 'complete' : row.kind;
+      button.dataset.key = JSON.stringify([host.key, row.agent, row.id]);
+      const detail = element('div');
+      const title = element('strong', row.title || '未命名会话');
+      const subtitle = element('small', [row.label, row.workspace !== row.label && row.workspace,
+        relativeTime(row.updatedAt)].filter(Boolean).join(' · '));
+      subtitle.dataset.noUiI18n = '';
+      detail.append(title, subtitle);
+      button.append(detail, element('span', labels[row.status], 'activity-status'), icon('chevron-right'));
+      button.onclick = () => jump(host, row);
+      return button;
+    }
+    group.append(...rows.map(threadButton));
+    if (filter === 'all' && host.recent.length) {
+      const details = element('details', '', 'activity-recent');
+      details.open = panel.expanded.has(host.key);
+      details.ontoggle = () => {
+        if (!panel?.list.contains(details)) return;
+        if (details.open) panel.expanded.add(host.key);
+        else panel.expanded.delete(host.key);
+      };
+      details.append(element('summary', t('最近已读 · 24 小时') + ' (' + host.recent.length + ')'), ...host.recent.map(threadButton));
+      group.append(details);
+    }
+    if (host.unavailable.length) group.append(element('p', host.unavailable.join('、') + ' · ' + t('暂不可用'), 'subtext'));
+    return group;
+  }
+
+  function render() {
+    const groups = grouped(hosts, acknowledged);
+    const counts = { all: 0, pending: 0, running: 0, unread: 0 };
+    for (const host of groups) for (const row of host.rows) {
+      counts.all++;
+      counts[row.kind]++;
+    }
+    badge.hidden = !counts.all;
+    badge.textContent = counts.all > 99 ? '99+' : String(counts.all);
+    badge.dataset.pending = String(counts.pending > 0);
+    trigger.title = [t('消息中心'), ...Object.keys(priority).map(key => t(filters[key]) + ' ' + counts[key])].join(' · ');
+    if (!panel) return;
+    const request = directoryRequest || [...hosts.values()].some(host => host.request);
+    panel.refresh.disabled = Boolean(request) && !groups.some(group => group.data);
+    for (const [key, button] of panel.buttons) {
+      button.setAttribute('aria-pressed', String(filter === key));
+      button.lastChild.textContent = counts[key];
+    }
+    const signature = JSON.stringify([filter, !counts[filter] && Boolean(request), groups.map(({ key, state, name, rows, recent, unavailable }) =>
+      [key, state, name, rows, recent, unavailable]), Math.floor(Date.now() / 60000)]);
+    if (panel.signature === signature) return;
+    panel.signature = signature;
+    const focused = document.activeElement?.dataset?.key;
+    const cards = [];
+    for (const host of groups) {
+      const rows = host.rows.filter(row => filter === 'all' || row.kind === filter);
+      if (filter !== 'all' && !rows.length) continue;
+      cards.push(section(host, rows, groups.some(other => other !== host && other.name === host.name)));
+    }
+    panel.list.replaceChildren(...(cards.length ? cards : [element('p', request ? '刷新中' : '暂无会话动态', 'subtext')]));
+    if (focused) [...panel.list.querySelectorAll('.activity-row')].find(row => row.dataset.key === focused)?.focus({ preventScroll: true });
+  }
+
+  const enabled = () => running && (!document.hidden || watching());
+
+  function accept(host, data) {
+    if (!data?.machine?.id || !Array.isArray(data.agents) ||
+        !data.agents.every(agent => Array.isArray(agent?.threads) && (!agent.recent || Array.isArray(agent.recent)))) {
+      throw Object.assign(new Error(), { status: 404 });
+    }
+    if (host.id && data.machine.id !== host.id) throw Object.assign(new Error(), { reason: 'mismatch' });
+    // A slower snapshot must not undo an update received over the stream.
+    if (host.data?.at > data.at) return;
+    const profiles = host.current ? (currentMachine() ?? connectedMachine)?.agents : data.machine.agents;
+    host.peers = sharedThreadAccounts(Array.isArray(profiles) ? profiles : data.agents);
+    host.data = { ...data, agents: mergeSharedActivity(data.agents, host.peers) };
+    host.state = 'ready';
+    if (watching()) {
+      try {
+        notify(host.data, host.hostId ? { relayHost: host.hostId } : { directOrigin: host.origin });
+      } catch { /* The notification bridge may have been detached. */ }
+    }
+  }
+
+  function disconnect(host) {
+    clearTimeout(host.watchdog);
+    const source = host.source;
+    host.source = null;
+    source?.close();
+    host.channel?.close();
+    host.channel = null;
+  }
+
+  function cancel(host) {
+    clearTimeout(host.timer);
+    host.request?.abort();
+    host.request = null;
+    disconnect(host);
+  }
+
+  function subscribe(host) {
+    if (host.source || Date.now() < host.retryAt) return;
+    let source;
+    function expectFrame(ms) {
+      clearTimeout(host.watchdog);
+      host.expires = Date.now() + ms;
+      host.watchdog = setTimeout(lost, ms);
+    }
+    function lost() {
+      if (host.source !== source) return;
+      disconnect(host);
+      // A proxy that rejects streams must not trigger a tight reconnect loop.
+      host.retryAt = Date.now() + 6000;
+      void load(host);
+    }
+    function receive(text) {
+      if (host.source !== source) return;
+      try {
+        const data = JSON.parse(text);
+        if (data !== null) {
+          accept(host, data);
+          render();
+        }
+        expectFrame(30000);
+      } catch { lost(); }
+    }
+    try {
+      if (!host.current && host.origin && window.__moraiAndroid?.directActivity) {
+        source = window.__moraiAndroid.streamDirectActivity?.(host.origin, receive, lost);
+        if (!source) return;
+      } else {
+        source = host.current ? new EventSource('/api/activity/events')
+          : host.origin ? directSocket(host.origin, true) : host.channel.events();
+        source.onmessage = event => receive(event.data);
+        source.onerror = lost;
+        source.onclose = lost;
+      }
+      host.source = source;
+      expectFrame(11000);
+    } catch {
+      disconnect(host);
+    }
+  }
+
+  async function load(host, { force = false, initial = false } = {}) {
+    if (!enabled() || host.request && !force) return;
+    clearTimeout(host.timer);
+    if (host.request) {
+      host.request.abort();
+      if (!host.source) disconnect(host);
+    }
+    const controller = host.request = new AbortController();
+    const before = host.data;
+    try {
+      const data = await withDeadline(controller.signal, 11000, signal => {
+        if (host.current) return api('/api/activity', undefined, { signal });
+        if (host.origin) return readDirect(host.origin, signal);
+        host.channel ??= relay.openActivity(host.hostId, host.account);
+        return host.channel.read(signal);
+      });
+      if (host.request !== controller) return;
+      if (before !== host.data && !(data?.at > host.data?.at)) return;
+      accept(host, data);
+      if (data?.events === true) subscribe(host);
+      else disconnect(host);
+    } catch (error) {
+      if (host.request !== controller) return;
+      // Keep a healthy stream if only its periodic verification timed out.
+      if (!host.source || error.reason || error.terminal || [401, 403, 404].includes(error.status)) {
+        disconnect(host);
+        host.data = null;
+        host.state = error.reason || (error.status === 404 ? 'outdated' : error.code === 'HOST_OFFLINE' ? 'offline'
+          : error.terminal || error.code === 'DIRECT_NOT_OPENED' || [401, 403].includes(error.status) ? 'auth' : 'unavailable');
+      }
+    } finally {
+      if (host.request === controller) {
+        host.request = null;
+        if (!host.source) disconnect(host);
+        render();
+        const retry = initial && host.current && (!host.data || host.data.agents.some(agent => agent.unavailable) || badge.hidden);
+        const delay = retry ? 2500 : host.source ? 60000 : panel ? 7000 : 15000;
+        host.due = Date.now() + delay;
+        if (!document.hidden) host.timer = setTimeout(() => void load(host), delay);
+      }
+    }
+  }
+
+  // Keep one independent request, subscription and fallback clock per route.
+  // Discovering account machines never blocks the current or saved machines.
+  function reconcile({ force = false, initial = false, backgroundCheck = false } = {}) {
+    const machine = currentMachine() ?? connectedMachine;
+    const active = machine && relay.active && relay.getStatus().hostId;
+    const keys = new Set();
+    function register(entry) {
+      keys.add(entry.key);
+      let host = hosts.get(entry.key);
+      if (host && (host.id !== entry.id || host.hostId !== entry.hostId ||
+          host.account?.hostPublicKey !== entry.account?.hostPublicKey)) {
+        cancel(host);
+        host = null;
+      }
+      const fresh = !host;
+      host ??= { state: 'loading' };
+      Object.assign(host, entry);
+      hosts.set(entry.key, host);
+      // A suspended WebView may wake before the watchdog timer is delivered.
+      const expired = host.source && Date.now() >= host.expires;
+      if (expired) disconnect(host);
+      if (initial) host.retryAt = 0;
+      const due = backgroundCheck && (!host.source || Date.now() >= host.due);
+      if (fresh || initial || force || due || expired) void load(host, { force, initial });
+    }
+    if (machine) register({ key: 'current', current: true, id: machine.id, name: machine.name || location.host,
+      hostId: active, origin: active ? undefined : location.origin });
+    for (const row of machines.savedMachines()) {
+      if (row.origin !== location.origin && (!machine || row.id !== machine.id)) register({ ...row, key: row.origin });
+    }
+    if (relay.active) {
+      const saved = new Map(relay.savedMachines().map(host => [host.hostId, host]));
+      for (const host of directory?.hosts || []) {
+        saved.set(host.hostId, { ...host, account: { ...host, relays: directory.relays, sessionToken: directory.relaySessionToken } });
+      }
+      for (const { hostId, machineName, account } of saved.values()) {
+        if (hostId !== active) register({ key: 'relay:' + hostId, name: machineName || 'MORAI', hostId, account });
+      }
+    }
+    for (const [key, host] of hosts) {
+      if (keys.has(key)) continue;
+      cancel(host);
+      hosts.delete(key);
+    }
+    render();
+  }
+
+  async function refresh(force = false, initial = false) {
+    if (!enabled()) return;
+    if (force) clearTimeout(wakeTimer);
+    clearTimeout(directoryTimer);
+    if (!document.hidden) directoryTimer = setTimeout(refresh, 15000);
+    reconcile({ force, initial, backgroundCheck: document.hidden });
+    if (!relay.active || relay.serverInfo?.authMode && relay.serverInfo.authMode !== 'subscription') return;
+    if (!force && (directoryRequest || Date.now() - directoryAt < 30000)) return;
+    directoryRequest?.abort();
+    const controller = directoryRequest = new AbortController();
+    directoryAt = Date.now();
+    try {
+      const result = await withDeadline(controller.signal, 6000, signal => relay.fetchOnlineHosts(signal));
+      if (!controller.signal.aborted) directory = result;
+    } catch (error) {
+      if ([401, 403].includes(error.status) && !controller.signal.aborted) directory = null;
+    } finally {
+      if (directoryRequest === controller) {
+        directoryRequest = null;
+        reconcile();
+      }
+    }
+  }
+
+  trigger.addEventListener('click', () => {
+    filter = 'all';
+    const content = openPanel(() => { panel = null; });
+    const bar = element('div', '', 'activity-filters');
+    const buttons = new Map();
+    for (const [key, label] of Object.entries(filters)) {
+      const button = element('button', label);
+      button.append(element('b'));
+      button.onclick = () => {
+        if (filter !== key) panel.list.scrollTop = 0;
+        filter = key;
+        render();
+      };
+      buttons.set(key, button);
+      bar.append(button);
+    }
+    const reload = iconButton('refresh', '刷新状态');
+    reload.onclick = () => void refresh(true);
+    bar.append(reload);
+    const list = element('div', '', 'activity-list');
+    panel = { buttons, refresh: reload, list, expanded: new Set() };
+    if (bridge) {
+      const settings = element('div', '', 'activity-notifications');
+      const toggle = panel.toggle = element('button', watching() ? '关闭系统通知' : '开启系统通知', 'action-button');
+      lockControls('notify-browser', toggle);
+      toggle.onclick = async () => {
+        toggle.disabled = true;
+        try { await setSystemNotifications(!notificationsEnabled()); } finally { lockControls('notify-browser', toggle); }
+      };
+      settings.append(element('small', '接收各电脑的待处理和完成提醒，后台运行时会显示常驻通知。'), toggle);
+      content.append(settings);
+    }
+    content.append(bar, list);
+    render();
+    void refresh(true);
+  });
+  homeTrigger?.addEventListener('click', () => trigger.click());
+
+  function pause() {
+    clearTimeout(wakeTimer);
+    clearTimeout(directoryTimer);
+    directoryRequest?.abort();
+    directoryRequest = null;
+    for (const host of hosts.values()) cancel(host);
+  }
+  // A WebView can resume without a visibilitychange. Coalesce the native,
+  // browser and network events, then replace any stale background request.
+  function wake() {
+    if (!running || document.hidden) return;
+    clearTimeout(wakeTimer);
+    wakeTimer = setTimeout(() => {
+      if (!running || document.hidden) return;
+      watch();
+      void refresh(true, true);
+    }, 100);
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) wake();
+    else if (!watching()) pause();
+  });
+  window.addEventListener('morai:foreground', wake);
+  window.addEventListener('pageshow', event => { if (event.persisted) wake(); });
+  window.addEventListener('morai:message-check', () => {
+    if (document.hidden && watching()) void refresh();
+  });
+  window.addEventListener('online', wake);
+  window.addEventListener('morai:relay-status', event => {
+    const next = event.detail?.state;
+    if (next === 'connected' && relayState !== next) wake();
+    relayState = next;
+  });
+  return {
+    render,
+    handlesNativeAlerts: () => watching() && hosts.get('current')?.state === 'ready',
+    check() {
+      const host = hosts.get('current');
+      if (host && !host.source) void load(host);
+    },
+    syncNotifications() {
+      watch();
+      if (enabled()) void refresh(true);
+      else pause();
+    },
+    start(machine = currentMachine()) {
+      if (running && machine?.id === connectedMachine?.id) return;
+      if (running) pause();
+      running = true;
+      connectedMachine = machine;
+      watch();
+      trigger.hidden = !machine;
+      (machine || !homeTrigger ? trigger : homeTrigger).append(badge);
+      void refresh(false, true);
+    },
+    stop() {
+      running = false;
+      connectedMachine = undefined;
+      watch();
+      trigger.hidden = true;
+      pause();
+      directory = popup = panel = null;
+      directoryAt = 0;
+      hosts.clear();
+      render();
+    }
+  };
+}

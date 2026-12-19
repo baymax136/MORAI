@@ -5,7 +5,7 @@ export function machineUrl(value) {
   let url;
   try { url = new URL(value.trim()); } catch { throw new Error('请输入电脑窗口显示的完整 http:// 或 https:// 地址。'); }
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.pathname !== '/' ||
-      [...url.searchParams.keys()].some(key => key !== 'thread')) {
+      [...url.searchParams.keys()].some(key => !['thread', 'agent', 'mode', 'chat', 'activity'].includes(key))) {
     throw new Error('请使用 MORAI 电脑入口地址或配对链接。');
   }
   return url;

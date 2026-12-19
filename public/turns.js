@@ -180,6 +180,7 @@ function toolCard(entry, request) {
   let mediaSignature;
   return {
     node: card.node,
+    dispose() { clearTimeout(timer); },
     update(next) {
       const changed = JSON.stringify(next);
       if (signature === changed) return;
@@ -424,6 +425,11 @@ function reasoningEntry() {
 
   return {
     node,
+    dispose() {
+      clearTimeout(timer);
+      clearTimeout(retryTimer);
+      unsubscribe();
+    },
     update(next) {
       const nextText = String(next.text ?? '');
       if (text === nextText) return;
@@ -444,10 +450,24 @@ function executionStack(request) {
   labels.append(card.title, preview);
   const views = new Map();
   let shownActiveAgent = false;
+  let entries = [];
+  function fill() {
+    reconcile(card.body, entries, views, item => item.kind === 'reasoning' ? reasoningEntry() : toolCard(item, request));
+  }
+  card.node.addEventListener('toggle', () => { if (card.node.open && card.node.isConnected) fill(); });
   return {
     node: card.node,
-    itemView: key => views.get(key),
+    dispose() {
+      for (const view of views.values()) view.dispose?.();
+    },
+    itemView(key) {
+      if (entries.some(item => item.key === key)) {
+        fill();
+        return views.get(key);
+      }
+    },
     update(next) {
+      entries = next.entries;
       const tools = next.entries.filter(item => item.kind !== 'reasoning');
       const hasReasoning = tools.length < next.entries.length;
       const running = tools.filter(item => item.status === 'inProgress').length;
@@ -459,7 +479,8 @@ function executionStack(request) {
       const titles = [...new Set(tools.map(tool => tool.label).filter(Boolean))];
       preview.textContent = titles.slice(0, 2).join('、');
       preview.hidden = !preview.textContent;
-      reconcile(card.body, next.entries, views, item => item.kind === 'reasoning' ? reasoningEntry() : toolCard(item, request));
+      // A collapsed tool group only needs its summary until expanded or searched.
+      if (card.node.open) fill();
       if (!shownActiveAgent && tools.some(item => item.childActive)) {
         shownActiveAgent = true;
         card.node.open = true;
@@ -688,62 +709,142 @@ export function highlightTranscriptKeywords(node, words) {
   };
 }
 
-export function createTranscript(container, request, tts, onPromote, onHandoff) {
+export function createTranscript(container, request, tts, onPromote, onHandoff, onCancelQueued) {
   const views = new Map();
-  let thread;
+  const viewport = container.closest('.viewport');
+  let thread, frame;
+  let pending = [];
+
+  function createTurn() {
+    const threadId = thread;
+    const node = element('section', '', 'reply-turn');
+    node.setAttribute('aria-label', '会话轮次');
+    const blocks = new Map();
+    const read = (id, query) => request(threadId, id, query);
+    read.url = (id, query) => request.url(threadId, id, query);
+    function createBlock(item) {
+      if (item.kind === 'stack') return executionStack(read);
+      if (item.kind === 'generatedImage') {
+        const node = element('div', '', 'message markdown');
+        const images = item.media.filter(file => file.type === 'image')
+          .map(file => `![${t('生成图片')}](<${read.url(item.id, { media: file.index })}>)`);
+        renderMarkdown(node, images.join('\n'));
+        return { node, update() {} };
+      }
+      if (item.kind === 'files') return fileCard(item, read,
+        onHandoff && (excerpt => onHandoff({ threadId, ...excerpt })));
+      if (['event', 'todo-list'].includes(item.kind)) return textCard(item);
+      return createMessage(item, offset => read(item.id, { offset }), threadId, tts, onPromote, onHandoff,
+        request?.workspace?.(threadId), onCancelQueued);
+    }
+    return {
+      node,
+      dispose() { for (const block of blocks.values()) block.dispose?.(); },
+      itemView(item) {
+        const key = item.kind + ':' + item.id;
+        const direct = blocks.get(key);
+        if (direct) return direct;
+        for (const view of blocks.values()) {
+          const nested = view.itemView?.(key);
+          if (nested) return nested;
+        }
+        return item.kind === 'fileChange' ? blocks.get('files') : undefined;
+      },
+      has: key => blocks.has(key),
+      update(turn) { reconcile(node, turn.blocks, blocks, createBlock); },
+      prepend(item) {
+        const view = createBlock(item);
+        blocks.set(item.key, view);
+        view.update(item);
+        node.prepend(view.node);
+      }
+    };
+  }
+
+  // Only the prefix above the visible messages is deferred. A stream update
+  // replaces that prefix while keeping all mounted messages and controls live.
+  function prependBatch(limit) {
+    const deadline = limit === Infinity ? Infinity : performance.now() + 6;
+    while (pending.length && limit-- > 0) {
+      const row = pending.at(-1);
+      let view = views.get(row.key);
+      if (!view) {
+        view = createTurn();
+        views.set(row.key, view);
+        container.prepend(view.node);
+      }
+      view.prepend(row.blocks.pop());
+      if (!row.blocks.length) pending.pop();
+      if (performance.now() >= deadline) break;
+    }
+  }
+
+  function continueRendering() {
+    frame = undefined;
+    if (!pending.length) return;
+    const visible = viewport && container.getClientRects().length;
+    const height = visible && viewport.scrollHeight;
+    const top = visible && viewport.scrollTop;
+    const pinned = visible && height - top - viewport.clientHeight < 3;
+    prependBatch(32);
+    if (visible) viewport.scrollTop = pinned ? viewport.scrollHeight : top + viewport.scrollHeight - height;
+    if (pending.length) frame = requestAnimationFrame(continueRendering);
+    else container.removeAttribute('aria-busy');
+  }
+
+  function cancel() {
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    frame = undefined;
+    pending = [];
+    container.removeAttribute('aria-busy');
+  }
+
   return {
     itemView(item) {
+      // Explicit search and reading-list jumps need their target synchronously.
+      if (pending.length) {
+        prependBatch(Infinity);
+        cancel();
+      }
       return views.get(item.turnId)?.itemView(item);
     },
     clear() {
+      cancel();
       for (const view of views.values()) view.dispose?.();
       views.clear();
       container.replaceChildren();
     },
-    update(threadId, turns, items) {
+    update(threadId, turns, items, { immediate = false } = {}) {
       if (thread !== threadId) this.clear();
       thread = threadId;
       const rows = new Map(turns.map(turn => [turn.id, { ...turn, key: turn.id, items: [] }]));
       for (const item of items) rows.get(item.turnId)?.items.push(item);
-      const active = [...rows.values()].filter(turn => turn.items.length || turn.error || turn.status === 'failed');
-      reconcile(container, active, views, () => {
-        const node = element('section', '', 'reply-turn');
-        node.setAttribute('aria-label', '会话轮次');
-        const blocks = new Map();
-        const read = (id, query) => request(threadId, id, query);
-        read.url = (id, query) => request.url(threadId, id, query);
-        return {
-          node,
-          dispose() { for (const block of blocks.values()) block.dispose?.(); },
-          itemView(item) {
-            const key = item.kind + ':' + item.id;
-            const direct = blocks.get(key);
-            if (direct) return direct;
-            for (const view of blocks.values()) {
-              const nested = view.itemView?.(key);
-              if (nested) return nested;
-            }
-            return item.kind === 'fileChange' ? blocks.get('files') : undefined;
-          },
-          update(turn) {
-            reconcile(node, turnBlocks(turn), blocks, item => {
-              if (item.kind === 'stack') return executionStack(read);
-              if (item.kind === 'generatedImage') {
-                const node = element('div', '', 'message markdown');
-                const images = item.media.filter(file => file.type === 'image')
-                  .map(file => `![${t('生成图片')}](<${read.url(item.id, { media: file.index })}>)`);
-                renderMarkdown(node, images.join('\n'));
-                return { node, update() {} };
-              }
-              if (item.kind === 'files') return fileCard(item, read,
-                onHandoff && (excerpt => onHandoff({ threadId, ...excerpt })));
-              if (['event', 'todo-list'].includes(item.kind)) return textCard(item);
-              return createMessage(item, offset => read(item.id, { offset }), threadId, tts, onPromote, onHandoff,
-                request?.workspace?.(threadId));
-            });
+      pending = [];
+      const active = [];
+      let reachedVisible = immediate;
+      for (const turn of rows.values()) {
+        if (!turn.items.length && !turn.error && turn.status !== 'failed') continue;
+        const blocks = turnBlocks(turn);
+        if (!reachedVisible) {
+          const mounted = views.get(turn.key);
+          const start = mounted ? blocks.findIndex(block => mounted.has(block.key)) : -1;
+          if (start < 0) {
+            if (blocks.length) pending.push({ key: turn.key, blocks });
+            continue;
           }
-        };
-      });
+          if (start) pending.push({ key: turn.key, blocks: blocks.splice(0, start) });
+          reachedVisible = true;
+        }
+        active.push({ key: turn.key, blocks });
+      }
+      reconcile(container, active, views, createTurn);
+      if (!active.length) prependBatch(4);
+      if (!pending.length) cancel();
+      else if (frame === undefined) {
+        container.setAttribute('aria-busy', 'true');
+        // Give the newest content a paint before adding older Markdown.
+        frame = requestAnimationFrame(() => { frame = requestAnimationFrame(continueRendering); });
+      }
     }
   };
 }

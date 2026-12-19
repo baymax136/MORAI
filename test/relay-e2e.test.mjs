@@ -198,6 +198,52 @@ test('official relay aliases migrate in saved settings and old pairing links', (
   })).relays, expected);
 });
 
+test('回到前台时缩短旧握手等待，跳过重试倒计时，关闭后不再重连', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const sockets = [];
+  class HangingSocket extends EventTarget {
+    constructor(url) {
+      super();
+      this.url = url;
+      sockets.push(this);
+    }
+    close() { this.dispatchEvent(new Event('close')); }
+  }
+  const options = {
+    hostId: 'foreground',
+    hostPublicKey: (await generateIdentityKeyPair()).publicKeyB64,
+    relays: ['https://one.example.com'],
+    WebSocketImpl: HangingSocket
+  };
+  const client = createRelayClient(options);
+  t.after(() => client.close());
+  const connecting = client.connect();
+  const waking = client.resume();
+  assert.equal(sockets.length, 1);
+  t.mock.timers.tick(1600);
+  await Promise.resolve();
+  assert.equal(sockets.length, 2);
+  sockets[1].close();
+  await Promise.all([connecting, waking].map(task => assert.rejects(task, { code: 'RELAY_UNREACHABLE' })));
+  assert.equal(client.status().state, 'reconnecting');
+
+  const retry = client.resume();
+  assert.equal(sockets.length, 3);
+  client.close();
+  await assert.rejects(retry);
+  t.mock.timers.tick(30_000);
+  assert.equal(sockets.length, 3);
+  assert.equal(client.status().state, 'closed');
+
+  const multi = createRelayClient({ ...options, relays: [...options.relays, 'https://two.example.com'] });
+  const failover = multi.resume();
+  t.mock.timers.tick(3000);
+  await Promise.resolve();
+  assert.equal(new URL(sockets.at(-1).url).hostname, 'two.example.com');
+  multi.close();
+  await assert.rejects(failover);
+});
+
 test('dual-server Active-Standby HA failover, E2EE HTTP/binary/SSE/WS, revocation, and guardrails work end-to-end', async () => {
   const tempDir = mkdtempSync(join(tmpdir(), 'morai-relay-e2e-'));
   const internalToken = randomBytes(24).toString('base64url');
@@ -273,10 +319,25 @@ test('dual-server Active-Standby HA failover, E2EE HTTP/binary/SSE/WS, revocatio
       WebSocketImpl: WebSocket
     });
     await assert.rejects(() => unauthClient.connect(), { code: 'AUTH_REQUIRED' });
+    assert.equal((await unauthClient.resume()).state, 'auth_error');
     unauthClient.close();
+    assert.equal((await unauthClient.resume()).state, 'closed');
 
     // 2. Authorized client pairs with pairing code via Server A
     const phoneKey = await generateIdentityKeyPair();
+    const sockets = [];
+    class MobileSocket extends WebSocket {
+      frames = 0;
+      stalled = false;
+      constructor(url) {
+        super(url);
+        sockets.push(this);
+      }
+      send(data) {
+        if (typeof data !== 'string') this.frames++;
+        if (!this.stalled) super.send(data);
+      }
+    }
     client = createRelayClient({
       hostId: identity.hostId,
       hostPublicKey: identity.publicKeyB64,
@@ -286,13 +347,31 @@ test('dual-server Active-Standby HA failover, E2EE HTTP/binary/SSE/WS, revocatio
       pairingCode: 'PAIR-CODE-9999',
       accessToken: clusterToken,
       enableP2p: false,
-      WebSocketImpl: WebSocket
+      WebSocketImpl: MobileSocket
     });
     const st1 = await client.connect();
     assert.equal(st1.activeRelayOrigin, originA);
     assert.equal(st1.activeNodeId, 'relay-a');
     assert.equal(st1.machineName, 'My Work PC');
     assert.ok(st1.iceServers.some(s => String(s.urls).includes('turn:a.example.com')));
+
+    // Foreground, visibility and online notifications share one encrypted probe.
+    await Promise.all([client.resume(), client.resume(), client.resume()]);
+    assert.equal(sockets.length, 1);
+    assert.equal(sockets[0].frames, 1);
+    assert.ok(client.status().rttMs > 0);
+
+    // An OPEN socket can silently stop forwarding after Android switches networks.
+    // Only the probe may use it. A concurrent POST must wait for the new session.
+    sockets[0].stalled = true;
+    const [resumed, queued] = await Promise.all([
+      client.resume(),
+      client.fetch('/api/echo-binary', { method: 'POST', body: 'once', signal: AbortSignal.timeout(5000) })
+    ]);
+    assert.equal(resumed.state, 'connected');
+    assert.equal(await queued.text(), 'once');
+    assert.equal(sockets[0].frames, 2);
+    assert.equal(sockets.length, 2);
 
     // 3. HTTP JSON over E2EE tunnel
     const machineRes = await client.fetch('/api/machine');
@@ -498,6 +577,8 @@ test('E2EE tunnel upgrades automatically to direct WebRTC P2P DataChannel and se
     // Wait for background WebRTC DataChannel negotiation & E2EE CHANNEL_PROBE verification
     await waitFor(() => client.status().transport === 'p2p', 8000);
     assert.equal(client.status().transport, 'p2p');
+    assert.equal((await client.resume()).transport, 'p2p');
+    assert.ok(client.status().rttMs > 0);
 
     // Now send an E2EE HTTP request — it flows directly over the WebRTC P2P DataChannel!
     const res = await client.fetch('/api/machine');

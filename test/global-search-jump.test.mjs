@@ -19,6 +19,8 @@ const chrome = [chromium.executablePath(),
 
 const contentTypes = { html: 'text/html', css: 'text/css', js: 'text/javascript', mjs: 'text/javascript', svg: 'image/svg+xml' };
 const modules = new Map([
+  ['/android-pull-refresh.js', 'mobile/android-pull-refresh.js'],
+  ['/android-pull-refresh.css', 'mobile/android-pull-refresh.css'],
   ['/chatgpt-page.js', 'lib/chatgpt-page.mjs'],
   ...['tunnel-crypto', 'tunnel-mux', 'relay-client', 'relay-origins'].map(name => [`/${name}.mjs`, `lib/${name}.mjs`]),
   ['/vendor/marked.js', 'node_modules/marked/lib/marked.esm.js'],
@@ -35,6 +37,115 @@ async function serveFrontend(path, res) {
   res.writeHead(200, { 'Content-Type': (contentTypes[name.split('.').at(-1)] || 'application/octet-stream') + '; charset=utf-8' });
   res.end(file);
 }
+
+test('客户端列表在各端和各台电脑默认留空，未加入的深链不会加载会话，安卓返回逐级退出', { skip: !chrome }, async t => {
+  const clients = ['codex', 'workbuddy', 'kimi', 'kimi-2'].map(id => ({
+    id, client: id.split('-')[0], label: id, accountLabel: id === 'kimi-2' ? '工作' : '默认'
+  }));
+  const machine = { id: 'host-one', agents: clients, allowedEngines: ['codex', 'kimi', 'workbuddy'], capabilities: {} };
+  const loads = [];
+  const server = createServer(async (req, res) => {
+    const { pathname, searchParams } = new URL(req.url, 'http://127.0.0.1');
+    const data = value => res.writeHead(200, { 'Content-Type':'application/json' }).end(JSON.stringify(value));
+    if (pathname === '/api/machine') return data(machine);
+    if (pathname.endsWith('/threads')) {
+      loads.push(pathname);
+      return data({ threads: [], workspaces: [], machine });
+    }
+    if (pathname === '/api/quotas') {
+      loads.push(searchParams.getAll('agent'));
+      return data({quotas:{}});
+    }
+    return serveFrontend(pathname, res);
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const browser = await chromium.launch({ executablePath:chrome });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: {width:390, height:780}, hasTouch: true });
+  const errors = [];
+  page.on('pageerror', err => errors.push(err.message));
+  page.setDefaultTimeout(5000);
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const back = () => page.evaluate(() => window.__moraiHandleBack());
+  await page.goto(origin + '/?agent=workbuddy&thread=outside');
+  await page.locator('#choose-clients').click();
+  assert.deepEqual(loads, []);
+  assert.equal(await page.locator('.client-options input:checked').count(), 0);
+  await page.fill('.client-filter', '工作');
+  await page.locator('.client-options input').check();
+  await page.fill('.client-filter', '');
+  await page.click('.client-actions .primary');
+  await page.getByText('暂无 kimi-2 会话。').waitFor();
+  assert.deepEqual(loads, ['/api/agents/kimi-2/threads']);
+  await page.reload();
+  await page.getByText('暂无 kimi-2 会话。').waitFor();
+  await page.click('#settings-trigger');
+  assert.equal(await page.locator('#settings-client-list .settings-client-item').count(), 1);
+  await page.click('#manage-clients');
+  assert.equal(await page.locator('.client-options input:checked').count(), 1);
+  assert.equal(await back(), true);
+  await page.locator('#settings-menu').waitFor();
+  assert.equal(await back(), true);
+  assert.equal(await back(), false);
+  assert.deepEqual(loads.filter(Array.isArray).at(-1), ['kimi-2']);
+  await page.click('#settings-trigger');
+  await page.click('#settings-open-full');
+  await page.locator('#configuration').waitFor();
+  await page.click('#config-nav-toggle');
+  assert.equal(await back(), true);
+  assert.equal(await page.locator('#config-nav-toggle').getAttribute('aria-expanded'), 'false');
+  assert.equal(await back(), true);
+  await page.waitForURL(url => url.pathname === '/');
+  await page.evaluate(async () => {
+    const { openWorkspaceFilesSheet } = await import('/workspace-files.js');
+    openWorkspaceFilesSheet({
+      showSheet() {
+        const sheet = document.getElementById('sheet');
+        sheet.showModal();
+        const content = document.getElementById('sheet-content');
+        content.replaceChildren();
+        return content;
+      },
+      api: async path => path.includes('/files?') ? { entries: path.includes('path=src') ?
+        [{ name:'sample.txt', relPath:'src/sample.txt' }] : [{ name:'src', relPath:'src', isDir:true }] } :
+        { text: '预览内容', size:12, kind:'text' },
+      agentBase: () => '/api', threadId: 'test', defaultTab: 'browse'
+    });
+  });
+  await page.click('.workspace-file-main');
+  await page.getByText('sample.txt', {exact:true}).click();
+  await page.locator('.workspace-preview-code').waitFor();
+  await page.getByRole('button', {name:'全屏预览'}).click();
+  await page.getByRole('button', {name:'隐藏操作栏'}).click();
+  assert.equal(await back(), true);
+  assert.equal(await page.locator('.workspace-file-preview').isVisible(), false);
+  assert.equal(await page.locator('.workspace-file-main').innerText(), 'sample.txt');
+  assert.equal(await back(), true);
+  await page.locator('.workspace-file-main').getByText('src', {exact:true}).waitFor();
+  assert.equal(await back(), true);
+  assert.equal(await page.locator('#sheet').isVisible(), false);
+  machine.id = 'host-two';
+  await page.goto(origin);
+  await page.locator('#choose-clients').waitFor();
+  machine.id = 'host-one';
+  await page.addInitScript(() => { window.Capacitor = { getPlatform: () => 'android' }; });
+  await page.goto(origin);
+  await page.locator('#choose-clients').waitFor();
+  await page.click('#choose-clients');
+  await page.locator('.client-options input[value=workbuddy]').check();
+  await page.click('.client-actions .primary');
+  await page.getByText('暂无 workbuddy 会话。').waitFor();
+  machine.agents = [];
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.locator('#choose-clients').waitFor();
+  await page.click('#settings-trigger');
+  await page.click('#manage-clients');
+  await page.getByText(/电脑端尚无可用客户端/).waitFor();
+  await page.click('.client-actions .primary');
+  await page.locator('#choose-clients').waitFor();
+  assert.deepEqual(errors, []);
+});
 
 test('手机设置可选择近讲并确认桌面重启，切换豆包后加载会话和远程入口', { skip: !chrome }, async t => {
   const machine = { id: 'fixture', name: '测试电脑', capabilities: { desktopRecovery: ['codex', 'antigravity', 'doubao', 'workbuddy'] },
@@ -72,6 +183,7 @@ test('手机设置可选择近讲并确认桌面重启，切换豆包后加载�
   page.setDefaultTimeout(5000);
   const errors = [];
   page.on('pageerror', err => errors.push(err.stack));
+  await page.addInitScript(ids => localStorage.setItem('morai:client-list:v1:browser:fixture', JSON.stringify(ids)), machine.agents.map(entry => entry.id));
   await page.goto('http://127.0.0.1:' + server.address().port);
   await page.waitForURL(/thread=desktop-current/);
   await page.locator('#settings-trigger').click();
@@ -109,6 +221,603 @@ test('手机设置可选择近讲并确认桌面重启，切换豆包后加载�
   await page.locator('#settings-trigger').click();
   await page.locator('#quick-remote').waitFor();
   assert.equal(await page.locator('#add-trigger').isHidden(), true);
+  assert.deepEqual(errors, []);
+});
+
+test('常用设置支持选择、排序和恢复默认，临时展开不改变选择，安卓与浏览器各自保存', { skip: !chrome }, async t => {
+  const machine = { id: 'prefs', name: '电脑', agents: [], capabilities: {} };
+  const server = createServer((req, res) => {
+    const { pathname } = new URL(req.url, 'http://127.0.0.1');
+    if (pathname.startsWith('/api/')) {
+      res.writeHead(200, {'Content-Type': 'application/json'});
+      return res.end(JSON.stringify(pathname === '/api/machine' ? machine : {}));
+    }
+    return serveFrontend(pathname === '/settings' ? '/' : pathname, res);
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const browser = await chromium.launch({ executablePath: chrome });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 360, height: 670 }, hasTouch: true });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.stack));
+  const open = async () => {
+    await page.locator('#choose-clients').waitFor();
+    await page.locator('#settings-trigger').tap();
+  };
+  const items = () => page.locator('[data-quick-setting]:visible').evaluateAll(rows => rows.map(row => row.dataset.quickSetting));
+  const editor = page.locator('.quick-editor');
+  const edit = () => page.locator('#quick-customize').tap();
+  const action = name => editor.getByRole('button', { name, exact: true }).tap();
+  const saved = () => page.evaluate(() => localStorage.getItem('morai:quick-settings:v1:browser'));
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  await open();
+  const initial = await items();
+  assert.ok(initial.length <= 6 && initial.includes('quick-downloads'));
+  assert.equal(await page.locator('#quick-auto-speak').isHidden(), true);
+  await page.locator('#quick-show-all').tap();
+  assert.equal(await page.locator('#quick-auto-speak').isVisible(), true);
+  assert.equal(await page.locator('#quick-remote').isHidden(), true);
+  await page.locator('#settings-trigger').tap();
+  await open();
+  assert.deepEqual(await items(), initial);
+  await edit();
+  await action('清空选择');
+  assert.equal(await page.evaluate(() => window.__moraiHandleBack()), true);
+  await editor.waitFor({ state: 'detached' });
+  assert.deepEqual(await items(), initial);
+  assert.equal(await saved(), null);
+  await edit();
+  await action('清空选择');
+  for (const name of ['桌宠大小','下载记录与进度','全局翻译']) {
+    await editor.getByRole('checkbox', {name, exact:true}).tap();
+  }
+  await action('上移 下载记录与进度');
+  await action('保存');
+  const chosen = ['quick-downloads', 'quick-pet-size', 'quick-translate-enabled'];
+  assert.deepEqual(await items(), chosen);
+  assert.deepEqual(JSON.parse(await saved()), chosen);
+  assert.equal(await page.locator('#quick-pet-size-presets').isVisible(), true);
+  assert.equal(await page.locator('#quick-pet-opacity-presets').isHidden(), true);
+  await page.locator('#quick-translate-enabled').tap();
+  await page.locator('#quick-translate-display-row').waitFor();
+  await page.reload();
+  await open();
+  assert.deepEqual(await items(), chosen);
+  await page.locator('#quick-show-all').tap();
+  await page.locator('#settings-open-full').tap();
+  const more = page.locator('.config-sections > #config-more-quick.config-panel');
+  await more.locator('#quick-auto-speak').waitFor();
+  await page.locator('#config-nav-toggle').tap();
+  await page.locator('#config-nav-more-quick').tap();
+  assert.equal(new URL(page.url()).hash, '#config-more-quick');
+  assert.equal(await more.locator('h2').textContent(), '更多常用设置');
+  assert.equal((await more.boundingBox()).x, (await page.locator('#config-preferences').boundingBox()).x);
+  assert.equal((await more.boundingBox()).width, (await page.locator('#config-preferences').boundingBox()).width);
+  assert.equal(await more.locator('#quick-pet-size, #quick-downloads, #quick-translate-enabled').count(), 0);
+  assert.equal(await more.locator('#quick-show-voice, #quick-theme-group').count(), 0);
+  assert.equal(await more.locator('#quick-remote').isHidden(), true);
+  await more.locator('[data-pet-opacity="75"]').tap();
+  assert.equal(await more.locator('#quick-pet-opacity').inputValue(), '75');
+  await more.locator('[data-lock-for="pet-opacity"]').tap();
+  assert.equal(await more.locator('#quick-pet-opacity').isDisabled(), true);
+  assert.equal(await more.locator('#quick-pet-opacity-reset').isDisabled(), true);
+  assert.equal(await more.locator('[data-pet-opacity="100"]').isDisabled(), true);
+  assert.ok(await more.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await page.goBack();
+  await open();
+  assert.deepEqual(await items(), chosen);
+  await page.locator('#quick-show-all').tap();
+  assert.equal(await page.locator('#settings-menu #quick-pet-opacity').inputValue(), '75');
+  assert.equal(await page.locator('#quick-pet-opacity').isDisabled(), true);
+  await edit();
+  await action('清空选择');
+  await action('保存');
+  await page.reload();
+  await open();
+  assert.deepEqual(await items(), []);
+  assert.equal(await page.locator('.quick-settings-empty').isVisible(), true);
+  await edit();
+  await action('恢复默认');
+  await action('保存');
+  assert.deepEqual(await items(), initial);
+  assert.equal(await page.locator('#quick-translate-enabled').isChecked(), true);
+  await page.addInitScript(() => {
+    window.moraiFileSaver = {};
+    localStorage.setItem('morai:quick-settings:v1:android', '["quick-auto-speak","no-such-option","quick-auto-speak"]');
+  });
+  await page.reload();
+  await open();
+  assert.deepEqual(await items(), ['quick-auto-speak']);
+  await page.locator('#settings-open-full').tap();
+  await page.locator('#config-nav-toggle').tap();
+  await page.locator('#config-nav-more-quick').tap();
+  await page.reload();
+  await more.locator('#quick-voice-focus').waitFor();
+  await page.waitForFunction(() => {
+    const top = document.getElementById('config-more-quick').getBoundingClientRect().top;
+    return top >= 0 && top < 100 && document.getElementById('config-nav-current').textContent === '更多常用设置';
+  });
+  assert.equal(await more.locator('#quick-pet-opacity').isEnabled(), true);
+  assert.equal(await more.locator('#quick-auto-speak').count(), 0);
+  await more.locator('#quick-translate-enabled').uncheck();
+  assert.equal(await page.locator('#config-translate-enabled').isChecked(), false);
+  await page.locator('#config-translate-enabled').check();
+  await more.locator('#quick-translate-display-row').waitFor();
+  assert.equal(await more.locator('#quick-translate-enabled').isChecked(), true);
+  await more.locator('[data-lock-for="translate-enabled"]').tap();
+  assert.equal(await page.locator('#config-translate-enabled').isDisabled(), true);
+  assert.equal(await page.locator('#config-translate-display').isDisabled(), true);
+  await page.locator('#config-translation [data-lock-for="translate-enabled"]').tap();
+  assert.equal(await more.locator('#quick-translate-enabled').isEnabled(), true);
+  assert.deepEqual(errors, []);
+});
+
+test('桌宠大小只能点按调节，锁定后快捷菜单、滚轮、工坊和同步都不能覆盖，其他设置独立锁定', { skip: !chrome }, async t => {
+  const { page, errors } = await openSidebarFixture(t, {
+    threads: [{ id: 'one', title: '一' }],
+    onStream(id, publish) {
+      publish({ threadId: id, connection: 'live', items: [], turns: [], approvals: [], questions: [] });
+    }
+  });
+  const avatar = page.locator('.morai-pet-avatar');
+  const menu = page.locator('#settings-menu');
+  const more = page.locator('#config-more-quick');
+  const size = page.locator('#quick-pet-size');
+  const lock = (scope, key) => scope.locator('[data-lock-for="' + key + '"]');
+  const savedSize = () => page.evaluate(() => localStorage.getItem('morai:pet-size'));
+  const wheel = () => avatar.dispatchEvent('wheel', { ctrlKey: true, deltaY: -120 });
+  const open = async () => {
+    await avatar.waitFor();
+    await page.click('#settings-trigger');
+    await page.click('#quick-show-all');
+  };
+  await open();
+  assert.equal(await menu.locator('[data-quick-setting="quick-pet-size"] input[type=range]').count(), 0);
+  await menu.locator('[data-pet-size="150"]').click();
+  await size.getByRole('button', { name: '放大桌宠' }).click();
+  await size.locator('output').click();
+  assert.equal(await savedSize(), '1.55');
+  await lock(menu, 'pet-size').click();
+  assert.equal(await menu.isVisible(), true);
+  assert.equal(await size.locator('button:disabled').count(), 2);
+  assert.equal(await menu.locator('[data-pet-size="100"]').isDisabled(), true);
+  assert.equal(await menu.locator('#quick-pet-opacity').isEnabled(), true);
+  await lock(menu, 'theme').click();
+  await lock(menu, 'show-voice').click();
+  assert.equal(await menu.locator('[data-theme-choice=dark]').isDisabled(), true);
+  await page.click('#settings-open-full');
+  assert.equal(await page.locator('#config-theme').isDisabled(), true);
+  assert.equal(await page.locator('#config-show-voice').isDisabled(), true);
+  await lock(page.locator('#config-browser'), 'theme').click();
+  assert.equal(await page.locator('#config-theme').isEnabled(), true);
+  assert.equal(await lock(more, 'pet-size').getAttribute('aria-pressed'), 'true');
+  await more.locator('#quick-pet-studio').click();
+  const studio = page.locator('#sheet .pet-studio');
+  assert.equal(await studio.locator('.pet-size-stepper button:disabled').count(), 2);
+  assert.equal(await studio.locator('[data-pet-size="100"]').isDisabled(), true);
+  await studio.getByRole('button', { name: '追踪与点击设置' }).click();
+  assert.equal(await studio.locator('[data-pet-size="100"]').isDisabled(), true);
+  await page.click('#sheet-close');
+  await page.goBack();
+  await avatar.waitFor();
+  await wheel();
+  assert.equal(await savedSize(), '1.55');
+
+  await page.route('**/api/ui-preferences*', route => route.fulfill({ json: {
+    updatedAt: 'changed', bucketValues: { 'pet-size': '2' }, shared: { 'show-voice': 'false', theme: 'dark' }
+  } }));
+  await page.reload();
+  await open();
+  await page.locator('html[data-theme=dark]').waitFor();
+  assert.equal(await size.locator('output').textContent(), '155%');
+  assert.equal(await menu.locator('#quick-show-voice').isChecked(), true);
+  assert.equal(await menu.locator('#quick-show-voice').isDisabled(), true);
+  await page.click('#settings-trigger');
+  await avatar.click({ button: 'right' });
+  const petMenu = page.locator('.morai-pet-menu');
+  assert.equal(await petMenu.locator('[data-pet-size="100"]').isDisabled(), true);
+  await lock(petMenu, 'pet-size').click();
+  await petMenu.locator('[data-pet-size="100"]').click();
+  await wheel();
+  assert.equal(await petMenu.locator('.pet-size-stepper output').textContent(), '110%');
+  await petMenu.locator('.morai-pet-menu-close').click();
+  assert.equal(await savedSize(), '1.1');
+  await open();
+  assert.equal(await lock(menu, 'pet-size').getAttribute('aria-pressed'), 'false');
+  await menu.locator('[data-pet-size="350"]').click();
+  await lock(menu, 'pet-size').click();
+  await lock(menu, 'pet-size').click();
+  assert.equal(await size.getByRole('button', { name: '放大桌宠' }).isDisabled(), true);
+  await size.getByRole('button', { name: '缩小桌宠' }).click();
+  assert.equal(await savedSize(), '3.45');
+  assert.deepEqual(errors, []);
+});
+
+test('排队消息可以单独引导或取消，取消后恢复草稿、附件和引用，刷新不重发', { skip: !chrome }, async t => {
+  const machine = { id: 'fixture', capabilities: {}, agents: [{ id: 'codex', label: 'Codex' }] };
+  const chat = '11111111-2222-3333-4444-555555555555';
+  const ref = { id: 'a'.repeat(64), kind: 'skill', label: '写作技能', name: 'writing', description: '' };
+  const actions = [];
+  const queue = new Map();
+  const firstUpload = Promise.withResolvers();
+  let stream, uploads = 0, rejectCancel = false;
+  function publish() {
+    const items = [...queue].map(([id, body]) => ({ id, turnId: id, kind: 'userMessage', text: body.text,
+      requestId: body.requestId, queueState: 'queued', queueStatus: '已排队 · 等待当前回复完成', canCancel: true, canPromote: true }));
+    const turns = items.map(({ id }) => ({ id, status: 'pending', queued: true, saved: false }));
+    stream.write('event: state\ndata: ' + JSON.stringify({ connection: 'live', threadId: 'current', canSend: true,
+      active: true, turnId: 'running', approvals: [], questions: [], items, turns }) + '\n\n');
+  }
+  const server = createServer(async (req, res) => {
+    const { pathname } = new URL(req.url, 'http://127.0.0.1');
+    const data = (value, code = 200) => res.writeHead(code, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+    if (pathname === '/api/machine') return data(machine);
+    if (pathname === '/api/threads') return data({ machine, workspaces: [], threads: [{ id: 'current', title: '测试' }] });
+    if (pathname === '/api/threads/current/stream') {
+      stream = res;
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      return publish();
+    }
+    if (pathname.endsWith('/references')) return data({ entries: [ref] });
+    if (pathname === '/api/chatgpt/chats') return data({ state: 'ready', chats: [{ id: chat, title: '测试' }] });
+    if (pathname === '/api/chatgpt/chats/' + chat) return data({ title: '测试', ready: true, active: true, messages: [] });
+    if (pathname.endsWith('/upload')) {
+      req.resume();
+      if (++uploads === 1) await firstUpload.promise;
+      return data({ id: 'file-' + uploads });
+    }
+    if (req.method === 'POST' && /\/(send|cancel-queued|promote|stop|interrupt)$/.test(pathname)) {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = JSON.parse(Buffer.concat(chunks).toString());
+      const action = pathname.split('/').at(-1);
+      actions.push({ action, body });
+      if (action === 'send') {
+        queue.set('deferred:' + body.requestId, body);
+        publish();
+        return data({ status: 'confirmed' });
+      }
+      if (rejectCancel) return data({ error: '正在处理队列消息，请稍后重试。' }, 409);
+      const entry = queue.get(body.itemId);
+      queue.delete(body.itemId);
+      publish();
+      return data({ ok: true, requestId: entry?.requestId, text: entry?.text, references: entry?.references });
+    }
+    if (pathname.startsWith('/api/')) return data({});
+    return serveFrontend(pathname, res);
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { firstUpload.resolve(); server.closeAllConnections(); server.close(); });
+  const browser = await chromium.launch({ executablePath: chrome });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 360, height: 760 }, isMobile: true, hasTouch: true });
+  page.setDefaultTimeout(6000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(() => localStorage.setItem('morai:client-list:v1:browser:fixture', '["codex"]'));
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  await page.goto(origin + '/?thread=current');
+  const input = page.locator('#input:enabled');
+  const cancel = page.getByRole('button', { name: '取消发送', exact: true });
+  const file = { name: 'test.txt', mimeType: 'text/plain', buffer: Buffer.from('demo') };
+  await input.fill('稍后再发送');
+  await page.setInputFiles('#document-files', file);
+  await page.click('#add-trigger');
+  await page.getByText('引用插件或技能', { exact: true }).click();
+  await page.click('.reference-choice');
+  await page.click('.reference-done');
+  await page.click('#send');
+  await page.getByText(/正在上传附件 1\/1/).waitFor();
+  await input.fill('正在编辑的草稿');
+  await cancel.click();
+  await page.waitForFunction(() => document.querySelector('#input').value.includes('稍后再发送'));
+  assert.equal(await input.inputValue(), '正在编辑的草稿\n稍后再发送');
+  assert.equal(await page.locator('#attachments .attachment').count(), 2);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'input');
+  firstUpload.resolve();
+  await page.click('#send');
+  await page.getByText('已排队 · 等待当前回复完成', { exact: true }).waitFor();
+  assert.equal(actions.length, 1);
+  assert.deepEqual(actions[0].body.attachments, ['file-2']);
+  assert.deepEqual(actions[0].body.references, [ref.id]);
+  await input.fill('第二条');
+  await page.click('#send');
+  await page.getByText('已排队 · 等待当前回复完成', { exact: true }).nth(1).waitFor();
+  await input.fill('保留文字');
+  rejectCancel = true;
+  await cancel.first().click();
+  await page.locator('#feedback[data-error=true]').waitFor();
+  assert.equal(await input.inputValue(), '保留文字');
+  assert.equal(queue.size, 2);
+  rejectCancel = false;
+  await cancel.first().click();
+  await page.locator('#attachments .draft-reference').waitFor();
+  assert.equal(await input.inputValue(), '保留文字\n正在编辑的草稿\n稍后再发送');
+  assert.match(await page.locator('#attachments').innerText(), /test\.txt/);
+  assert.equal(queue.size, 1);
+  assert.equal([...queue.values()][0].text, '第二条');
+  await page.getByRole('button', { name: '引导', exact: true }).click();
+  await cancel.waitFor({ state: 'hidden' });
+  assert.deepEqual(actions.map(({ action }) => action), ['send', 'send', 'cancel-queued', 'cancel-queued', 'promote']);
+  assert.equal(actions.at(-1).body.itemId, 'deferred:' + actions[1].body.requestId);
+  await page.reload();
+  await input.waitFor();
+  assert.equal(await page.getByText('正在编辑的草稿', { exact: false }).count(), 0);
+  await page.goto(origin + '/?mode=chatgpt&chat=' + chat);
+  await page.locator('#chatgpt-input:enabled').fill('ChatGPT 消息');
+  await page.setInputFiles('#chatgpt-files', file);
+  await page.locator('#chatgpt-attachments').getByText('test.txt').waitFor();
+  await page.click('#chatgpt-send');
+  await cancel.click();
+  assert.equal(await page.locator('#chatgpt-input').inputValue(), 'ChatGPT 消息');
+  assert.match(await page.locator('#chatgpt-attachments').innerText(), /test\.txt/);
+  assert.equal(actions.length, 5);
+  assert.deepEqual(errors, []);
+});
+
+test('手机单独发送桌面草稿、重新确认合并及回读新会话默认值', { skip: !chrome }, async t => {
+  const machine = { id: 'fixture', capabilities: {}, agents: [{ id: 'codex', label: 'Codex' }] };
+  const current = { model: 'test', effort: 'low', serviceTier: 'default' };
+  const models = [{ id: 'test', name: 'Test', efforts: ['low', 'high'], speeds: [{ id: 'default', name: '标准' }] }];
+  const defaults = { model: '', effort: '', permissionMode: 'manual' };
+  const requests = [];
+  let draft = { token: 'first', text: '原生草稿', plain: false };
+  const server = createServer(async (req, res) => {
+    const { pathname } = new URL(req.url, 'http://127.0.0.1');
+    const data = (value, code = 200) => res.writeHead(code, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+    if (pathname === '/api/machine') return data(machine);
+    if (pathname === '/api/threads') return data({ machine, workspaces: [], threads: [{ id: 'current', title: '测试' }] });
+    if (pathname === '/api/threads/current/stream') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.write('event: state\ndata: {"connection":"live","threadId":"current","items":[],"turns":[],"approvals":[],"questions":[],"cdp":true,"canSend":true}\n\n');
+      return;
+    }
+    const body = req.method === 'POST' ? JSON.parse(await reqBody(req) || '{}') : null;
+    if (pathname === '/api/client-defaults') {
+      if (body) Object.assign(defaults, body.codex);
+      const clientDefaults = { clients: { codex: defaults } };
+      return data(body ? { ok: true, clientDefaults } : clientDefaults);
+    }
+    if (pathname.endsWith('/settings')) {
+      if (body) Object.assign(current, body);
+      return data({ current, models });
+    }
+    if (pathname.endsWith('/send-draft')) {
+      requests.push(body);
+      draft = null;
+      return data({ ok: true });
+    }
+    if (pathname.endsWith('/send')) {
+      requests.push(body);
+      if (body.draftToken === 'old') draft = { token: 'changed', text: '新版', plain: true };
+      if (draft && body.draftToken !== draft.token) return data({ code: 'DESKTOP_DRAFT', draft }, 409);
+      return data({ status: 'confirmed' });
+    }
+    if (pathname.startsWith('/api/')) return data({});
+    return serveFrontend(pathname, res);
+  }).listen(0, '127.0.0.1');
+  async function reqBody(req) {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    return Buffer.concat(chunks).toString();
+  }
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const browser = await chromium.launch({ executablePath: chrome });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 760 } });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.stack));
+  await page.addInitScript(() => localStorage.setItem('morai:client-list:v1:browser:fixture','["codex"]'));
+  await page.goto('http://127.0.0.1:' + server.address().port + '/?thread=current');
+  await page.fill('#input:enabled', '手机原文');
+  await page.click('#send');
+  await page.getByText('仅发送桌面草稿，保留手机消息').click();
+  await page.getByText('桌面草稿已发送，手机消息已保留').waitFor();
+  assert.deepEqual(requests[1], { draftToken: 'first' });
+  await page.reload();
+  await page.getByText('处理手机消息', { exact: true }).click();
+  assert.equal(requests.length, 2);
+  draft = { token: 'old', text: '旧版', plain: true };
+  await page.getByText('发送手机消息', { exact: true }).click();
+  await page.getByText('合并草稿与手机消息后发送').click();
+  await page.getByText('新版', { exact: true }).waitFor();
+  await page.getByText('合并草稿与手机消息后发送').click();
+  await page.locator('#sheet').waitFor({ state: 'hidden' });
+  await page.locator('.message-status').filter({ hasText: '已发送' }).waitFor();
+  assert.equal(requests.at(-1).text, '新版\n手机原文');
+  assert.equal(requests.at(-1).draftToken, 'changed');
+  draft = { token: 'replace', text: '不要合并', plain: true };
+  await page.fill('#input:enabled', '只发这条');
+  await page.click('#send');
+  await page.getByText('清空桌面草稿和附件，仅发送手机消息').click();
+  await page.locator('.userMessage').filter({ hasText: '只发这条' }).getByText('已发送', { exact: false }).waitFor();
+  assert.equal(requests.at(-1).text, '只发这条');
+  assert.equal(requests.at(-1).draftToken, 'replace');
+
+  const checkbox = page.getByLabel('同时设为 Codex 新建会话的默认模型与推理强度');
+  const save = async () => {
+    await page.getByRole('button', { name: '保存设置', exact: true }).click();
+    await page.locator('#sheet').waitFor({ state: 'hidden' });
+  };
+  await page.click('#model-trigger');
+  assert.equal(await checkbox.isChecked(), false);
+  await page.getByLabel('推理强度', { exact: true }).selectOption('high');
+  await checkbox.check();
+  await save();
+  assert.deepEqual(defaults, { model: 'test', effort: 'high', permissionMode: 'manual' });
+  await page.reload();
+  await page.locator('#input:enabled').waitFor();
+  await page.click('#model-trigger');
+  assert.equal(await checkbox.isChecked(), true);
+  await checkbox.uncheck();
+  await save();
+  assert.deepEqual(defaults, { model: '', effort: '', permissionMode: 'manual' });
+  await page.click('#model-trigger');
+  await checkbox.check();
+  await save();
+  assert.equal(defaults.effort, 'high');
+  assert.deepEqual(errors, []);
+});
+
+test('安卓只从对话导航条下拉刷新，保留草稿和选择，失败后可重试，支持 ChatGPT', { skip: !chrome }, async t => {
+  const machine = { id: 'fixture', name: '电脑', capabilities: {}, agents: [{id: 'codex', label: 'Codex', capabilities: {}}] };
+  const chat = '11111111-2222-3333-4444-555555555555';
+  let streams = 0, threadLists = 0, chatReads = 0, fail = false, resume;
+  const server = createServer((req, res) => {
+    const { pathname, searchParams } = new URL(req.url, 'http://127.0.0.1');
+    const data = value => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+    if (pathname === '/api/machine') return data(machine);
+    if (pathname === '/api/threads') {
+      threadLists++;
+      if (fail) return res.writeHead(503).end();
+      return data({ machine, workspaces: [], desktopThreadId: 'other',
+        threads: [{ id: 'current', title: '本条会话' }, { id: 'other', title: '其他会话' }] });
+    }
+    if (pathname === '/api/threads/current/stream') {
+      streams++;
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      const send = () => res.write('event: state\ndata: {"connection":"live","threadId":"current","items":[],"turns":[],"approvals":[],"questions":[]}\n\n');
+      if (streams === 2) {
+        res.write('event: state\ndata: {"connection":"connecting","threadId":"current"}\n\n');
+        resume = send;
+      } else send();
+      return;
+    }
+    if (pathname === '/api/chatgpt/chats') return data({ state:'ready', chats:[{id:chat,title:'测试'}] });
+    if (pathname === '/api/chatgpt/chats/' + chat) {
+      if (searchParams.has('refresh')) chatReads++;
+      return data({ title:'测试', ready:true, messages:[] });
+    }
+    if (pathname.startsWith('/api/')) return data({});
+    return serveFrontend(pathname, res);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const browser = await chromium.launch({ executablePath: chrome });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 760 }, hasTouch: true, isMobile:true });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.stack));
+  await page.addInitScript(() => localStorage.setItem('morai:client-list:v1:browser:fixture','["codex"]'));
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const touch = await page.context().newCDPSession(page);
+  async function pull(distance, top = 22, dx = 0, inspect) {
+    const send = (type, step) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: step === undefined ? [] :
+      [{x: 52 + dx * step, y: top + distance * step}] });
+    await send('touchStart', 0);
+    for (const step of [0.25, 0.5, 0.75, 1]) {
+      await send('touchMove', step);
+      await inspect?.(step);
+    }
+    await send('touchEnd');
+  }
+  await page.goto(origin + '/?thread=current');
+  await page.locator('#input:enabled').fill('不会丢失的草稿');
+  await page.evaluate(() => import('/android-pull-refresh.js'));
+  await page.waitForFunction(() => document.querySelector('link[href="/android-pull-refresh.css"]')?.sheet);
+  const badge = page.locator('.android-pull-refresh');
+  const handleVisible = () => page.locator('.topbar').evaluate(bar => getComputedStyle(bar, '::after').content !== 'none');
+  assert.equal(await handleVisible(), false);
+  assert.equal(await badge.isHidden(), true);
+  const layout = () => page.evaluate(() => {
+    const viewport = document.querySelector('#viewport');
+    const top = selector => document.querySelector(selector).getBoundingClientRect().top;
+    return {
+      header: top('.topbar'), input: top('#input'), message: top('#transcript'),
+      scrollTop: viewport.scrollTop, height: viewport.clientHeight, start: top('#viewport'),
+      bottom: document.elementFromPoint(165, top('#dock') + 6)?.closest('#dock')?.id
+    };
+  });
+  const settled = () => page.locator('#viewport:not([data-pull-motion])').waitFor();
+  const before = [threadLists, streams];
+  await page.locator('#settings-trigger').tap();
+  await page.locator('#settings-menu').waitFor();
+  assert.equal(await handleVisible(), false);
+  await page.locator('#settings-trigger').tap();
+  await page.evaluate(() => {
+    document.querySelector('#transcript').style.minHeight = '1800px';
+    document.querySelector('#viewport').scrollTop = 420;
+  });
+  const initial = await layout();
+  assert.ok(initial.scrollTop > 0);
+  await pull(35);
+  await settled();
+  assert.equal(await badge.isHidden(), true);
+  assert.deepEqual(await layout(), initial);
+  await pull(86, 22, 125);
+  assert.deepEqual([threadLists, streams], before);
+  const connecting = page.waitForResponse(response => response.url().endsWith('/threads/current/stream'));
+  await pull(105, 22, 0, async step => {
+    if (step !== .5 && step !== 1) return;
+    const ready = step === 1;
+    await page.locator(ready ? '.android-pull-refresh[data-state=ready]' : '.android-pull-refresh[data-state=pull]').waitFor();
+    assert.equal(await badge.locator('span').textContent(), ready ? '松开刷新' : '下拉刷新');
+    assert.equal(await handleVisible(), false);
+    const box = await badge.boundingBox();
+    const current = await layout();
+    const delta = current.start - initial.start;
+    assert.ok(ready ? delta > 70 && delta < 100 : delta > 38 && delta < 53);
+    assert.ok(Math.abs(current.message - initial.message - delta) < 1);
+    assert.ok(Math.abs(box.y + box.height - current.start) < 2);
+    assert.equal(current.header, initial.header);
+    assert.equal(current.input, initial.input);
+    assert.equal(current.height, initial.height);
+    assert.equal(current.scrollTop, initial.scrollTop);
+    assert.equal(current.bottom, 'dock');
+  });
+  await connecting;
+  await page.locator('.android-pull-refresh[data-state=busy]').waitFor();
+  await page.waitForFunction(() => Math.abs(document.querySelector('.android-pull-refresh').getBoundingClientRect().height - 44) < 1);
+  assert.equal(await page.locator('#composer-connection').isHidden(), true);
+  assert.equal(await page.locator('#notice').isHidden(), true);
+  assert.equal((await layout()).input, initial.input);
+  await pull(105);
+  assert.equal(streams, before[1] + 1);
+  resume();
+  await page.locator('.android-pull-refresh[data-state=done]').waitFor();
+  assert.equal(await badge.locator('.refresh-check').isVisible(), true);
+  await settled();
+  assert.deepEqual(await layout(), initial);
+  assert.deepEqual([threadLists, streams], before.map(n => n + 1));
+  assert.equal(await page.locator('#input').inputValue(), '不会丢失的草稿');
+  assert.equal(new URL(page.url()).searchParams.get('thread'), 'current');
+  assert.equal(await page.locator('dialog[open]').count(), 0);
+  fail = true;
+  await pull(105);
+  await page.locator('.android-pull-refresh[data-state=failed]').waitFor();
+  assert.equal(await badge.locator('.refresh-error').evaluate(path => getComputedStyle(path).display), 'block');
+  assert.equal(streams, before[1] + 1);
+  fail = false;
+  await pull(105);
+  await page.locator('.android-pull-refresh[data-state=done]').waitFor();
+  assert.equal(streams, before[1] + 2);
+  assert.equal(await page.locator('#input').inputValue(), '不会丢失的草稿');
+  await page.evaluate(() => { delete window.__moraiRefreshConversation; });
+  const nextStream = page.waitForRequest(request => request.url().endsWith('/threads/current/stream'));
+  await pull(105);
+  await nextStream;
+  await page.getByText('已请求刷新', { exact: true }).waitFor();
+  assert.equal(await page.locator('#input').inputValue(), '不会丢失的草稿');
+  await settled();
+  const streamCount = streams;
+  await pull(120, 200);
+  assert.equal(await badge.isHidden(), true);
+  assert.equal(streams, streamCount);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(origin + '/?mode=chatgpt&chat=' + chat);
+  await page.locator('#chatgpt-input:enabled').fill('另一条草稿');
+  await page.evaluate(() => import('/android-pull-refresh.js'));
+  const reads = chatReads;
+  await pull(105);
+  await page.locator('.android-pull-refresh[data-state=done]').waitFor();
+  assert.equal(chatReads, reads + 1);
+  assert.equal(await page.locator('#chatgpt-input').inputValue(), '另一条草稿');
   assert.deepEqual(errors, []);
 });
 
@@ -286,9 +995,14 @@ test('five native Codex pins can be removed on a legacy host even when its sideb
   assert.equal(await pins.count(), 5);
 });
 
-test('Codex request sheet stays open for choices, errors and follow-ups, then closes after submission', { skip: !chrome }, async t => {
+test('Codex 请求单选自动进入下一题，保留多选和错误，完成后自动关闭', { skip: !chrome }, async t => {
   const machine = { id: 'test', capabilities: { remoteControl: true } };
   let question = 1, selected = false, sends = 0;
+  let flow, stream;
+  const clicks = [];
+  const update = otherRequests => stream.write('event: state\ndata: ' + JSON.stringify({
+    threadId: 't', connection: 'live', cdp: true, items: [], turns: [], approvals: [], otherRequests
+  }) + '\n\n');
   const server = createServer(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://127.0.0.1');
     const data = (value, status = 200) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
@@ -296,12 +1010,17 @@ test('Codex request sheet stays open for choices, errors and follow-ups, then cl
     if (pathname === '/api/threads') return data({ threads: [{ id: 't', title: '测试' }], workspaces: [], machine });
     if (pathname.endsWith('/stream')) {
       res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-      return res.write('event: state\ndata: {"connection":"live","cdp":true,"items":[],"turns":[],"approvals":[],"otherRequests":1}\n\n');
+      stream = res;
+      return update(1);
     }
     if (pathname.endsWith('/native-panels')) {
       let raw = '';
       for await (const chunk of req) raw += chunk;
       const { control } = JSON.parse(raw);
+      if (flow) {
+        if (control) clicks.push(control);
+        return data({ panels: flow(control) });
+      }
       if (control === 'choice') selected = true;
       if (control === 'send') {
         sends++;
@@ -311,7 +1030,7 @@ test('Codex request sheet stays open for choices, errors and follow-ups, then cl
       // A desktop transition can leave the old panel visible for one more snapshot.
       if (sends === 3 && !control) return data({ panels: [] });
       return data({ panels: [{
-        key: 'panel-' + question, heading: '第 ' + question + ' 题', question: true, fields: [],
+        key: 'panel-' + question, heading: '第 ' + question + ' 题', question: true, multiple: false, fields: [],
         controls: [{ key: 'choice', number: 1, title: '示例选项', checked: selected },
           { key: 'send', title: '发送', disabled: !selected }]
       }] });
@@ -332,15 +1051,63 @@ test('Codex request sheet stays open for choices, errors and follow-ups, then cl
   const choice = sheet.getByText('示例选项');
   await page.getByRole('button', { name: '处理 Codex 请求' }).click();
   await choice.click();
-  await send.click();
   await sheet.getByText('发送失败，请重试。').waitFor();
+  assert.equal(sends, 1);
   assert.equal(await sheet.locator('.native-request-option').getAttribute('aria-pressed'), 'true');
   await send.click();
   await sheet.getByText('第 2 题').waitFor();
   await choice.click();
-  await send.click();
   await sheet.waitFor({ state: 'hidden' });
   assert.equal(sends, 3);
+
+  const open = () => page.getByRole('button', { name: '处理 Codex 请求' }).click();
+  const first = { key: 'one', heading: '第一题', fields: [], question: true, multiple: false, controls: [
+    { key: 'radio', number: 1, title: '选蓝色', checked: false },
+    { key: 'next', title: '下一题', disabled: true }
+  ] };
+  const second = { key: 'two', heading: '第二题', fields: [], question: true, multiple: false, controls: [
+    { key: 'finish', number: 1, title: '选绿色' }
+  ] };
+  let step = 0, transitionReads = 0;
+  flow = control => {
+    // The selection, Next button and next question become visible in separate snapshots.
+    if (control === 'radio') { step = 1; return [first]; }
+    if (control === 'next') { step = 2; update(0); return []; }
+    if (control === 'finish') { step = 3; return [{ ...second, key: 'remounted' }]; }
+    if (step === 1) return [{ ...first, key: 'one-selected', controls: [
+      { ...first.controls[0], key: 'radio-remounted', checked: true }, { ...first.controls[1], disabled: false }
+    ] }];
+    if (step === 2 && ++transitionReads === 1) return [];
+    return step === 0 ? [first] : step === 2 ? [second] : [];
+  };
+  await open();
+  await sheet.getByText('选蓝色').click();
+  await sheet.getByText('第二题').waitFor();
+  assert.deepEqual(clicks, ['radio', 'next']);
+  update(1);
+  await page.getByRole('button', { name: '处理 Codex 请求' }).waitFor();
+  await sheet.getByText('选绿色').click();
+  await sheet.waitFor({ state: 'hidden' });
+  assert.deepEqual(clicks, ['radio', 'next', 'finish']);
+
+  // A checkbox can be one of several choices. Advancing requires an explicit click.
+  flow = control => [{ ...first, multiple: true, controls: [
+    { ...first.controls[0], checked: Boolean(control) }, { ...first.controls[1], disabled: false }
+  ] }];
+  await open();
+  await sheet.getByText('选蓝色').click();
+  await sheet.locator('[aria-pressed="true"]').waitFor();
+  assert.equal(clicks.at(-1), 'radio');
+  await page.click('#sheet-close');
+
+  // A one-click decision can keep its old card until a later stream event.
+  flow = () => [{ key: 'decision', heading: '确认', fields: [], controls: [{ key: 'proceed', title: '继续聊天' }] }];
+  await open();
+  await sheet.getByText('继续聊天').click();
+  await sheet.getByRole('button', { name: '继续聊天', disabled: false }).waitFor();
+  update(0);
+  await sheet.waitFor({ state: 'hidden' });
+  assert.deepEqual(clicks, ['radio', 'next', 'finish', 'radio', 'proceed']);
 });
 
 test('Kimi quota offers login and refresh instead of hiding when authorization expires', { skip: !chrome }, async t => {
@@ -381,6 +1148,7 @@ test('Kimi quota offers login and refresh instead of hiding when authorization e
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 390, height: 710 } });
   page.setDefaultTimeout(6000);
+  await page.addInitScript(ids => localStorage.setItem('morai:client-list:v1:browser:fixture', JSON.stringify(ids)), machine.agents.map(entry => entry.id));
   await page.goto(`http://127.0.0.1:${server.address().port}/?agent=kimi`);
   await page.locator('#quota').filter({ hasText: '需登录' }).waitFor();
   await page.locator('#settings-trigger').click();
@@ -402,7 +1170,7 @@ test('Kimi quota offers login and refresh instead of hiding when authorization e
   await page.locator('#settings-client-list .usage-circle').filter({ hasText: '62%' }).waitFor();
 });
 
-test('Kimi quota exhaustion stops the activity indicator and shows one error before the next turn', { skip: !chrome }, async t => {
+test('Kimi shows retry progress until output resumes, then stops on quota exhaustion with one error', { skip: !chrome }, async t => {
   const home = await mkdtemp(join(tmpdir(), 'morai-kimi-quota-'));
   const id = 'quota-session';
   const dir = join(home, 'sessions', 'test', id);
@@ -412,9 +1180,11 @@ test('Kimi quota exhaustion stops the activity indicator and shows one error bef
   await mkdir(dir, { recursive: true });
   await append({ type: 'turn.prompt', turnId: 1, promptId: 'first', input: [{ type: 'text', text: '检查进度' }] });
   const prompts = { active: { prompt_id: 'first', status: 'running' }, queued: [] };
+  let reportRetry;
+  const kapServer = { watchRetries(_id, report) { reportRetry = report; } };
   const provider = createKimiProvider({ home, acpClient: { close: async () => {} }, kapClient: {
     available: () => true, close: async () => {},
-    findSession: async () => ({ session: { id, activity: 'turn' }, prompts })
+    findSession: async () => ({ session: { id, activity: 'turn' }, prompts, server: kapServer })
   } });
   t.after(() => provider.close());
   const machine = { id: 'fixture', agents: [{ id: 'kimi', client: 'kimi', label: 'Kimi Code', capabilities: { sendMessages: true } }] };
@@ -434,8 +1204,17 @@ test('Kimi quota exhaustion stops the activity indicator and shows one error bef
   t.after(() => browser.close());
   const page = await browser.newPage();
   page.setDefaultTimeout(6000);
+  await page.addInitScript(ids => localStorage.setItem('morai:client-list:v1:browser:fixture', JSON.stringify(ids)), machine.agents.map(entry => entry.id));
   await page.goto(`http://127.0.0.1:${server.address().port}/?agent=kimi&thread=${id}`);
   await page.locator('#activity').waitFor();
+  const loop = (type, fields) => ({ type: 'context.append_loop_event', event: { type, step: 1, ...fields } });
+  reportRetry({ turnId: 'turn-1', step: 1, failedAttempt: 1, maxAttempts: 4, timeout: true });
+  await append(loop('step.begin'), loop('step.end', { finishReason: 'error' }), loop('step.begin'));
+  const label = page.locator('#activity-label');
+  await label.filter({ hasText: '模型请求超时，正在进行第 2/4 次尝试' }).waitFor();
+  assert.equal(await page.locator('#messages').getByText(/模型请求超时/).count(), 0);
+  await append(loop('content.part', { part: { type: 'text', text: '已恢复' } }));
+  await label.filter({ hasText: '正在运行' }).waitFor();
   await append(
     { type: 'turn.ended', turnId: 1, reason: 'failed', error: {
       name: 'APIProviderQuotaExhaustedError', message: 'You have reached your 5-hour usage limit.', details: { statusCode: 429 }
@@ -547,6 +1326,7 @@ test('search opens the matching line and navigates repeated hits across messages
   const page = await browser.newPage({ viewport: { width: 390, height: 710 }, hasTouch: true });
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.stack || error.message));
+  await page.addInitScript(ids => localStorage.setItem('morai:client-list:v1:browser:fixture', JSON.stringify(ids)), machine.agents.map(entry => entry.id));
   await page.goto(`http://127.0.0.1:${server.address().port}/?thread=other`);
   await page.locator('.message').filter({ hasText: '这里是打开搜索前的会话。' }).waitFor({ timeout: 8000 });
   await page.locator('#thread-trigger').click();
@@ -627,6 +1407,7 @@ test('search opens the matching line and navigates repeated hits across messages
   assert.equal((await row.locator('mark.search-keyword-current').allTextContents()).join(''), phrase);
 
   truncateHistory = true;
+  await page.addInitScript(ids => localStorage.setItem('morai:client-list:v1:browser:fixture', JSON.stringify(ids)), machine.agents.map(entry => entry.id));
   await page.goto(`http://127.0.0.1:${server.address().port}/?thread=other`);
   await page.locator('.message').filter({ hasText: '这里是打开搜索前的会话。' }).waitFor({ timeout: 8000 });
   await page.locator('#thread-trigger').click();
@@ -715,6 +1496,17 @@ test('desktop subagent sheet preserves unread status until a phone opens the par
   await desktop.keyboard.press('Escape');
   await phone.locator('#thread-trigger').click();
   await phone.locator('#sheet [data-nav-key="thread-older"] [data-state=unread]').waitFor();
+  await phone.getByRole('button', { name:'较早会话 的选项' }).click();
+  await phone.getByRole('button', { name:'重命名', exact:true }).click();
+  const back = () => phone.evaluate(() => window.__moraiHandleBack());
+  assert.equal(await back(), true);
+  await phone.getByRole('button', { name:'查看子代理', exact:true }).click();
+  await phone.locator('.subagent-card').click();
+  assert.equal(await back(), true);
+  await phone.locator('.subagent-card').waitFor();
+  assert.equal(await back(), true);
+  await phone.getByRole('button', { name:'重命名', exact:true }).waitFor();
+  assert.equal(await back(), true);
   await phone.locator('#sheet [data-nav-key="thread-older"]').click();
   await dot.waitFor({ state: 'detached' });
   assert.equal(new URL(desktop.url()).searchParams.get('thread'), 'current');
@@ -728,6 +1520,7 @@ test('follow-ups sit immediately before MCP in the same toolbar across agents an
   const machine = { id: 'fixture', agents, capabilities: {} };
   const messages = [{ id: 'answer', role: 'assistant', text: '已完成测试' }];
   const calls = [];
+  let nextSuggestion;
   const server = createServer(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://127.0.0.1');
     const data = value => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
@@ -747,6 +1540,7 @@ test('follow-ups sit immediately before MCP in the same toolbar across agents an
         mcpServers: [{ name: 'sample', status: 'loaded' }],
         turns: [{ id: 'turn', status: 'completed' }],
         items: [{ id: 'answer', turnId: 'turn', kind: 'agentMessage', text: '已完成测试' }] };
+      nextSuggestion = turnId => res.write('event: state\ndata: ' + JSON.stringify({ ...view, turnId }) + '\n\n');
       res.write('event: state\ndata: ' + JSON.stringify(view) + '\n\n');
       return;
     }
@@ -765,9 +1559,20 @@ test('follow-ups sit immediately before MCP in the same toolbar across agents an
   for (const agent of [...agents.map(row => row.id), 'chatgpt']) {
     const chat = agent === 'chatgpt';
     const query = chat ? 'mode=chatgpt&chat=' + id : 'agent=' + agent + '&thread=' + id;
+    await page.addInitScript(ids => localStorage.setItem('morai:client-list:v1:browser:fixture', JSON.stringify(ids)), machine.agents.map(entry => entry.id));
     await page.goto(`http://127.0.0.1:${server.address().port}/?${query}`);
     const button = page.locator(chat ? '#chatgpt-follow-ups' : '#generate-follow-ups');
     await button.waitFor();
+    const card = page.locator('#draft-suggestion');
+    assert.equal(await card.isVisible(), agent === 'codex');
+    if (agent === 'codex') {
+      assert.equal(await card.locator('#draft-suggestion-text').textContent(), '原生建议');
+      await page.locator('#input').fill('已有草稿');
+      assert.equal(await card.isVisible(), false);
+      await page.locator('#input').fill('');
+      await card.waitFor();
+      assert.deepEqual(calls, []);
+    }
     for (const width of [1280, 375]) {
       await page.setViewportSize({ width, height: 780 });
       const neighbor = page.locator(chat ? '#chatgpt-new-chip' : await page.locator('#mcp-trigger').isVisible() ? '#mcp-trigger' : '#overview-trigger');
@@ -785,6 +1590,17 @@ test('follow-ups sit immediately before MCP in the same toolbar across agents an
       await page.locator('#input').press('Tab');
       assert.equal(await page.locator('#input').inputValue(), '原生建议');
       await page.locator('#input').fill('');
+      assert.equal(await card.isVisible(), false);
+      nextSuggestion('next');
+      await page.locator('#dismiss-draft-suggestion').click();
+      assert.equal(await card.isVisible(), false);
+      assert.equal(await page.locator('#input').inputValue(), '');
+      nextSuggestion('last');
+      await page.locator('#apply-draft-suggestion').click();
+      assert.equal(await page.locator('#input').inputValue(), '原生建议');
+      await page.locator('#input').fill('');
+      assert.equal(await card.isVisible(), false);
+      assert.deepEqual(calls, []);
       await button.click();
     }
     await page.locator('.follow-up-choice').waitFor();
@@ -867,11 +1683,26 @@ test('reading list keeps replies across conversations, jumps into history and re
   assert.equal(await list.count(), 2);
   assert.match(await list.first().innerText(), /已暂停/);
   assert.match(await list.last().innerText(), /待朗读/);
+  const clearList = page.locator('#sheet .sheet-header > .tts-clear-list');
+  const checkPinnedClear = () => clearList.evaluate(button => {
+    const content = document.querySelector('#sheet .sheet-content');
+    const close = document.querySelector('#sheet-close');
+    const rows = content.querySelector('.tts-list');
+    for (let i = 0; i < 20; i++) rows.append(rows.firstElementChild.cloneNode(true));
+    const top = button.getBoundingClientRect().top;
+    content.scrollTop = content.scrollHeight;
+    const rect = button.getBoundingClientRect();
+    return content.scrollTop > 0 && rect.top === top && button.nextElementSibling === close &&
+      rect.right <= close.getBoundingClientRect().left &&
+      document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === button;
+  });
+  assert.equal(await checkPinnedClear(), true);
   assert.equal(await bar.evaluate(node => node.scrollWidth <= node.clientWidth), true);
   assert.equal(await list.first().evaluate(node => node.scrollWidth <= node.clientWidth), true);
   await list.first().locator('.tts-track').click();
   assert.equal(await page.evaluate(() => speechSynthesis.paused), false);
   await page.locator('#sheet-close').click();
+  await clearList.waitFor({ state: 'detached' });
   await bar.getByRole('button', { name: '定位当前回复' }).click();
   const hit = page.locator('#messages .tts-highlight');
   await hit.waitFor();
@@ -904,7 +1735,9 @@ test('reading list keeps replies across conversations, jumps into history and re
   await page.locator('#chatgpt-messages .tts-highlight').waitFor();
   assert.equal(await page.evaluate(() => spoken.at(-1)), '第三段来自对话模式。');
   await bar.locator('.tts-open-list').click();
+  assert.equal(await checkPinnedClear(), true);
   await page.getByRole('button', { name: '清空列表' }).click();
+  assert.equal(await clearList.isVisible(), false);
   assert.equal(await list.count(), 0);
   assert.equal(await bar.isVisible(), false);
   await page.locator('#sheet-close').click();
@@ -918,5 +1751,513 @@ test('reading list keeps replies across conversations, jumps into history and re
   await bar.locator('.tts-locate').click();
   await page.locator('#messages .tts-highlight').filter({ hasText: '自动朗读的新消息' }).waitFor();
   assert.equal(await page.locator('#messages .speak-button[data-speaking=true]').count(), 1);
+  assert.deepEqual(errors, []);
+});
+
+
+test('发送后自动朗读只播放当前回答，ChatGPT 短暂空闲和桌面补发历史都不回读', { skip: !chrome }, async t => {
+  const machine = { id: 'reader', name: '朗读测试', capabilities: { ttsMode: 'browser', ttsAutoSpeak: true } };
+  const chat = { id: '11111111-2222-3333-4444-555555555550', title: '朗读测试' };
+  const previous = [{ id: 'u1', role: 'user', text: '上一个问题' }, { id: 'a1', role: 'assistant', text: '上一条完整回复。' }];
+  const question = { id: 'u2', role: 'user', text: '现在的问题' };
+  const answer = { id: 'a2', role: 'assistant', text: '最新回复。' };
+  let chatMessages = previous, active = false, stream;
+  const publish = messages => {
+    const turns = [], items = [];
+    for (const { id, role, text } of messages) {
+      if (role === 'user') turns.push({ id, status: 'completed', saved: true });
+      items.push({ id, turnId: turns.at(-1).id, kind: role === 'user' ? 'userMessage' : 'agentMessage', text });
+    }
+    stream.write('event: state\ndata: ' + JSON.stringify({ connection: 'live', active: false, canSend: true,
+      threadId: 'current', historyCursor: null, approvals: [], questions: [], turns, items }) + '\n\n');
+  };
+  const server = createServer(async (req, res) => {
+    const { pathname } = new URL(req.url, 'http://127.0.0.1');
+    const data = value => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+    if (pathname === '/api/machine') return data(machine);
+    if (pathname === '/api/threads') return data({ machine, workspaces: [], threads: [{ id: 'current', title: '测试' }] });
+    if (pathname === '/api/threads/current/stream') {
+      stream = res;
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      return publish(previous);
+    }
+    if (pathname === '/api/threads/current/send') {
+      req.resume();
+      publish([...previous, { ...previous[0], id: 'saved-user' }, { ...previous[1], id: 'saved-reply', text: '上次的完整存档。' }]);
+      return data({ status: 'confirmed' });
+    }
+    if (pathname === '/api/chatgpt/chats') return data({ state: 'ready', chats: [chat] });
+    if (pathname.endsWith('/' + chat.id)) return data({ ...chat, ready: true, messages: chatMessages, active });
+    if (pathname.endsWith('/' + chat.id + '/send') || pathname.endsWith('/' + chat.id + '/stop')) {
+      req.resume();
+      active = pathname.endsWith('/send');
+      return data({});
+    }
+    if (pathname.startsWith('/api/')) return data({});
+    return serveFrontend(pathname, res);
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 710 }, hasTouch: true });
+  const errors = [];
+  page.on('pageerror', err => errors.push(err.message));
+  page.setDefaultTimeout(6500);
+  await page.addInitScript(() => {
+    window.spoken = [];
+    Object.defineProperty(window, 'speechSynthesis', { value: {
+      getVoices: () => [], cancel() {},
+      speak(utterance) { window.spoken.push(utterance.text); queueMicrotask(() => utterance.onend()); }
+    } });
+  });
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  await page.goto(origin + '/?mode=chatgpt&chat=' + chat.id);
+  await page.locator('#chatgpt-input:enabled').fill(question.text);
+  await page.click('#chatgpt-send');
+  await page.locator('#chatgpt-activity').waitFor();
+  const poll = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  chatMessages = [...previous, question];
+  active = false;
+  await poll();
+  await page.locator('#chatgpt-messages').getByText(question.text, { exact: true }).waitFor();
+  await page.locator('#chatgpt-activity').waitFor({ state: 'hidden' });
+  assert.deepEqual(await page.evaluate(() => spoken), []);
+  chatMessages = [...chatMessages, answer];
+  await poll();
+  await page.waitForFunction(() => spoken.length > 0);
+  assert.deepEqual(await page.evaluate(() => spoken), [answer.text]);
+
+  // Stopping a new turn must not replay the preceding answer or the partial text.
+  await page.locator('#chatgpt-input').fill('这次中途停止');
+  await page.click('#chatgpt-send');
+  await page.locator('#chatgpt-activity').waitFor();
+  chatMessages = [...chatMessages, { ...question, id: 'u3', text: '这次中途停止' },
+    { ...answer, id: 'a3', text: '未完成的内容' }];
+  await poll();
+  await page.locator('#chatgpt-messages').getByText('未完成的内容', { exact: true }).waitFor();
+  await page.click('#chatgpt-send[data-interrupt=true]');
+  await page.locator('#chatgpt-activity').waitFor({ state: 'hidden' });
+  assert.deepEqual(await page.evaluate(() => spoken), [answer.text]);
+
+  await page.goto(origin + '/?thread=current');
+  await page.locator('#input:enabled').fill(question.text);
+  await page.click('#send');
+  await page.locator('#messages').getByText('上次的完整存档。', { exact: true }).waitFor();
+  publish([...previous, question, answer]);
+  await page.waitForFunction(() => spoken.length > 0);
+  assert.deepEqual(await page.evaluate(() => spoken), [answer.text]);
+  assert.deepEqual(errors, []);
+});
+
+
+async function openSidebarFixture(t, { holdThreads, threads = [], onStream, setup } = {}) {
+  const machine = { id: 'fixture', name: '测试电脑', agents: [{ id: 'codex', label: 'Codex' }], capabilities: {} };
+  const requests = { activity: 0, threads: 0, streams: 0 };
+  const server = createServer(async (req, res) => {
+    const { pathname } = new URL(req.url, 'http://127.0.0.1');
+    const data = value => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+    if (pathname === '/api/machine') return data(machine);
+    if (pathname === '/api/threads') {
+      requests.threads++;
+      await holdThreads?.promise;
+      return data({ machine, threads, workspaces: [] });
+    }
+    if (pathname === '/api/activity') {
+      const count = ++requests.activity;
+      return data({ machine, agents: [{ id: 'codex', label: 'Codex', threads:
+        Array.from({ length: count }, (_, i) => ({ id: 't' + i, title: '任务' + i, status: 'running' })) }] });
+    }
+    if (pathname.endsWith('/stream')) {
+      requests.streams++;
+      if (onStream) {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        return onStream(pathname.split('/').at(-2), state => res.write('event: state\ndata: ' + JSON.stringify(state) + '\n\n'), () => res.end());
+      }
+    }
+    if (pathname.startsWith('/api/')) return data({});
+    return serveFrontend(pathname, res);
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { holdThreads?.resolve(); server.closeAllConnections(); server.close(); });
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1380, height: 900 } });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(() => localStorage.setItem('morai:client-list:v1:browser:fixture', '["codex"]'));
+  await setup?.(page);
+  await page.goto('http://127.0.0.1:' + server.address().port + '/');
+  return { page, requests, errors };
+}
+
+async function mockPhoneOnSidebar(page) {
+  await page.route('**/relay-transport.js*', route => route.fulfill({
+    contentType: 'text/javascript',
+    body: 'export async function initRelayTransport(){return window.__moraiRelay={active:false}}'
+  }));
+  await page.addInitScript(() => {
+    localStorage.setItem('morai:client-list:v1:android:fixture', '["codex"]');
+    localStorage.setItem('morai:phone-speech-mode', 'fast');
+    localStorage.setItem('morai:voice-trigger', 'toggle');
+    window.stops = [];
+    window.__moraiAndroid = {
+      dictationAvailable: async () => true,
+      speechModels: async () => ({ models: [{ id: 'xasr160', installed: true }] }),
+      allowDictation: async () => true,
+      listenLocal(options, emit) {
+        emit({ type: 'ready' });
+        window.say = (frame, text) => emit({ type: 'final', text, frame });
+        return new Promise(resolve => { window.finishVoice = resolve; });
+      },
+      stopDictation(cancel) {
+        window.stops.push(cancel);
+        window.finishVoice?.({});
+      }
+    };
+  });
+}
+
+test('安卓语音统计入口固定可见，重载保留最近记录和空结果，可复制与清空', { skip: !chrome }, async t => {
+  const { page, errors } = await openSidebarFixture(t, {
+    setup: mockPhoneOnSidebar, threads: [{ id: 'one', title: '一' }],
+    onStream(id, publish) {
+      publish({ threadId: id, connection: 'live', items: [], turns: [], approvals: [], questions: [] });
+    }
+  });
+  await page.waitForURL(/thread=one/);
+  await page.setViewportSize({ width: 360, height: 740 });
+  const menu = page.locator('#settings-trigger'), stats = page.locator('#settings-speech-stats');
+  const mic = page.locator('#voice'), panel = page.locator('.speech-stats');
+  await menu.click();
+  await stats.click();
+  await panel.getByText(/暂无语音记录/).waitFor();
+  await page.click('#sheet-close');
+  await mic.click();
+  await page.waitForFunction(() => !!window.say);
+  await page.evaluate(() => window.say(1, '这句话不能复制，端口设置为 180080。'));
+  await mic.click();
+  await page.locator('#input-speech-warning').waitFor();
+  await page.locator('#input-speech-warning').getByRole('button',{name:'改为 18080',exact:true}).click();
+  assert.equal(await page.locator('#input').inputValue(),'这句话不能复制，端口设置为 18080。');
+  await page.locator('#input-speech-warning').waitFor({ state: 'hidden' });
+  await mic.click();
+  await page.locator('#voice[data-voice-state="recording"]').waitFor();
+  await mic.click();
+  await page.waitForFunction(() => document.getElementById('speech-timing').textContent.includes('未听清'));
+  await page.reload();
+  await menu.click();
+  await stats.click();
+  const select = panel.getByRole('combobox');
+  await select.waitFor();
+  assert.equal(await select.locator('option').count(), 2);
+  assert.match(await select.locator('option').first().textContent(), /未听清/);
+  await select.selectOption('1');
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+    value: { writeText: async text => { window.copiedStats = text; } }
+  }));
+  await panel.getByText('复制诊断信息').click();
+  const report = await page.evaluate(() => window.copiedStats);
+  assert.match(report, /已完成.*[\s\S]*X-ASR 160 ms[\s\S]*启动到首字[\s\S]*端口号超出范围/);
+  assert.doesNotMatch(report, /这句话|180080/);
+  assert.equal(await page.locator('#sheet').evaluate(s => s.scrollWidth <= s.clientWidth), true);
+  page.once('dialog', dialog => dialog.accept());
+  await panel.getByText('清空记录').click();
+  await panel.getByText(/暂无语音记录/).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('安卓会话断开后能继续听写、重连和手动结束，切换会话仍会停录', { skip: !chrome }, async t => {
+  let sendState, endStream;
+  const { page, errors } = await openSidebarFixture(t, {
+    setup: mockPhoneOnSidebar, threads: [{ id: 'one', title: '一' }, { id: 'two', title: '二' }],
+    onStream(id, publish, disconnect) {
+      sendState = connection => publish({ threadId: id, connection, items: [], turns: [], approvals: [], questions: [] });
+      endStream = disconnect;
+      sendState('live');
+    }
+  });
+  const mic = page.locator('#voice'), input = page.locator('#input');
+  await page.waitForURL(/thread=one/);
+  await mic.click();
+  await page.waitForFunction(() => !!window.say);
+  await page.evaluate(() => window.say(1, '这是开头。'));
+  sendState('history');
+  await page.locator('#composer-connection').waitFor();
+  assert.equal(await mic.isEnabled(), true);
+  assert.equal(await mic.getAttribute('data-voice-state'), 'recording');
+  await page.evaluate(() => window.say(2, '断网时继续说。'));
+  sendState('live');
+  await page.locator('#composer-connection').waitFor({ state: 'hidden' });
+  await page.evaluate(() => window.say(3, '恢复后继续。'));
+  assert.equal(await input.inputValue(), '这是开头。断网时继续说。恢复后继续。');
+  endStream();
+  await page.locator('#composer-connection').waitFor();
+  assert.equal(await mic.isEnabled(), true);
+  await mic.click();
+  await page.waitForFunction(() => window.stops.length);
+  assert.deepEqual(await page.evaluate(() => window.stops), [false]);
+  assert.equal(await input.inputValue(), '这是开头。断网时继续说。恢复后继续。');
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('morai:phone-draft:v1')), null);
+  await page.locator('#composer-connection').waitFor({ state: 'hidden', timeout: 9000 });
+  await mic.click();
+  await page.locator('#voice[data-voice-state="recording"]').waitFor();
+  await page.click('#sidebar-tab-recent');
+  await page.locator('#sidebar-results [data-nav-key="thread-two"]').click();
+  await page.waitForURL(/thread=two/);
+  assert.deepEqual(await page.evaluate(() => window.stops), [false, true]);
+  assert.equal(await input.inputValue(), '');
+  assert.deepEqual(errors, []);
+});
+
+test('安卓页面重载按会话恢复听写文字，不自动开启录音或覆盖其他会话', { skip: !chrome }, async t => {
+  const { page, errors } = await openSidebarFixture(t, {
+    setup: mockPhoneOnSidebar, threads: [{ id: 'one', title: '一' }, { id: 'two', title: '二' }],
+    onStream(id, publish) {
+      publish({ threadId: id, connection: 'live', items: [], turns: [], approvals: [], questions: [] });
+    }
+  });
+  await page.waitForURL(/thread=one/);
+  await page.locator('#voice').click();
+  await page.waitForFunction(() => !!window.say);
+  await page.evaluate(() => window.say(1, '这是重载前的草稿。'));
+  await page.reload();
+  await page.waitForFunction(() => document.getElementById('input').value === '这是重载前的草稿。');
+  assert.match(await page.locator('#speech-timing').textContent(), /已中断/);
+  assert.equal(await page.evaluate(() => window.say), undefined);
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('morai:phone-draft:v1')), null);
+  await page.locator('#voice').click();
+  await page.waitForFunction(() => !!window.say);
+  await page.evaluate(() => window.say(1, '保存第二句。'));
+  await page.goto(page.url().replace('thread=one', 'thread=two'));
+  await page.locator('#voice:enabled').waitFor();
+  assert.equal(await page.locator('#input').inputValue(), '');
+  assert.deepEqual(errors, []);
+});
+
+test('消息中心不等待会话列表，未进入会话时前台恢复和联网也自动更新角标', { skip: !chrome }, async t => {
+  const holdThreads = Promise.withResolvers();
+  const { page, requests, errors } = await openSidebarFixture(t, { holdThreads });
+  const badge = page.locator('#activity-trigger .activity-count');
+  await badge.filter({ hasText: /^1$/ }).waitFor();
+  assert.equal(requests.threads, 1);
+  holdThreads.resolve();
+  await page.locator('#sidebar-resizer').waitFor();
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('morai:message-check'));
+    window.dispatchEvent(new Event('online'));
+  });
+  await page.evaluate(() => {
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('focus'));
+    window.dispatchEvent(new Event('morai:foreground'));
+  });
+  await badge.filter({ hasText: /^2$/ }).waitFor();
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await badge.filter({ hasText: /^3$/ }).waitFor();
+  // Some Android WebViews do not report visibilitychange on resume.
+  await page.evaluate(() => window.dispatchEvent(new Event('morai:foreground')));
+  await badge.filter({ hasText: /^4$/ }).waitFor();
+  await page.evaluate(() => {
+    for (const state of ['connecting', 'connected', 'connected']) {
+      window.dispatchEvent(new CustomEvent('morai:relay-status', { detail: { state } }));
+    }
+  });
+  await badge.filter({ hasText: /^5$/ }).waitFor();
+  assert.equal(requests.streams, 0);
+  assert.deepEqual(errors, []);
+});
+
+test('消息中心每台电脑独立推送和兜底，慢节点、超时和乱序响应不影响在线电脑', { skip: !chrome }, async t => {
+  const { page, errors } = await openSidebarFixture(t);
+  await page.clock.install();
+  await page.evaluate(async () => {
+    const { installConversationActivity } = await import('/conversation-activity.js');
+    const trigger = document.createElement('button');
+    const content = document.createElement('div');
+    content.id = 'independent-activity';
+    document.body.append(trigger, content);
+    const summary = (id, at, events = true) => ({ machine: { id }, at, events,
+      agents: [{ id: 'codex', label: id, threads: [{ id, title: id + '-' + at, status: 'running' }] }] });
+    const saved = ['slow1', 'slow2', 'slow3', 'slow4', 'live', 'legacy'].map(hostId => ({ hostId }));
+    const calls = window.activityCalls = {};
+    const sources = window.sources = [];
+    const held = Promise.withResolvers();
+    window.releaseSnapshot = () => held.resolve(summary('live', 2));
+    const relay = {
+      active: true, getStatus: () => ({}), savedMachines: () => saved,
+      fetchOnlineHosts: () => new Promise(() => {}),
+      openActivity: id => ({
+        read() {
+          const n = calls[id] = (calls[id] || 0) + 1;
+          if (id.startsWith('slow')) return new Promise(() => {});
+          if (id === 'live' && n === 2) return held.promise;
+          return summary(id, n, id !== 'legacy');
+        },
+        events() {
+          const source = { close() { this.closed = true; } };
+          sources.push(source);
+          return source;
+        },
+        close() {}
+      })
+    };
+    window.deliver = (i, at) => sources[i].onmessage({ data: JSON.stringify(at ? summary('live', at) : null) });
+    window.center = installConversationActivity({ trigger, relay, currentMachine: () => null, acknowledged: new Map(),
+      machines: { savedMachines: () => [] }, openPanel: () => content, relativeTime: () => '' });
+    center.start();
+    await new Promise(resolve => queueMicrotask(resolve));
+    window.showCenter = () => trigger.click();
+  });
+  await page.waitForFunction(() => window.sources.length === 1);
+  await page.evaluate(() => {
+    showCenter();
+    deliver(0, 3);
+    releaseSnapshot();
+  });
+  const rows = page.locator('#independent-activity .activity-row');
+  await rows.filter({ hasText: 'live-3' }).waitFor();
+  await page.clock.fastForward(7200);
+  await rows.filter({ hasText: 'legacy-3' }).waitFor();
+  assert.equal(await page.evaluate(() => activityCalls.live), 2);
+  assert.equal(await rows.filter({ hasText: 'live-3' }).count(), 1);
+  await page.evaluate(() => sources[0].onerror());
+  await page.waitForFunction(() => activityCalls.live === 3 && sources[0].closed);
+  await page.clock.fastForward(7200);
+  await page.waitForFunction(() => sources.length === 2);
+  await page.evaluate(() => {
+    deliver(1, 8);
+    deliver(0, 99);
+    deliver(1, null);
+  });
+  assert.equal(await rows.filter({ hasText: 'live-8' }).count(), 1);
+  await page.clock.fastForward(31000);
+  await page.waitForFunction(() => sources[1].closed && activityCalls.live >= 5);
+  await page.evaluate(() => center.stop());
+  assert.deepEqual(errors, []);
+});
+
+test('会话侧栏鼠标拖动后不留整条蓝线，键盘仍能看到手柄焦点并调整宽度', { skip: !chrome }, async t => {
+  const { page, errors } = await openSidebarFixture(t);
+  const grip = page.locator('#sidebar-resizer');
+  await grip.waitFor();
+  const width = async () => Number(await grip.getAttribute('aria-valuenow'));
+  const style = () => grip.evaluate(node => ({
+    frame: getComputedStyle(node).outlineStyle,
+    line: getComputedStyle(node, '::before').backgroundColor,
+    handle: getComputedStyle(node, '::after').outlineStyle
+  }));
+  const before = await width();
+  const { x, y, height } = await grip.boundingBox();
+  await page.mouse.move(x + 3, y + height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x + 95, y + height / 2, { steps: 4 });
+  await page.mouse.up();
+  const after = await width();
+  assert.ok(after > before);
+  assert.equal((await style()).line, 'rgba(0, 0, 0, 0)');
+  await page.mouse.move(800, 250);
+  assert.equal(await grip.evaluate(node => node === document.activeElement), false);
+  assert.equal((await style()).frame, 'none');
+  await page.keyboard.press('Tab');
+  await grip.focus();
+  await page.keyboard.press('ArrowLeft');
+  assert.equal(await width(), after - 16);
+  assert.deepEqual(await style(), { frame: 'none', line: 'rgba(0, 0, 0, 0)', handle: 'solid' });
+  await page.reload();
+  await grip.waitFor();
+  assert.equal(await width(), after - 16);
+  assert.deepEqual(errors, []);
+});
+
+
+test('切换长会话先显示最新消息，分批补齐时保持滚动和侧栏节点，快速切换不串会话', { skip: !chrome }, async t => {
+  const threads = ['short', 'long', 'other'].map(id => ({ id, title: id }));
+  const state = (id, count) => {
+    const turns = Array.from({ length: count }, (_, i) => ({ id: id + i, status: 'completed', saved: true }));
+    const items = turns.flatMap(({ id: turnId }, i) => [
+      { turnId, kind: 'userMessage', id: turnId + 'u', text: '问题 ' + i },
+      { turnId, kind: 'commandExecution', id: turnId + 't', label: '命令 ' + i, status: 'completed' },
+      { turnId, kind: 'agentMessage', id: turnId + 'r', text: id + ' 回答 ' + i }
+    ]);
+    return { threadId: id, connection: 'live', active: false, canSend: true, approvals: [], questions: [],
+      turns, items, historyCursor: null };
+  };
+  const firstStream = Promise.withResolvers(), secondStream = Promise.withResolvers();
+  const waiting = [firstStream, secondStream];
+  const { page, errors } = await openSidebarFixture(t, { threads, onStream(id, publish) {
+    if (id === 'long') waiting.shift().resolve(publish);
+    else publish(state(id, 1));
+  } });
+  const messages = page.locator('#messages');
+  await messages.getByText('short 回答 0').waitFor();
+  await page.click('#sidebar-tab-recent');
+  const pick = id => page.locator('#sidebar-results [data-nav-key="thread-' + id + '"]');
+  const button = await pick('long').elementHandle();
+  await page.evaluate(() => {
+    const container = document.getElementById('messages');
+    window.framesSeen = [];
+    new MutationObserver(() => {
+      if (container.textContent.includes('long 回答 59')) {
+        window.framesSeen.push(container.querySelectorAll('.reply-turn').length);
+      }
+    }).observe(container, { childList: true, subtree: true });
+  });
+  await pick('long').click();
+  await page.locator('#thread-name').filter({ hasText: 'long' }).waitFor();
+  assert.equal(await messages.textContent(), '');
+  assert.equal(await button.evaluate(el => el.isConnected && el.getAttribute('aria-current') === 'true'), true);
+  const publish = await firstStream.promise;
+  const live = state('long', 60);
+  live.cdp = true;
+  for (const turn of live.turns) turn.saved = false;
+  publish(live);
+  await messages.getByText('long 回答 59', { exact: true }).waitFor();
+  assert.ok(await page.evaluate(() => framesSeen[0] > 0 && framesSeen[0] <= 2));
+  await messages.getByText('long 回答 0', { exact: true }).waitFor();
+  assert.equal(await messages.locator('.reply-turn').count(), 60);
+  assert.ok(await page.locator('#viewport').evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight < 3));
+  assert.equal(await messages.locator('.tool-stack .tool-card').count(), 0);
+  await messages.locator('.tool-stack > summary').last().click();
+  await messages.locator('.tool-stack .tool-card').first().waitFor();
+
+  // A later history snapshot can arrive while the user is reading above the bottom.
+  const anchor = messages.getByText('long 回答 52', { exact: true });
+  const position = await anchor.evaluate(node => {
+    node.scrollIntoView({ block: 'center' });
+    return node.getBoundingClientRect().top;
+  });
+  const earlier = state('older', 25), expanded = state('long', 60);
+  expanded.turns.unshift(...earlier.turns);
+  expanded.items.unshift(...earlier.items);
+  publish(expanded);
+  await messages.getByText('older 回答 0', { exact: true }).waitFor();
+  assert.match(await messages.locator('.reply-turn').first().textContent(), /older 回答 0/);
+  assert.match(await messages.locator('.reply-turn').last().textContent(), /long 回答 59/);
+  assert.ok(Math.abs(await anchor.evaluate(node => node.getBoundingClientRect().top) - position) < 3);
+
+  await pick('short').click();
+  await messages.getByText('short 回答 0').waitFor();
+  await pick('long').click();
+  await page.locator('#notice').filter({ hasText: 'long 回答 59' }).waitFor();
+  await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      if (document.getElementById('messages').textContent.includes('long 回答 59')) {
+        observer.disconnect();
+        document.querySelector('[data-nav-key="thread-other"]').click();
+      }
+    });
+    observer.observe(document.getElementById('messages'), { childList: true });
+  });
+  const publishAgain = await secondStream.promise;
+  publishAgain(state('long', 60));
+  await messages.getByText('other 回答 0').waitFor();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve)))));
+  assert.equal(await messages.locator('.reply-turn').count(), 1);
+  assert.doesNotMatch(await messages.textContent(), /long 回答/);
   assert.deepEqual(errors, []);
 });

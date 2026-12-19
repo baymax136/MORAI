@@ -1,0 +1,149 @@
+
+    # Checks for the final independent acoustic and text paths. None of
+    # these fixtures need a recording or a second ASR model.
+    def test_budget_all_modules(self):
+        import json
+        book=json.loads((HOME/'budget19.json').read_text('utf8'))
+        self.assertEqual(len(book['tensors']),18)
+        self.assertEqual(set(book['refinements']),{'turn','dialog','fluent','timing','repeatTiming','candidate'})
+        self.assertEqual(book['checkpoint'],self.e.config['checkpoint'])
+        self.assertEqual(sum(k['count'] for k in book['tensors'].values()),7496830)
+        self.assertEqual(book['listen']['saving'],book['sizes']['refinement.bin'])
+        self.assertEqual(book['generate']['saving'],book['sizes']['lexical.bin']+book['sizes']['coverage.bin'])
+        for name,n in book['sizes'].items():
+            self.assertEqual((MODEL/name).stat().st_size,n)
+        for name,sha in book['files'].items():
+            self.assertEqual(hashlib.sha256((MODEL/name).read_bytes()).hexdigest(),sha)
+
+    def test_duration_prior_cannot_restore(self):
+        import anchorcheck19 as a
+        x='开会当中的具体问题'
+        peers=['开会当中遇到的具体问题','开会当中遇到具体问题']
+        self.assertTrue(a.agrees(x,4,'遇到',peers))
+        for other in ([],peers[:1],[x,peers[1]],[peers[1]]*2,peers+[x],[peers[0],peers[1]+x]):
+            self.assertFalse(a.agrees(x,4,'遇到',other))
+        for word in ('','到','遇遇','当中','具体','开会当中的'):
+            self.assertFalse(a.agrees(x,4,word,peers))
+        for pos in (-1,0,1,len(x)-1,len(x),len(x)+2):
+            self.assertFalse(a.agrees(x,pos,'遇到',peers))
+
+    def test_two_turn_offsets_and_tokens(self):
+        import pairaudio19 as q
+        bank={k:[1]for k in '丹桂园湖光路'}
+        self.assertEqual(list(q.grams('从丹桂园，再去湖光路。',bank)),[('丹桂园',1),('湖光路',7)])
+        self.assertEqual(list(q.grams('丹桂园，丹桂园',bank)),[])
+        self.assertEqual(list(q.grams('丹桂，园路',bank)),[])
+        self.assertEqual(list(q.grams('丹桂我园',dict(bank,我=[1]))),[])
+        a=q.Turn(0,0,b'abc','甲',None)
+        with patch.object(q,'sites',side_effect=AssertionError('noncontiguous')):
+            for segment,offset in [(2,3),(0,3),(1,4),(1,1)]:
+                self.assertIsNone(q.compare(None,None,a,q.Turn(segment,offset,b'x','乙',None)))
+
+    def test_distinct_syllable_frames(self):
+        import pairaudio19 as q
+        z=np.full((6,3),-6.)
+        z[1,0]=z[2,1]=z[2,2]=z[4,2]=-.1
+        seq=[[0],[1],[2]]
+        self.assertEqual([v for v,_ in q.path(z,seq,0,6)],[1,2,4])
+        for lo,hi in [(-1,3),(1,3),(3,7),(4,2)]:
+            self.assertEqual(q.path(z,seq,lo,hi),[])
+        self.assertEqual(q.path(z,[[],[1]],0,4),[])
+
+    def test_audio_capture_is_bounded(self):
+        import pairaudio19 as q
+        def recognize(e,b,r):
+            q.capture(b'wrong',-1)
+            q.capture(b,72)
+            q.capture(b,15)
+            return 'x'
+        p=q.Pairing(True)
+        self.assertIsNone(q._CAPTURE.get())
+        self.assertEqual(p.recognize(recognize,None,b'a',None),('x',72))
+        def outer(e,b,r):
+            self.assertEqual(p.recognize(recognize,e,b'2',r),('x',72))
+            q.capture(b,40)
+        self.assertEqual(p.recognize(outer,None,b'a',None),(None,40))
+        self.assertEqual(q.Pairing(False).recognize(recognize,None,b'a',None),('x',None))
+        with self.assertRaises(KeyError):
+            p.recognize(lambda *a: {}['error'],None,b'a',None)
+        self.assertIsNone(q._CAPTURE.get())
+
+    def test_two_turn_invalidation(self):
+        import pairaudio19 as q
+        track=SimpleNamespace(simultaneous=False)
+        editor,asr=SimpleNamespace(_listen=True),SimpleNamespace(models=True)
+        with patch.object(q,'compare',side_effect=AssertionError('unsafe comparison')):
+            for key in q.BLOCK:
+                p=q.Pairing(True)
+                for i,info in enumerate(({}, {key:1}, {})):
+                    self.assertIsNone(p.check(editor,asr,b'0',i,i,track,'丹桂园','丹桂园',info))
+                    self.assertEqual(p.previous is None,bool(info))
+            for x,y in [('病人刚刚接受手术',)*2,('逐字记下下面的话',)*2,('旧词','新词'),('','')]:
+                self.assertIsNone(p.check(editor,asr,b'0',3,3,track,x,y,{}))
+                self.assertIsNone(p.previous)
+
+    def test_readable_is_optional(self):
+        from fluent19 import readable
+        x='我觉得，我觉得分组更方便一些。'
+        self.assertEqual(self.worker.request({'text':x,'mode':'faithful'})['text'],x)
+        self.assertEqual(readable(self.e,x)[0],'我觉得分组更方便一些。')
+        for flag in ('manual','clockReview','timeReview','gapReview','pairedReview','presence',
+                     'overlap','hiddenSpeech','incompleteCheck','important'):
+            self.assertEqual(readable(self.e,x,audit={flag:1})[0],x)
+        self.assertFalse(audio19.allow_revision({'pairedReview':1},{}))
+
+    def test_readable_preserves_line_boundaries(self):
+        from fluent19 import readable
+        a='我觉得，我觉得分组更方便一些。'
+        b='地点选南门，不对，换成东门。'
+        self.assertEqual(readable(self.e,a+'\r\n'+b)[0],'我觉得分组更方便一些。\r\n地点选东门。')
+        x='散会以后，咱们先去外面走一走。\n'+a
+        for prefix in ('请逐\n字写下。','主持人：','以下是原话。'):
+            self.assertEqual(readable(self.e,prefix+x)[0],prefix+x)
+        for y in (b+'\n这只是转述。',b+'\n前一种当作备选。',a+'\n原话如下。',b+'\n还没有定。'):
+            self.assertEqual(readable(self.e,y)[0],y)
+
+    def test_punctuation_inside_glossary(self):
+        from polish19 import term_change
+        for sep in (' ', '、', '，',',','\u200b','\u3000'):
+            name='银'+sep+'杏路'
+            self.assertTrue(term_change('就在'+name,'就在桂花路',('银杏路',)))
+            self.assertFalse(term_change('就在'+name,'路口就在'+name,('银杏路',)))
+
+    def test_revise_preserves_pending_actions(self):
+        from fluent19 import readable
+        for phrase in ('他叫孙青松，我刚才把姓说错了，姓孙，朱青松。',
+                       '先带三盒彩笔，不对，五盒，嗯不用改，还是原先的四盒，都要新的。',
+                       '外套别挂起来，哦不对，我把话说反了，是别挂围巾，外套还是别挂起来。',
+                       '海报交给小陈，哎我讲错了，交给小彭，等他确认。这几句一字都不许动。'):
+            self.assertEqual(revise(self.e,phrase)[0],phrase)
+            self.assertEqual(readable(self.e,phrase)[0],phrase)
+
+    def test_nonliteral_restart_and_reversal(self):
+        for phrase,goal in (
+               ('外套别挂起来，哦不对，我把话说反了，是别挂围巾，外套还是挂起来。','别挂围巾，外套还是挂起来。'),
+               ('我有一个同学八岁，呃，不，同学的哥哥八岁就学了钢琴。','我有一个同学的哥哥八岁就学了钢琴。')):
+            self.assertEqual(revise(self.e,phrase)[0],goal)
+            self.assertEqual(revise(self.e,goal)[0],goal)
+            self.assertEqual(self.worker.request({'text':phrase,'mode':'faithful'})['text'],phrase)
+
+    def test_valid_alternatives_do_not_authorize_an_edit(self):
+        import senseguard19
+        for before,after,kind in [
+                ('他前几天提的办法还在讨论。','他前几天提供的办法还在讨论。','keepPredicate'),
+                ('展厅这边有一些棉料。','展厅这边有一些面料。','keepMaterial'),
+                ('请周一联系小黄老师。','请周一联系小皇老师。','keepIdentity'),
+                ('我负责买原料，他们卖原料。','我负责卖原料，他们卖原料。','keepDirection'),
+                ('学骑自行车，骑自行车，带人骑自行车。','学带人一起骑自行车，骑自行车，带人骑自行车。','keepRepeated')]:
+            self.assertEqual(senseguard19.reason(self.e,before,'',after),kind)
+            self.assertEqual(self.e.analyze(before)[0],before)
+            self.assertEqual(self.e.analyze(before,terms=['丝绸'])[0],before)
+
+    def test_retain_emphasis_and_prior_question(self):
+        from fluent19 import readable
+        for x in ('我觉得，我觉得真的不能这么办。','我认为，我认为特别有必要。','我们准备，我们准备好了再出发。','我觉得，我觉得还应该再看一遍。'):
+            self.assertEqual(readable(self.e,x)[0],x)
+        a='我觉得，我觉得分组更方便一些。'
+        self.assertEqual(readable(self.e,a,context='你是怎么说的？')[0],a)
+        self.assertEqual(readable(self.e,a,terms=['我觉得'])[0],a)
+        self.assertEqual(readable(self.e,a,audit={'manual':1})[0],a)

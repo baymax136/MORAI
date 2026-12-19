@@ -1,0 +1,797 @@
+{
+  "reading": {
+    "revision": "bbe295d530192a4cd41644b711c9aecd087df653",
+    "files": [
+      {
+        "path": "data_aishell/wav/S0033.tar.gz",
+        "size": 36004832,
+        "hash": "9eea8f6b984aef72615df7cc7e595f78e5a6b83929bfb44453983cb1def1f4a8"
+      },
+      {
+        "path": "data_aishell/wav/S0034.tar.gz",
+        "size": 37090416,
+        "hash": "fddc0d44f9247f4bb5f9205fab17226afd925dbf2e6f1a7b93cce3d319e9f429"
+      },
+      {
+        "path": "data_aishell/wav/S0035.tar.gz",
+        "size": 38565241,
+        "hash": "f0c1239aef3508df24156830acc84b2edc8377ec8abeed5234215ceb56c2633c"
+      },
+      {
+        "path": "data_aishell/wav/S0036.tar.gz",
+        "size": 34643450,
+        "hash": "e527ecf9bf33a1865ab79cb4a8e6dcd43f863cdf2283a204ae28027b02f81d21"
+      },
+      {
+        "path": "data_aishell/wav/S0039.tar.gz",
+        "size": 33014556,
+        "hash": "0c7b706c503f881803f5085e2049558b05639dd69b9a18a905ac68fe9b4de754"
+      },
+      {
+        "path": "data_aishell/wav/S0040.tar.gz",
+        "size": 34313996,
+        "hash": "2c61b4e0f0d63d748f85855c0e6574320c86fb52aa1eef87452383671082d6e3"
+      },
+      {
+        "path": "data_aishell/wav/S0041.tar.gz",
+        "size": 38280137,
+        "hash": "fdbdfd421b37ac88645312ec1a0be9415c05de46a9f44389eb0b16abd4520c03"
+      },
+      {
+        "path": "data_aishell/wav/S0043.tar.gz",
+        "size": 30060576,
+        "hash": "c53f70ae152dcf0c46fe79c0697fa9f2af62701755ebe1ab0eb0badb365f2714"
+      },
+      {
+        "path": "data_aishell/wav/S0044.tar.gz",
+        "size": 30157135,
+        "hash": "9a93f3fdc952446717d0744a39c0fb1317c1795d4d704b538ce7c3c77c05ee54"
+      },
+      {
+        "path": "data_aishell/wav/S0045.tar.gz",
+        "size": 35825830,
+        "hash": "8f40ffde68adb1d996b575247438a7dcd08c1c61d41bec5cab38859bd8e6be0d"
+      },
+      {
+        "path": "data_aishell/wav/S0046.tar.gz",
+        "size": 39212603,
+        "hash": "ec3107e8d117b9b098fb30b710ba2f1a6b4fe6b9ef4967d7510a604d7ecfe44d"
+      },
+      {
+        "path": "data_aishell/wav/S0047.tar.gz",
+        "size": 40816528,
+        "hash": "110e8cc196401c407746f056fafac95a05e11d4a52b274ada04faf9b1f908f31"
+      },
+      {
+        "path": "data_aishell/wav/S0048.tar.gz",
+        "size": 38357701,
+        "hash": "5ad73311efa07a33fa9dc92f0a5ae4ee04379e52e5ce814829eed24216a83d9f"
+      },
+      {
+        "path": "data_aishell/wav/S0049.tar.gz",
+        "size": 33034906,
+        "hash": "5cd7245d784a830612a9e3a21c8f6d75cdbe8488639479e3ea980c67b5ea2b90"
+      },
+      {
+        "path": "data_aishell/wav/S0050.tar.gz",
+        "size": 36512460,
+        "hash": "bfb2e0fa9257b35d4d46d49c686a429eb2ea6b8f09da171be15e8865accac2ec"
+      },
+      {
+        "path": "data_aishell/wav/S0051.tar.gz",
+        "size": 38952629,
+        "hash": "e6e8cb41c4b8c66e5914d12525dcbd0d775592e9726c9df4cae0f602135bbd5c"
+      },
+      {
+        "path": "data_aishell/wav/S0052.tar.gz",
+        "size": 36151747,
+        "hash": "47b39c197c6eac0a4d7842e25039f2d763fa1ec5cbc14fcee31d5626e808c458"
+      },
+      {
+        "path": "data_aishell/wav/S0053.tar.gz",
+        "size": 35236272,
+        "hash": "1e11f23f4d4df56e7a7496522126e3237a8f1a7d8a881e940152ed50b78c14ad"
+      },
+      {
+        "path": "data_aishell/wav/S0055.tar.gz",
+        "size": 34732581,
+        "hash": "94554e862a7fb296fdbecdc332a39bed9bec6e56d1d04f91a1e3dbaed1c83ef7"
+      },
+      {
+        "path": "data_aishell/wav/S0057.tar.gz",
+        "size": 34483184,
+        "hash": "446fb3f1d52355e865cc497639099409acb497fc9eede4bbf1ff9d0d9dee585b"
+      },
+      {
+        "path": "data_aishell/wav/S0060.tar.gz",
+        "size": 35684121,
+        "hash": "757b96cbb3f27088a0161f0441b8e079d75587f79d248b10edbfcfc011ac3d78"
+      },
+      {
+        "path": "data_aishell/wav/S0061.tar.gz",
+        "size": 36948717,
+        "hash": "c187753df1d42b873b6e5686298286a2502a5f65d713cb9cadb060b96f41560a"
+      },
+      {
+        "path": "data_aishell/wav/S0062.tar.gz",
+        "size": 34503444,
+        "hash": "0c0a0d54ced2599a07b0e791256590a0c773401de528b2730e0d7ce5bfbfbf15"
+      },
+      {
+        "path": "data_aishell/wav/S0064.tar.gz",
+        "size": 37957217,
+        "hash": "e0010debfa05a4b65d1349ae0f9664f2771c6ff957b36d462c6dc16fe2745d87"
+      },
+      {
+        "path": "data_aishell/wav/S0065.tar.gz",
+        "size": 35267569,
+        "hash": "4c2b3a53477f0e2501011e103327c60dae48241bb96be038a2e0ecfdc1efc1f6"
+      },
+      {
+        "path": "data_aishell/wav/S0066.tar.gz",
+        "size": 38204693,
+        "hash": "f088004cdc4ad5b3600cc1c0c2f1afbd719ffbdb38a2dda1c354a826f0518b9d"
+      },
+      {
+        "path": "data_aishell/wav/S0068.tar.gz",
+        "size": 39776835,
+        "hash": "57aeaf9fc55a1d3fef974d4795004f9d20428f189da45bdb6d9bac83d7c34adf"
+      },
+      {
+        "path": "data_aishell/wav/S0070.tar.gz",
+        "size": 42769612,
+        "hash": "e46094a69179b3ff98d6b28118ae8182809b2a674a738122de4f8377dc1dc3c4"
+      },
+      {
+        "path": "data_aishell/wav/S0071.tar.gz",
+        "size": 35055241,
+        "hash": "c9089321d5ec0816a6c39a2263cfec0a82e61a074f0048cc37dadfd55813830d"
+      },
+      {
+        "path": "data_aishell/wav/S0072.tar.gz",
+        "size": 35381331,
+        "hash": "c90daa38eff4cff5f039f7a9ac059e18c027a00a7fb4fda62aa992253c13bb44"
+      },
+      {
+        "path": "data_aishell/wav/S0073.tar.gz",
+        "size": 33369329,
+        "hash": "b5cc58e7e61ba609fd1276e0fc5d7abf96dfa1a6cac5e94d4570d59dfb9aee46"
+      },
+      {
+        "path": "data_aishell/wav/S0075.tar.gz",
+        "size": 39638975,
+        "hash": "e985259e6e6b88e7dbbe2c4d7b68ff93efb34df8b95ae81a78f6762ea5f0a4ad"
+      },
+      {
+        "path": "data_aishell/wav/S0076.tar.gz",
+        "size": 35322322,
+        "hash": "e386f910ae13d2021d52016a5106d41417638000d8a3c5ac9ae827c22c8b2f89"
+      },
+      {
+        "path": "data_aishell/wav/S0077.tar.gz",
+        "size": 37355145,
+        "hash": "44d39b1ba0862707144c890290fba096219bb25b9eaf578a282e80a20fbe2452"
+      },
+      {
+        "path": "data_aishell/wav/S0078.tar.gz",
+        "size": 44265418,
+        "hash": "f7f107847318c8b1d7a8b41c34cf254c7f497be7032b7d38d57607ca4b29a9eb"
+      },
+      {
+        "path": "data_aishell/wav/S0079.tar.gz",
+        "size": 31608647,
+        "hash": "2ea629422c98f9405ae3a55334b159a7e12869518255effb1f0124d695120a91"
+      },
+      {
+        "path": "data_aishell/wav/S0080.tar.gz",
+        "size": 39924079,
+        "hash": "f557dd5f89936095b6dfd87eafc5acfb479a065699da91e1e9a26427ee96e7ff"
+      },
+      {
+        "path": "data_aishell/wav/S0081.tar.gz",
+        "size": 38891752,
+        "hash": "c58bc7eac053c68e73e74669d8972e54b013aa61255184195f4a5ca9e60cbd72"
+      },
+      {
+        "path": "data_aishell/wav/S0083.tar.gz",
+        "size": 39432561,
+        "hash": "5fead33714d9d820b6a8b415d02e42eb9df506e58db399c2878b5485a10f7e07"
+      },
+      {
+        "path": "data_aishell/wav/S0084.tar.gz",
+        "size": 32283272,
+        "hash": "22bd148563f19c8940bb22225a1ad7dae27b82f201211fa8c3c5fc0ffc17b91c"
+      },
+      {
+        "path": "data_aishell/wav/S0085.tar.gz",
+        "size": 42582004,
+        "hash": "933083a9acb8464c7936c63dd6f7f1d5dd13f99c4afe0f9711f729d8dd5bccaf"
+      },
+      {
+        "path": "data_aishell/wav/S0086.tar.gz",
+        "size": 38199564,
+        "hash": "bcaeb8340d0248b16d77ec1ce017356e363be6b119dacff52ccd73c15c1d0faf"
+      },
+      {
+        "path": "data_aishell/wav/S0087.tar.gz",
+        "size": 35824547,
+        "hash": "c16547f130b743f184d90a4874d9ad469175de29dc568aa5f1b03a25d36c43fe"
+      },
+      {
+        "path": "data_aishell/wav/S0088.tar.gz",
+        "size": 35707027,
+        "hash": "46f367bc31f4e707cbb38ef7b28ef40528b56b463574eda13f0ccc001a7f7012"
+      },
+      {
+        "path": "data_aishell/wav/S0089.tar.gz",
+        "size": 33819700,
+        "hash": "41fe9172db9aeb0ef6a556f5a253dc6c9aa9579e4d1cb8412df4e99fa746cdf5"
+      },
+      {
+        "path": "data_aishell/wav/S0090.tar.gz",
+        "size": 34829567,
+        "hash": "a18512b59cf0f8abf20d3784acedb6c6ed4ef314902789b9b4aca4a80cb5988b"
+      },
+      {
+        "path": "data_aishell/wav/S0091.tar.gz",
+        "size": 38560878,
+        "hash": "e56ef878e24f8ede51799dbd729ee6ed8e6aaa3ecec0f625188c03fe18dd2ac8"
+      },
+      {
+        "path": "data_aishell/wav/S0092.tar.gz",
+        "size": 33309071,
+        "hash": "1ae3913ff60575059620c5d94d2851b2ec78e9680f2ffb66c2c1ae8aae862117"
+      },
+      {
+        "path": "data_aishell/wav/S0093.tar.gz",
+        "size": 36624987,
+        "hash": "65eb139c40a009c70cb9312ee1b0b1ea430e57938e0602ec3bcc22bd846a86f7"
+      },
+      {
+        "path": "data_aishell/wav/S0095.tar.gz",
+        "size": 37406413,
+        "hash": "31cdb6caa7ee869e2b5ddb2f0645129209eaf4fec2fe9df5e09c03397feb3fe0"
+      },
+      {
+        "path": "data_aishell/wav/S0096.tar.gz",
+        "size": 41609496,
+        "hash": "5f3b80d03cc62d41a7b7c1cb32c8268a9360acd1f3a2bd832ff675e0e4882ae1"
+      },
+      {
+        "path": "data_aishell/wav/S0097.tar.gz",
+        "size": 38630543,
+        "hash": "f76ffcc33e63b7a83952579fe9f2aea096b2db38be4290115d1a7c4bca9e79e7"
+      },
+      {
+        "path": "data_aishell/wav/S0098.tar.gz",
+        "size": 31523238,
+        "hash": "c659ea8306fe043c7c7a0845923a1dcad8fd4ea9e71d2c2d140d79aedfb7c29b"
+      },
+      {
+        "path": "data_aishell/wav/S0099.tar.gz",
+        "size": 29266947,
+        "hash": "616a3b029d448bc5b8b0c096b2d0932ec498d073c3010ea7c8ce0d593fefe601"
+      },
+      {
+        "path": "data_aishell/wav/S0100.tar.gz",
+        "size": 40373236,
+        "hash": "19d7b8e94bd3e716874aa4319d5785cf279271929d3acf0a905699f91a9a90ed"
+      }
+    ]
+  },
+  "conversation": {
+    "revision": "aada72727856313b19d4a030383c426364931dbf",
+    "files": [
+      {
+        "path": "train_L/TextGrid/20200706_L_R001S02C01.TextGrid",
+        "size": 130033,
+        "hash": "3aa66191c6df914590667cc9370575c973a3384c"
+      },
+      {
+        "path": "train_L/TextGrid/20200706_L_R001S03C01.TextGrid",
+        "size": 134518,
+        "hash": "70101323eaad02e18ec3ea7a9710c2b2cab0a359"
+      },
+      {
+        "path": "train_L/TextGrid/20200706_L_R001S04C01.TextGrid",
+        "size": 151931,
+        "hash": "ae26cc66a2caa215476ca5725daba02af5c52bb2"
+      },
+      {
+        "path": "train_L/TextGrid/20200706_L_R001S05C01.TextGrid",
+        "size": 102066,
+        "hash": "a36e8ef3f081c689ab005be39a2653a06ee3cbac"
+      },
+      {
+        "path": "train_L/TextGrid/20200707_L_R001S01C01.TextGrid",
+        "size": 181910,
+        "hash": "43969ac5246eb9894f49ce6ba673c5398002d0da"
+      },
+      {
+        "path": "train_L/TextGrid/20200707_L_R001S02C01.TextGrid",
+        "size": 125693,
+        "hash": "72373696e72b36d24b434eb20c9467d8213220c2"
+      },
+      {
+        "path": "train_L/TextGrid/20200707_L_R001S03C01.TextGrid",
+        "size": 126855,
+        "hash": "a21ddb49ee8f449b6af25868cdf4d0b2d00bf894"
+      },
+      {
+        "path": "train_L/TextGrid/20200707_L_R001S06C01.TextGrid",
+        "size": 138486,
+        "hash": "2a8c8203e8fde56dc1e6c2bbc5e60ac92c9a6c0f"
+      },
+      {
+        "path": "train_L/TextGrid/20200708_L_R002S01C01.TextGrid",
+        "size": 99082,
+        "hash": "329bca71c846c5bec72839b263fc4d98a042b7e1"
+      },
+      {
+        "path": "train_L/TextGrid/20200708_L_R002S02C01.TextGrid",
+        "size": 117133,
+        "hash": "2f0672a0d174592e08a347834ac63f15b153dd1f"
+      },
+      {
+        "path": "train_L/TextGrid/20200708_L_R002S04C01.TextGrid",
+        "size": 104747,
+        "hash": "d569285fc68a7a6c7f0a2e67271d3d0f8af79474"
+      },
+      {
+        "path": "train_L/wav/20200706_L_R001S02C01.flac",
+        "size": 260649619,
+        "hash": "a5f234742dc5ef3395965b514e1ffb4abbcc89c9f843f505aa040bbd8cbd6bb8"
+      },
+      {
+        "path": "train_L/wav/20200706_L_R001S03C01.flac",
+        "size": 232701970,
+        "hash": "d49d059799f6b2f7188e0fe3cde2407fa5bf889e78856181ec9c8d86e4ad5e6d"
+      },
+      {
+        "path": "train_L/wav/20200706_L_R001S04C01.flac",
+        "size": 252283813,
+        "hash": "aa71c3a7d6ccf97e102d51dfe0373817525b629faa352798921912c95c3722af"
+      },
+      {
+        "path": "train_L/wav/20200706_L_R001S05C01.flac",
+        "size": 251440014,
+        "hash": "a75a49d7340c97d6bd54bcddb440897329e18c92443a8e546423abb8c2ff5e59"
+      },
+      {
+        "path": "train_L/wav/20200707_L_R001S01C01.flac",
+        "size": 240382134,
+        "hash": "999497f076f795caa07e60c5bad0d8ef220f0eb13f338bb0270e85a38184ae87"
+      },
+      {
+        "path": "train_L/wav/20200707_L_R001S02C01.flac",
+        "size": 227574643,
+        "hash": "83c94edb3d2d047848c0a37b80270312a4b82b1bc12333a990c3201a5c32fe47"
+      },
+      {
+        "path": "train_L/wav/20200707_L_R001S03C01.flac",
+        "size": 253908146,
+        "hash": "07ea80c046959e02a3b0ef49d50d6f2c377739029e99ff038b63c9c95d89f4e9"
+      },
+      {
+        "path": "train_L/wav/20200707_L_R001S06C01.flac",
+        "size": 255409751,
+        "hash": "f37af35d17b8cecae29097720253777e563b6d77ad4a14aecfb0329336c21578"
+      },
+      {
+        "path": "train_L/wav/20200708_L_R002S01C01.flac",
+        "size": 226430788,
+        "hash": "470f0c683e474220c6dcc9b85f2345d73c84c0fbd0f38e9f58f47a9e524540d4"
+      },
+      {
+        "path": "train_L/wav/20200708_L_R002S02C01.flac",
+        "size": 237642996,
+        "hash": "e954a8be43a3210b5d8b7fd01c03db63b3296a38b67cdec238977f7366d4056f"
+      },
+      {
+        "path": "train_L/wav/20200708_L_R002S04C01.flac",
+        "size": 212046334,
+        "hash": "771281791c2ba54b877c7cf9fbb369414a845a030f253972fb842e728a1a74af"
+      },
+      {
+        "path": "train_M/TextGrid/20200616_M_R001S02C01.TextGrid",
+        "size": 121813,
+        "hash": "9d5acfeaeeb7a5b73dbb1af90165470b78c2f656"
+      },
+      {
+        "path": "train_M/TextGrid/20200616_M_R001S05C01.TextGrid",
+        "size": 130299,
+        "hash": "1aa35fc09ae2e7a290e265e5a19904a7382c1a64"
+      },
+      {
+        "path": "train_M/TextGrid/20200616_M_R001S06C01.TextGrid",
+        "size": 157506,
+        "hash": "09732c97c7323dbe616df3dc3640f2f91da83bc9"
+      },
+      {
+        "path": "train_M/TextGrid/20200616_M_R001S08C01.TextGrid",
+        "size": 152147,
+        "hash": "9ad9efd32f6c0de2ee0d7e43c17efe309ff11df9"
+      },
+      {
+        "path": "train_M/TextGrid/20200617_M_R001S01C01.TextGrid",
+        "size": 159897,
+        "hash": "e743dd2c3b9de82101e20f53816adaefea13786e"
+      },
+      {
+        "path": "train_M/TextGrid/20200617_M_R001S02C01.TextGrid",
+        "size": 170469,
+        "hash": "631be0ae60862fb2323a091e3d5e8d705eda8105"
+      },
+      {
+        "path": "train_M/TextGrid/20200617_M_R001S05C01.TextGrid",
+        "size": 187514,
+        "hash": "e658f128932ff0375e1c43501666872eb89d0b48"
+      },
+      {
+        "path": "train_M/TextGrid/20200617_M_R001S07C01.TextGrid",
+        "size": 192118,
+        "hash": "7d141a20e4d8ea23e920520a848833f18ea47579"
+      },
+      {
+        "path": "train_M/TextGrid/20200618_M_R001S04C01.TextGrid",
+        "size": 162341,
+        "hash": "d530104c142a49f786cdd5de16e79c903d8c32f2"
+      },
+      {
+        "path": "train_M/TextGrid/20200618_M_R001S05C01.TextGrid",
+        "size": 141886,
+        "hash": "2eedc43c5f876f50530362cf871762fbafea2e4c"
+      },
+      {
+        "path": "train_M/TextGrid/20200618_M_R001S07C01.TextGrid",
+        "size": 86104,
+        "hash": "22b0962384a251a4137506f68d5f60be067e7a13"
+      },
+      {
+        "path": "train_M/TextGrid/20200618_M_R001S08C01.TextGrid",
+        "size": 108875,
+        "hash": "dc880a8221b467a602bbd618c8da3fdae7f2fd0d"
+      },
+      {
+        "path": "train_M/TextGrid/20200621_M_R002S01C01.TextGrid",
+        "size": 116380,
+        "hash": "d0771b31b964ff1820e24e3ee69d67b6c04dea95"
+      },
+      {
+        "path": "train_M/TextGrid/20200621_M_R002S03C01.TextGrid",
+        "size": 202852,
+        "hash": "8486c9b51d890eff156aaca30cba7eaeb308de95"
+      },
+      {
+        "path": "train_M/TextGrid/20200621_M_R002S05C01.TextGrid",
+        "size": 224209,
+        "hash": "e6d51592165464cc8a20ed6452c929b10f08d3bf"
+      },
+      {
+        "path": "train_M/TextGrid/20200621_M_R002S08C01.TextGrid",
+        "size": 161400,
+        "hash": "f4a10e1ba32258c2375e1594537e8d22ea8c2b41"
+      },
+      {
+        "path": "train_M/TextGrid/20200622_M_R002S03C01.TextGrid",
+        "size": 167417,
+        "hash": "97ae397bc50a3c49447fae1853a457a1c85b164b"
+      },
+      {
+        "path": "train_M/TextGrid/20200622_M_R002S04C01.TextGrid",
+        "size": 268693,
+        "hash": "1fb7b49e76b00a52008e0c4eb45313c435424f91"
+      },
+      {
+        "path": "train_M/TextGrid/20200622_M_R002S06C01.TextGrid",
+        "size": 242240,
+        "hash": "fde0829d8734d350c5cb29a5c81d61193ca7131f"
+      },
+      {
+        "path": "train_M/TextGrid/20200622_M_R002S07C01.TextGrid",
+        "size": 139346,
+        "hash": "fefc0f898230dbfe4acc7519e033f723f3005420"
+      },
+      {
+        "path": "train_M/TextGrid/20200703_M_R002S04C01.TextGrid",
+        "size": 192454,
+        "hash": "e40d991a399b3aa20309dbc28b2573cc51505cb1"
+      },
+      {
+        "path": "train_M/wav/20200616_M_R001S02C01.flac",
+        "size": 175952408,
+        "hash": "1533b894a5e9b9ed7924fe0bf508973131e374087e6d8a94e363eb7bdd2411af"
+      },
+      {
+        "path": "train_M/wav/20200616_M_R001S05C01.flac",
+        "size": 233060317,
+        "hash": "2589285dceb57fe8b98012a81d2bdf52e6fc0af5343080239d65de0aacc6827c"
+      },
+      {
+        "path": "train_M/wav/20200616_M_R001S06C01.flac",
+        "size": 230151387,
+        "hash": "f89fb0d7d393da478dfec6214789fd5ee9df26fbc3299600c552aaa78de4f21d"
+      },
+      {
+        "path": "train_M/wav/20200616_M_R001S08C01.flac",
+        "size": 234966287,
+        "hash": "4f6c7b6d511a8ad33ebd8e61954685be2d9faf34a37271f913593e00f99d26cd"
+      },
+      {
+        "path": "train_M/wav/20200617_M_R001S01C01.flac",
+        "size": 256629758,
+        "hash": "22326baba6dae900bca2304e59c80eb3ca714880fc0e88aee7275568978fd707"
+      },
+      {
+        "path": "train_M/wav/20200617_M_R001S02C01.flac",
+        "size": 266681027,
+        "hash": "d45050431649ec2842231ed9bd93457fe478b092e615498edfe1afd1d5b61955"
+      },
+      {
+        "path": "train_M/wav/20200617_M_R001S05C01.flac",
+        "size": 238468047,
+        "hash": "94645879736ed406acc18fca5ac560ec8f69e808a9a595c3b0f954205e2de685"
+      },
+      {
+        "path": "train_M/wav/20200617_M_R001S07C01.flac",
+        "size": 230090178,
+        "hash": "893ad58b678b93fd10331483e9d36198751b32e12281d35e7b0ca9aa7aad9d52"
+      },
+      {
+        "path": "train_M/wav/20200618_M_R001S04C01.flac",
+        "size": 232340133,
+        "hash": "30d6e85b426f1771d5e017e790037bd477fa5c1a59e4118034f059e18348b442"
+      },
+      {
+        "path": "train_M/wav/20200618_M_R001S05C01.flac",
+        "size": 237235918,
+        "hash": "5839d91d3632ab9258285f96d04250ac68d2a90e1ae2318e99fa0257d33df3eb"
+      },
+      {
+        "path": "train_M/wav/20200618_M_R001S07C01.flac",
+        "size": 232873976,
+        "hash": "f5d3eb40fd398e16457b9619bd4fb434ca510be64a67bd3ba525c4d203560385"
+      },
+      {
+        "path": "train_M/wav/20200618_M_R001S08C01.flac",
+        "size": 237049569,
+        "hash": "877912e28177d396c5f633d5733557bf171d43d17d3cf492ffae3acb97406a16"
+      },
+      {
+        "path": "train_M/wav/20200621_M_R002S01C01.flac",
+        "size": 253026158,
+        "hash": "4e8c1d72ff922d6791f90903316ffcacfdeada471ce0bab7393a7e64823ddf1e"
+      },
+      {
+        "path": "train_M/wav/20200621_M_R002S03C01.flac",
+        "size": 255238312,
+        "hash": "52be8b1d9c688dd6bafe8f42b64cdb2fc3d4975361eb85736680545206da1b72"
+      },
+      {
+        "path": "train_M/wav/20200621_M_R002S05C01.flac",
+        "size": 230267625,
+        "hash": "b26f7f3d5b5cfcf2f942569356fbc4d3b6a16e29332b164a881d2bb390db5dd2"
+      },
+      {
+        "path": "train_M/wav/20200621_M_R002S08C01.flac",
+        "size": 240558812,
+        "hash": "0d4324319683c6495ce1076ed0166423d478b86ea024194386b06c7baa674ce2"
+      },
+      {
+        "path": "train_M/wav/20200622_M_R002S03C01.flac",
+        "size": 257634534,
+        "hash": "34c64b26fb2669e57dcfd2f7675ecf072cf7d1898fdd38a2d580b37be66cf7d7"
+      },
+      {
+        "path": "train_M/wav/20200622_M_R002S04C01.flac",
+        "size": 252158686,
+        "hash": "5f3f419521da17bb09cae0094b4cb3a7c4a90c4b557183c708d40c1ffea0beeb"
+      },
+      {
+        "path": "train_M/wav/20200622_M_R002S06C01.flac",
+        "size": 257846992,
+        "hash": "229c896ae72b2f66ac5adc343b8f051ccec3c510992cde87e0de0cbc39673edf"
+      },
+      {
+        "path": "train_M/wav/20200622_M_R002S07C01.flac",
+        "size": 244652504,
+        "hash": "9dc1ecd7bb3ae18b1140b1661f7ea31a4bf1bcbe485846bb142f46f282016789"
+      },
+      {
+        "path": "train_M/wav/20200703_M_R002S04C01.flac",
+        "size": 213478283,
+        "hash": "6eed18224369fdc602c4eeb94f653efcf0ba2ead14dc6e91b77b64c460241a03"
+      },
+      {
+        "path": "train_S/TextGrid/20200623_S_R001S02C01.TextGrid",
+        "size": 208423,
+        "hash": "d40bb7bb32d8faf0b125e7008551219deb8bddb4"
+      },
+      {
+        "path": "train_S/TextGrid/20200623_S_R001S05C01.TextGrid",
+        "size": 132873,
+        "hash": "dea82a270f06def2e526e914dd669a9562bbf76b"
+      },
+      {
+        "path": "train_S/TextGrid/20200623_S_R001S06C01.TextGrid",
+        "size": 214219,
+        "hash": "a98457f61437dc66fe549a2e49a0b8b808512e10"
+      },
+      {
+        "path": "train_S/TextGrid/20200623_S_R001S08C01.TextGrid",
+        "size": 122905,
+        "hash": "a64f5969dabed27f7780bb4e55aba2c1f02560a6"
+      },
+      {
+        "path": "train_S/TextGrid/20200624_S_R001S02C01.TextGrid",
+        "size": 172814,
+        "hash": "e294baa1b8cbe2ccde9046b25ed5a0657150729b"
+      },
+      {
+        "path": "train_S/TextGrid/20200624_S_R001S04C01.TextGrid",
+        "size": 172509,
+        "hash": "283f051b4fbff886548a6665ecd66fc71d7f442a"
+      },
+      {
+        "path": "train_S/TextGrid/20200624_S_R001S06C01.TextGrid",
+        "size": 160552,
+        "hash": "8319bd8de1da087699a3879e74a8d277bf4cc655"
+      },
+      {
+        "path": "train_S/TextGrid/20200624_S_R001S07C01.TextGrid",
+        "size": 115660,
+        "hash": "09a50325504671ab8e5840a21f0771ee6886d0aa"
+      },
+      {
+        "path": "train_S/TextGrid/20200630_S_R001S03C01.TextGrid",
+        "size": 235847,
+        "hash": "2ac8a3ee2c990c2704158f3d8ea75c9454c50e5d"
+      },
+      {
+        "path": "train_S/TextGrid/20200630_S_R001S05C01.TextGrid",
+        "size": 180675,
+        "hash": "fd617f396d37edee139e7e4746795f4dfd770501"
+      },
+      {
+        "path": "train_S/TextGrid/20200630_S_R001S07C01.TextGrid",
+        "size": 200601,
+        "hash": "e8599cd53d03ac2df72d40b7950be5b62ca446df"
+      },
+      {
+        "path": "train_S/TextGrid/20200630_S_R001S08C01.TextGrid",
+        "size": 210035,
+        "hash": "80475621f7b692cabb8df2350c0ba70978a7a85e"
+      },
+      {
+        "path": "train_S/TextGrid/20200701_S_R001S01C01.TextGrid",
+        "size": 141153,
+        "hash": "0ab8fec74cf9a5c631d803b5f22ad8dae348aa8a"
+      },
+      {
+        "path": "train_S/TextGrid/20200701_S_R001S02C01.TextGrid",
+        "size": 135151,
+        "hash": "87435ba02293cbdb6a3b5031ca15bc19f2e2654a"
+      },
+      {
+        "path": "train_S/TextGrid/20200701_S_R001S03C01.TextGrid",
+        "size": 150260,
+        "hash": "1e041e2be7d8135f3c341f9548a0e02187b973bf"
+      },
+      {
+        "path": "train_S/TextGrid/20200701_S_R001S06C01.TextGrid",
+        "size": 146203,
+        "hash": "766c8bee39f65a1d690518d6bba0eaac78231cd2"
+      },
+      {
+        "path": "train_S/TextGrid/20200702_S_R001S01C01.TextGrid",
+        "size": 138457,
+        "hash": "c9dd410ea4bf00930a69deb94f26deaf992b51e2"
+      },
+      {
+        "path": "train_S/TextGrid/20200702_S_R001S05C01.TextGrid",
+        "size": 191544,
+        "hash": "e2801dc6f0bc0d5b05491a2f876d048bd6dc6475"
+      },
+      {
+        "path": "train_S/TextGrid/20200702_S_R001S07C01.TextGrid",
+        "size": 112211,
+        "hash": "a258dcac9c320b5aecc923d147ce15a6e7c2ec75"
+      },
+      {
+        "path": "train_S/wav/20200623_S_R001S02C01.flac",
+        "size": 268399074,
+        "hash": "734f1ad0e8a2606b2a8a7ef0d262f785b6d9965217167965f54cce1b78f8e1d1"
+      },
+      {
+        "path": "train_S/wav/20200623_S_R001S05C01.flac",
+        "size": 253152657,
+        "hash": "4ea2f9b598bae683950c2d08697cf2c939b64dabeee4cecc948e676851dcc5db"
+      },
+      {
+        "path": "train_S/wav/20200623_S_R001S06C01.flac",
+        "size": 260625665,
+        "hash": "ddb52a98dd573b3fd8478aea47e5cdd9ee759fa38971d845f3ded809dc83c3ab"
+      },
+      {
+        "path": "train_S/wav/20200623_S_R001S08C01.flac",
+        "size": 236637333,
+        "hash": "f06262db24e284c8250f261a50f65b12a012d52759947cf1ab9f1f8b092ddad2"
+      },
+      {
+        "path": "train_S/wav/20200624_S_R001S02C01.flac",
+        "size": 266765258,
+        "hash": "59fd7b9dd96c36dba035251cc01a59fddcfdd0f1692e7a83eedd199a8e1ff48c"
+      },
+      {
+        "path": "train_S/wav/20200624_S_R001S04C01.flac",
+        "size": 250259676,
+        "hash": "3344e1c2bcedcb2883f50c14edc35cff1f7a1590f456894d0efceca4a150b9d0"
+      },
+      {
+        "path": "train_S/wav/20200624_S_R001S06C01.flac",
+        "size": 226038428,
+        "hash": "5ed106be32cd025a18e00409b17b1467f9063d5d46f93f11c134c8fd44f3dfd3"
+      },
+      {
+        "path": "train_S/wav/20200624_S_R001S07C01.flac",
+        "size": 233820364,
+        "hash": "032ef6310ae333c0e8036ba0afc26aa0400c76433b8148f114d0b6c0caf8fe9b"
+      },
+      {
+        "path": "train_S/wav/20200630_S_R001S03C01.flac",
+        "size": 283956509,
+        "hash": "933f18a30aece0f1ff4e388054eb5a11341e370c0eb953fa899402ad359d8d2b"
+      },
+      {
+        "path": "train_S/wav/20200630_S_R001S05C01.flac",
+        "size": 269310068,
+        "hash": "223f4ac2e0fd1f1754c35e91b427df15b93197e5bd453b1a851f9b15dc670bdc"
+      },
+      {
+        "path": "train_S/wav/20200630_S_R001S07C01.flac",
+        "size": 264490256,
+        "hash": "3412253bd9950a6ef9d54fec8c61954f03804ca07c0ab60cd263c2af09a18714"
+      },
+      {
+        "path": "train_S/wav/20200630_S_R001S08C01.flac",
+        "size": 268523502,
+        "hash": "f6268758aba6879d3ced10890572e25ad9bd2bdc25a671c327fcb5a568f55742"
+      },
+      {
+        "path": "train_S/wav/20200701_S_R001S01C01.flac",
+        "size": 267042273,
+        "hash": "6300a6f5fb7cf86cc4c7b66418616175e102a6e9d77fdbc3ff000d419f3a9e8d"
+      },
+      {
+        "path": "train_S/wav/20200701_S_R001S02C01.flac",
+        "size": 280781712,
+        "hash": "946bd2953de858cde54fcc6a9d8051f77218eabc415c70efe75a9f9131c84ea4"
+      },
+      {
+        "path": "train_S/wav/20200701_S_R001S03C01.flac",
+        "size": 291594204,
+        "hash": "bbcd15ee1c46d509c102e64d33cd8979307e77c2218362f23659436147e222e1"
+      },
+      {
+        "path": "train_S/wav/20200701_S_R001S06C01.flac",
+        "size": 263430808,
+        "hash": "5d7adf1365a406676979e2efe2e433c3a0a7eebc1d7c9ef4f3564ccaeb9ade3f"
+      },
+      {
+        "path": "train_S/wav/20200702_S_R001S01C01.flac",
+        "size": 227460666,
+        "hash": "48c4f417e7f14306e7f0292ebc9788863dbf84f1c2e9c6ae119f49dbf67b5161"
+      },
+      {
+        "path": "train_S/wav/20200702_S_R001S05C01.flac",
+        "size": 256921902,
+        "hash": "9df55253440ae458c0ce04e7b505509aec579ce0a06422bf03b35139bd4cd327"
+      },
+      {
+        "path": "train_S/wav/20200702_S_R001S07C01.flac",
+        "size": 230523255,
+        "hash": "7434033366511885093259f45b168d02f8945e706add11f0e91abbeb998fce0b"
+      }
+    ]
+  }
+}

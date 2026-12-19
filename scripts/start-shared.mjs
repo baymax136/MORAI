@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { codexInstall } from '../lib/platform.mjs';
+import { enabledEngines } from '../lib/engine-selection.mjs';
 import { desktopExecutable, desktopProcessRunning } from '../lib/desktop-process.mjs';
 import { startSharedRuntime } from '../lib/shared-runtime.mjs';
 import { localServerArgs, portInUse } from './start-local.mjs';
@@ -15,6 +16,7 @@ const execute = promisify(execFile);
 const workspace = fileURLToPath(new URL('../', import.meta.url));
 
 async function main() {
+  if (!enabledEngines().includes('codex')) throw new Error('共享模式需要先在「选择引擎」中允许 Codex。');
   if (!['win32', 'darwin'].includes(process.platform)) throw new Error('共享模式启动器目前适用于 Windows 和 macOS。');
   if (process.platform === 'win32') {
     const { stdout: elevation } = await execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', [

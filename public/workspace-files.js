@@ -220,16 +220,29 @@ function refreshDownloads() {
   const active = downloads().rows.filter(item => item.status === '下载中');
   indicator.hidden = !active.length;
   if (!active.length) return;
-  const pending = active.some(item => !(item.total > 0));
+  const indeterminate = active.some(item => item.loaded > 0 && !(item.total > 0));
   const loaded = active.reduce((sum, item) => sum + Math.min(item.loaded || 0, item.total || 0), 0);
   const total = active.reduce((sum, item) => sum + (item.total || 0), 0);
-  const percent = pending ? 25 : Math.floor(loaded * 100 / total);
-  indicator.toggleAttribute('data-pending', pending);
-  indicator.querySelector('.usage-value').setAttribute('stroke-dasharray', percent + ' 100');
-  indicator.title = '下载记录与进度 · 正在下载 ' + active.length + ' 项' + (pending ? '' : ' · ' + percent + '%');
+  const percent = total > 0 && !indeterminate ? Math.floor(loaded * 100 / total) : null;
+  const arc = indicator.querySelector('.usage-value');
+  arc.toggleAttribute('hidden', !loaded && !indeterminate);
+  indicator.toggleAttribute('data-indeterminate', indeterminate);
+  arc.setAttribute('stroke-dasharray', indeterminate ? '25 75' : (percent ?? 0) + ' 100');
+  indicator.title = '下载记录与进度 · 正在下载 ' + active.length + ' 项' + (percent === null ? '' : ' · ' + percent + '%');
   indicator.setAttribute('aria-label', indicator.title);
 }
 const transfersByMachine = new Map();
+const downloadChanges = new EventTarget();
+
+function fileDownloadUrl(base, path) {
+  return base + '/file?' + new URLSearchParams({ path, download: '1' });
+}
+
+function completedDownload(url) {
+  // The machine scopes the history. The URL includes the agent, thread and full path.
+  return downloads().rows.find(row => row.status === '已完成' && row.url === url);
+}
+
 function downloads() {
   const key = 'morai:downloads:' + downloadMachine();
   if (!transfersByMachine.has(key)) {
@@ -241,16 +254,29 @@ function downloads() {
   return { key, rows: transfersByMachine.get(key) };
 }
 
+function persistDownloads(key, rows) {
+  try {
+    if (rows.length) localStorage.setItem(key, JSON.stringify(rows.slice(0, 80)));
+    else localStorage.removeItem(key);
+    return true;
+  } catch { return false; }
+}
+
+function forgetDownloads(removed) {
+  const ids = removed.map(row => row.savedId).filter(id => typeof id === 'string' && id);
+  // Never send a history operation to the file writer, which may be busy.
+  if (ids.length) {
+    try { window.moraiDownloadHistory?.postMessage(JSON.stringify(ids)); } catch {}
+  }
+}
+
 async function trackDownload(name, url, run, progress) {
   const { key, rows } = downloads();
   const row = { name, url: url?.startsWith('/api/') ? url : null, time: Date.now(), status: '下载中' };
   rows.unshift(row);
-  if (rows.length > 80) {
-    const finished = rows.findLastIndex(item => item.status !== '下载中');
-    if (finished >= 0) rows.splice(finished, 1);
-  }
-  const persist = () => { try { localStorage.setItem(key, JSON.stringify(rows.slice(0, 80))); } catch {} };
-  persist();
+  const finished = rows.length > 80 ? rows.findLastIndex(item => item.status !== '下载中') : -1;
+  const expired = finished >= 0 ? rows.splice(finished, 1) : [];
+  if (persistDownloads(key, rows) && expired.length) forgetDownloads(expired);
   refreshDownloads();
   try {
     const saved = await run((loaded, total, title) => {
@@ -260,11 +286,70 @@ async function trackDownload(name, url, run, progress) {
     });
     row.status = saved === false ? '已取消' : '已完成';
     if (typeof saved === 'string') row.savedId = saved;
+    if (row.status === '已完成' && row.url && downloads().key === key) {
+      downloadChanges.dispatchEvent(new CustomEvent('saved', { detail: row }));
+    }
     return saved;
   } catch (error) {
     row.status = '下载失败';
     throw error;
-  } finally { persist(); refreshDownloads(); }
+  } finally { persistDownloads(key, rows); refreshDownloads(); }
+}
+
+const browserOpenHint = '请从浏览器下载列表选择应用打开此文件。';
+const shareLimit = 32 * 1024 * 1024;
+
+function canOpenWithApp(row) {
+  return Boolean(row.savedId && window.moraiFileSaver ||
+    row.url && navigator.share && navigator.canShare && (row.loaded ?? 0) <= shareLimit);
+}
+
+async function openWithApp(row, { status, current, cached, mime, signal }) {
+  if (!current()) return;
+  status.hidden = false;
+  status.replaceChildren();
+  const saver = window.moraiFileSaver;
+  if (row.savedId && saver) {
+    if (saver.onmessage) throw new Error('请先完成当前下载。');
+    try {
+      const result = await new Promise(resolve => {
+        saver.onmessage = event => resolve(event.data);
+        saver.postMessage(JSON.stringify({ action: 'view', savedId: row.savedId }));
+      });
+      const { error } = JSON.parse(result);
+      if (error) throw new Error(error);
+    } finally { saver.onmessage = null; }
+    return;
+  }
+  if (!canOpenWithApp(row)) throw new Error(browserOpenHint);
+  // Browsers cannot reopen their download directory. Share the workspace
+  // version, reusing bytes already loaded by the preview when possible.
+  let blob = cached;
+  if (!blob) {
+    status.textContent = '正在准备文件…';
+    const response = await fetchWorkspaceDownload(row.url, signal);
+    if (Number(response.headers.get('content-length')) > shareLimit) {
+      await response.body.cancel();
+      throw new Error(browserOpenHint);
+    }
+    blob = await response.blob();
+  }
+  if (!current()) return;
+  if (blob.size > shareLimit) throw new Error(browserOpenHint);
+  const file = new File([blob], row.name, { type: mime?.split(';')[0] || blob.type });
+  if (!navigator.canShare({ files: [file] })) throw new Error(browserOpenHint);
+  const share = async () => {
+    if (!current()) return;
+    try { await navigator.share({ files: [file] }); }
+    catch (error) { if (error.name !== 'AbortError') status.textContent = browserOpenHint; }
+  };
+  status.replaceChildren();
+  if (navigator.userActivation?.isActive) return share();
+  // A slow read can outlive the user gesture required by Web Share.
+  const choose = element('button', '选择应用打开', 'action-button');
+  choose.type = 'button';
+  choose.onclick = share;
+  status.append(choose);
 }
 
 export function showDownloads({ showSheet, api }) {
@@ -272,65 +357,85 @@ export function showDownloads({ showSheet, api }) {
   const content = showSheet('下载记录与进度');
   const list = element('div');
   const status = element('p', '', 'subtext');
-  content.append(list, status);
-  async function open(row, external = false) {
-    if (downloads().key !== key) return;
-    const url = row.url && new URL(row.url, location.href);
-    if (url && (url.origin !== location.origin || !/^\/api\/(?:agents\/[\w-]+\/)?threads\/[\w-]+\/file$/.test(url.pathname))) return;
-    const saver = window.moraiFileSaver;
-    if (!external && url && canPreview(row.name)) {
-      openFilePreview({ base: url.pathname.slice(0, -5), path: url.searchParams.get('path'), api,
-        current: () => downloads().key === key });
-    } else if (row.savedId && saver) {
-      if (saver.onmessage) return void (status.textContent = '请先完成当前下载。');
-      saver.onmessage = event => {
-        saver.onmessage = null;
-        status.textContent = JSON.parse(event.data).error || '';
-      };
-      saver.postMessage(JSON.stringify({ action: 'view', savedId: row.savedId }));
-    } else if (url) {
-      if (!navigator.canShare || row.loaded > 32 * 1024 * 1024) {
-        status.textContent = '请从浏览器下载列表选择应用打开此文件。';
-        return;
-      }
-      const file = new File([await (await fetchWorkspaceDownload(row.url)).blob()], row.name);
-      if (!navigator.canShare({ files: [file] })) {
-        status.textContent = '请从浏览器下载列表选择应用打开此文件。';
-        return;
-      }
-      const share = element('button', '选择应用打开 ' + row.name, 'action-button');
-      share.onclick = () => void navigator.share({ files: [file] }).catch(() => {});
-      status.replaceChildren(share);
-    } else status.textContent = '请在浏览器下载列表中打开此文件。';
+  status.role = 'status';
+  const header = element('div', '', 'setting-row download-history-header');
+  const count = element('span', '', 'subtext');
+  const clear = element('button', '清空记录', 'action-button');
+  clear.type = 'button';
+  clear.onclick = () => remove();
+  header.append(count, clear);
+  content.append(header, status, list);
+  function remove(target) {
+    if (!list.isConnected || downloads().key !== key) return;
+    const removed = rows.filter(row => row.status !== '下载中' && (!target || row === target));
+    if (!removed.length) return;
+    const question = target ? '删除「' + target.name + '」的下载记录？' :
+      '清空当前电脑的 ' + removed.length + ' 条下载记录？';
+    if (!window.confirm(question + '已保存的文件和正在进行的下载都会保留。')) return;
+    if (downloads().key !== key || !list.isConnected) return;
+    // Keep the same array and active row objects held by pending transfers.
+    const keep = rows.filter(row => !removed.includes(row));
+    if (!persistDownloads(key, keep)) {
+      status.textContent = '无法保存更改，请检查本地存储后重试。';
+      return;
+    }
+    rows.splice(0, rows.length, ...keep);
+    status.replaceChildren();
+    forgetDownloads(removed);
+    refresh();
   }
-  let signature;
+  async function open(row, external = false) {
+    const current = () => downloads().key === key && list.isConnected;
+    if (!current()) return;
+    const url = row.url && new URL(row.url, location.href);
+    if (url && (url.origin !== location.origin || !/^\/api\/(?:agents\/[\w-]+\/)?threads\/[\w-]+\/file$/.test(url.pathname) ||
+        !url.searchParams.get('path'))) return;
+    if (!external && url) {
+      const preview = openFilePreview({ base: url.pathname.slice(0, -5), path: url.searchParams.get('path'), api, current, saved: row });
+      preview.signal.addEventListener('abort', refresh, { once: true });
+    } else await openWithApp(row, { status, current });
+  }
+  let signature, timer;
   function refresh() {
+    clearTimeout(timer);
     if (!list.isConnected || !list.closest('dialog[open]') || downloads().key !== key) return;
     const next = JSON.stringify(rows.slice(0, 80));
     if (signature !== next) {
       signature = next;
       list.replaceChildren();
+      count.textContent = '共 ' + rows.length + ' 条记录';
+      clear.disabled = !rows.some(row => row.status !== '下载中');
       if (!rows.length) list.append(element('p', '尚无下载记录。', 'subtext'));
       for (const row of rows.slice(0, 80)) {
         const button = element('button', row.name, 'sheet-action');
         button.type = 'button';
         button.disabled = row.status !== '已完成';
         button.onclick = () => void open(row).catch(error => { status.textContent = error.message; });
-        list.append(button, element('p', new Date(row.time).toLocaleString() + ' · ' + row.status, 'subtext'));
-        if (row.savedId && row.url && canPreview(row.name) && window.moraiFileSaver) {
+        const entry = element('div', '', 'setting-row download-history-entry');
+        const info = element('div');
+        info.append(button, element('p', new Date(row.time).toLocaleString() + ' · ' + row.status, 'subtext'));
+        entry.append(info);
+        list.append(entry);
+        if (row.status !== '下载中') {
+          const erase = iconButton('trash', '删除记录 · ' + row.name);
+          erase.classList.add('download-history-delete');
+          erase.onclick = () => remove(row);
+          entry.append(erase);
+        }
+        if (row.status === '已完成' && row.savedId && row.url && window.moraiFileSaver) {
           const external = element('button', '用其他应用打开已保存的文件', 'action-button');
           external.type = 'button';
           external.onclick = () => void open(row, true).catch(error => { status.textContent = error.message; });
-          list.append(external);
+          info.append(external);
         }
         if (row.status === '下载中') {
           const meter = transferMeter(row.name);
           meter.update(row.loaded, row.total, row.title);
-          list.append(meter.root);
+          info.append(meter.root);
         }
       }
     }
-    if (rows.some(row => row.status === '下载中')) setTimeout(refresh, 350);
+    if (rows.some(row => row.status === '下载中')) timer = setTimeout(refresh, 350);
   }
   refresh();
 }
@@ -354,9 +459,11 @@ async function saveFile(url, name, report, cached, progress) {
   return saveTransfer(name, fetchFile, report, progress);
 }
 
-function openFilePreview({ base, path, api, current, panel, back, locate, batch, onLoaded }) {
+function openFilePreview({ base, path, api, current, panel, back, locate, batch, onLoaded, saved }) {
   const name = path.split('/').at(-1);
   const url = base + '/file?' + new URLSearchParams({ path });
+  const downloadUrl = fileDownloadUrl(base, path);
+  saved ??= completedDownload(downloadUrl);
   const dialog = panel ? null : element('dialog', '', 'workspace-preview-dialog');
   const root = panel || element('div', '', 'workspace-file-preview');
   const bar = element('div', '', 'workspace-preview-bar');
@@ -369,8 +476,9 @@ function openFilePreview({ base, path, api, current, panel, back, locate, batch,
   const close = element('button', panel ? '返回列表' : '关闭', 'action-button');
   close.autofocus = true;
   const copy = element('button', '复制路径', 'action-button');
-  const download = element('button', '下载文件', 'action-button primary');
-  for (const button of [close, copy, download]) button.type = 'button';
+  const external = element('button', '用其他应用打开', 'action-button');
+  const download = element('button', '', 'action-button');
+  for (const button of [close, copy, external, download]) button.type = 'button';
   const meta = element('div', '', 'workspace-preview-path');
   meta.setAttribute('data-no-ui-i18n', '');
   const folder = element('span', path.slice(0, -name.length));
@@ -394,8 +502,8 @@ function openFilePreview({ base, path, api, current, panel, back, locate, batch,
   if (locate) actions.append(action('所在文件夹', locate));
   actions.append(copy);
   if (batch) actions.append(action('批量下载', () => batch(fileSize)));
-  actions.append(download);
-  let fileSize;
+  actions.append(external, download);
+  let fileSize, mime, unavailable;
   controls.append(expand, close);
   bar.append(title, meta, actions, controls);
   root.replaceChildren(bar, status, reading.root, saving.root, box);
@@ -419,6 +527,28 @@ function openFilePreview({ base, path, api, current, panel, back, locate, batch,
   }
   let cached;
   signal.addEventListener('abort', () => { cached = undefined; }, { once: true });
+  const valid = () => !signal.aborted && (!current || current());
+  function syncActions() {
+    download.textContent = saved ? '再次下载' : '下载文件';
+    const canOpen = saved && canOpenWithApp(saved);
+    external.hidden = !canOpen;
+    external.classList.toggle('primary', Boolean(canOpen));
+    external.title = saved?.savedId && window.moraiFileSaver ? '打开已保存的文件' : '分享工作区当前版本';
+    download.classList.toggle('primary', !canOpen);
+    if (unavailable) {
+      const hint = !saved ? '请下载原文件。' : canOpen ? '可用其他应用打开。' : browserOpenHint;
+      const note = element('p', unavailable, 'subtext');
+      note.append(element('span', hint));
+      box.replaceChildren(note);
+    }
+  }
+  syncActions();
+  downloadChanges.addEventListener('saved', ({ detail }) => {
+    if (detail.url !== downloadUrl || !valid()) return;
+    if (saved) cached = undefined;
+    saved = detail;
+    syncActions();
+  }, { signal });
   close.onclick = () => {
     scope.abort();
     if (dialog) dialog.close();
@@ -428,11 +558,18 @@ function openFilePreview({ base, path, api, current, panel, back, locate, batch,
     try { await copyText(path); copy.textContent = '已复制'; } catch { copy.textContent = '复制失败'; }
   };
   const report = message => { status.textContent = message; status.hidden = !message; };
+  external.onclick = async () => {
+    if (!saved || !valid()) return;
+    external.disabled = true;
+    try { await openWithApp(saved, { status, current: valid, cached, mime, signal }); }
+    catch (error) { if (valid()) report(error.message); }
+    finally { external.disabled = false; status.hidden = !status.hasChildNodes(); }
+  };
   download.onclick = async () => {
     if (current && !current()) return report('会话已切换，请重新打开文件。');
     download.disabled = true;
     saving.update();
-    try { await downloadWorkspaceFile(url + '&download=1', name, report, cached, saving.update); }
+    try { await downloadWorkspaceFile(downloadUrl, name, report, saved ? undefined : cached, saving.update); }
     catch (error) { report(localizeError(error, '下载文件失败。')); }
     finally { download.disabled = false; saving.hide(); }
   };
@@ -443,10 +580,15 @@ function openFilePreview({ base, path, api, current, panel, back, locate, batch,
       if (signal.aborted) return;
       if (current && !current()) { dialog?.close(); return; }
       fileSize = data.size;
+      mime = data.mime;
       onLoaded?.(data.size);
       size.textContent = formatBytes(data.size) + (data.truncated ? '（仅前 256 KB）' : '');
       box.replaceChildren();
-      await renderPreview(box, { ...data, name }, url, signal, value => { cached = value; }, reading.update);
+      await renderPreview(box, { ...data, name }, url, signal, value => { cached = value; }, reading.update, message => {
+        if (!valid()) return;
+        unavailable = message;
+        syncActions();
+      });
     } catch (err) {
       if (!signal.aborted) box.textContent = localizeError(err, '预览失败，请下载后查看。');
     } finally { reading.hide(); }
@@ -486,19 +628,20 @@ export async function downloadWorkspaceLink(event, { base, cwd, api, current, re
     }
     if (!current()) return;
     if (!relative) throw new Error('此文件不在当前会话的工作区内。');
-    if (openDirectory) {
+    const url = fileDownloadUrl(base, relative);
+    const saved = completedDownload(url);
+    if (openDirectory && !saved) {
       const info = await api(base + '/file?' + new URLSearchParams({ path: relative, kind: '1' }));
       if (!current()) return;
       if (info.directory) return openDirectory(relative);
     }
     if (openFile) return openFile(relative);
     const name = relative.split('/').at(-1);
-    if (canPreview(name)) {
-      openFilePreview({ base, path: relative, api, current });
+    if (saved || canPreview(name)) {
+      openFilePreview({ base, path: relative, api, current, saved });
       return;
     }
-    const query = new URLSearchParams({ path: relative, download: '1' });
-    await downloadWorkspaceFile(`${base}/file?${query}`, name, reportIfCurrent);
+    await downloadWorkspaceFile(url, name, reportIfCurrent);
   } catch (error) {
     reportIfCurrent(localizeError(error, '下载文件失败。'), true);
   } finally {
@@ -549,7 +692,7 @@ export function openWorkspaceFilesSheet({ showSheet, api, agentBase, threadId, d
   const selection = new Map();
   const checkboxes = new Map();
   const valid = () => root.isConnected && (!current || current()) && base === agentBase() + '/threads/' + encodeURIComponent(threadId);
-  const fileUrl = path => base + '/file?' + new URLSearchParams({ path, download: '1' });
+  const fileUrl = path => fileDownloadUrl(base, path);
 
   function button(label, run, style = 'action-button') {
     const el = element('button', label, style);
@@ -578,6 +721,18 @@ export function openWorkspaceFilesSheet({ showSheet, api, agentBase, threadId, d
   });
   const save = button('下载 ZIP', () => void downloadBatch(), 'action-button primary');
   toolbar.append(status, toggle, selectAll, save);
+  root.dataset.backHandler = '';
+  root.addEventListener('morai-back', event => {
+    if (!preview.hidden) return; // Its cancel handler closes only the preview.
+    if (selecting && !busy) toggle.click();
+    else if (mode === 'browse' && search.value) {
+      search.value = '';
+      void load();
+    } else if (mode === 'browse' && directory) {
+      showDirectory(directory.split('/').slice(0, -1).join('/'), directory);
+    } else return;
+    event.preventDefault();
+  });
 
   function syncSelection() {
     toggle.textContent = selecting ? '取消多选' : '批量下载';
@@ -692,9 +847,11 @@ export function openWorkspaceFilesSheet({ showSheet, api, agentBase, threadId, d
 
   function appendRow(file, focus) {
     const { name, relPath, isDir } = file;
+    const saved = !isDir && completedDownload(fileUrl(relPath));
+    const missing = file.exists === false;
     const row = element('div', '', 'workspace-file-row');
     const main = button('', () => isDir ? showDirectory(relPath) : openPreview(relPath), 'workspace-file-main');
-    main.disabled = file.exists === false;
+    main.disabled = missing && !(saved?.savedId && window.moraiFileSaver);
     const info = element('span', '', 'workspace-file-info');
     info.append(element('strong', name));
     if (mode !== 'browse' || search.value.trim()) info.append(element('small', relPath));
@@ -704,11 +861,11 @@ export function openWorkspaceFilesSheet({ showSheet, api, agentBase, threadId, d
       const counts = element('span', '', 'file-counts');
       if (file.added) counts.append(element('span', '+' + file.added, 'added'));
       if (file.removed) counts.append(element('span', '−' + file.removed, 'removed'));
-      if (main.disabled) counts.append(element('small', '已移走', 'subtext'));
+      if (missing) counts.append(element('small', '已移走', 'subtext'));
       main.append(counts);
     }
     row.append(main);
-    if (!isDir && !main.disabled) {
+    if (!isDir && !missing) {
       const check = element('input');
       check.type = 'checkbox';
       check.setAttribute('aria-label', '选择 ' + relPath);
@@ -717,7 +874,7 @@ export function openWorkspaceFilesSheet({ showSheet, api, agentBase, threadId, d
         else selection.delete(relPath);
         syncSelection();
       };
-      const single = button('下载', async () => {
+      const single = button(saved ? '再次下载' : '下载', async () => {
         single.disabled = true;
         await transfer((report, update) => downloadWorkspaceFile(fileUrl(relPath), name, report, null, update));
         single.disabled = false;
@@ -779,6 +936,12 @@ export function openWorkspaceFilesSheet({ showSheet, api, agentBase, threadId, d
     }
   }
   hiddenBox.onchange = () => void load();
+  downloadChanges.addEventListener('saved', ({ detail }) => {
+    if (!valid()) return;
+    const path = new URL(detail.url, location.href).searchParams.get('path');
+    const entry = checkboxes.get(path);
+    if (entry && fileUrl(path) === detail.url) entry.single.textContent = '再次下载';
+  }, { signal: previewScope(root).signal });
   search.oninput = () => {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => void load(), 250);

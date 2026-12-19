@@ -1,3 +1,5 @@
+import { bindPetSize, isSettingLocked, lockControls, settingLock } from './setting-controls.js';
+
 function element(tag, text = '', className = '') {
   const node = document.createElement(tag);
   if (text) node.textContent = text;
@@ -664,6 +666,7 @@ export function installFloatingPet({
   };
   let currentSkin = getSkin?.() || 'slime';
   let currentSize = clampPetSize(getSize?.());
+  let syncMenuSize;
   let currentOpacity = clampPetOpacity(getOpacity?.());
   let currentBehavior = normalizePetBehavior(getBehavior?.());
   let currentMood = 'idle';
@@ -2003,14 +2006,17 @@ export function installFloatingPet({
   if (currentBehavior.roamMode !== 'off') scheduleRoam(false);
 
   function setPetSizeInternal(nextSize, notify = true) {
+    if (notify && isSettingLocked('pet-size')) return currentSize;
     const clamped = clampPetSize(nextSize);
     currentSize = clamped;
     applySizeStyles();
+    if (!menu.hidden) syncMenuSize?.(currentSize);
     if (notify) onSizeChange?.(clamped);
     return clamped;
   }
 
   function setPetOpacityInternal(nextOpacity, notify = true) {
+    if (notify && isSettingLocked('pet-opacity')) return currentOpacity;
     const clamped = clampPetOpacity(nextOpacity);
     currentOpacity = clamped;
     applyOpacityStyles();
@@ -2225,39 +2231,11 @@ export function installFloatingPet({
     menu.append(header);
 
     const sizeBar = element('div', '', 'morai-pet-size-bar');
-    const decBtn = element('button', '−', 'morai-pet-size-btn');
-    const pctBtn = element('button', `${Math.round(currentSize * 100)}%`, 'morai-pet-size-pct');
-    const incBtn = element('button', '+', 'morai-pet-size-btn');
-    decBtn.type = pctBtn.type = incBtn.type = 'button';
-    decBtn.title = '缩小桌宠 (-10%)';
-    pctBtn.title = '恢复默认大小 (100%)';
-    incBtn.title = '放大桌宠 (+10%)';
-
+    const stepper = element('fieldset', '', 'pet-size-stepper');
+    stepper.setAttribute('aria-label', '桌宠显示大小');
     const presetGrid = element('div', '', 'morai-pet-size-presets');
-    const presetButtons = [];
-    const PRESETS = [0.5, 0.75, 1, 1.5, 2, 2.5, 3, 3.5];
-    const refreshPct = () => {
-      const curPct = Math.round(currentSize * 100);
-      pctBtn.textContent = `${curPct}%`;
-      for (const item of presetButtons) {
-        item.btn.dataset.active = String(Math.round(item.val * 100) === curPct);
-      }
-    };
-    for (const val of PRESETS) {
-      const pb = element('button', `${Math.round(val * 100)}%`, 'morai-pet-size-preset');
-      pb.type = 'button';
-      pb.addEventListener('click', () => {
-        setPetSizeInternal(val, true);
-        refreshPct();
-      });
-      presetButtons.push({ val, btn: pb });
-      presetGrid.append(pb);
-    }
-    decBtn.addEventListener('click', () => { setPetSizeInternal(currentSize - 0.1, true); refreshPct(); });
-    incBtn.addEventListener('click', () => { setPetSizeInternal(currentSize + 0.1, true); refreshPct(); });
-    pctBtn.addEventListener('click', () => { setPetSizeInternal(1, true); refreshPct(); });
-    refreshPct();
-    sizeBar.append(decBtn, pctBtn, incBtn);
+    syncMenuSize = bindPetSize(stepper, presetGrid, currentSize, setPetSizeInternal, 10);
+    sizeBar.append(stepper, settingLock('pet-size', '桌宠大小', stepper, ...presetGrid.children));
 
     // Quick opacity strip right on the pet menu
     const opacityWrap = element('div', '', 'morai-pet-track-bar');
@@ -2300,6 +2278,7 @@ export function installFloatingPet({
       opacityGrid.append(ob);
     }
     refreshOpacity();
+    opacityHead.append(settingLock('pet-opacity', '桌宠透明度', opacityRange, ...opacityGrid.children));
     opacityWrap.append(opacityHead, opacitySliderRow, opacityGrid);
 
     // Quick mouse-tracking radius strip right on the pet menu
@@ -2400,11 +2379,12 @@ export function installFloatingPet({
       ['对话详情', () => { closeMenu(); onOpenOverview?.(); }],
       ['工作区文件', () => { closeMenu(); onOpenFiles?.(); }],
       ['打开终端', () => { closeMenu(); onOpenTerminal?.(); }],
-      ['隐藏桌宠', () => { closeMenu(); onHide?.(); }]
+      ['隐藏桌宠', () => { closeMenu(); onHide?.(); }, 'show-pet']
     ];
-    for (const [label, fn] of actions) {
+    for (const [label, fn, key] of actions) {
       const btn = element('button', label, 'morai-pet-menu-item');
       btn.type = 'button';
+      if (key) lockControls(key, btn);
       btn.addEventListener('click', fn);
       menu.append(btn);
     }
@@ -2414,6 +2394,7 @@ export function installFloatingPet({
     if (!event.ctrlKey && !event.altKey) return;
     event.preventDefault();
     event.stopPropagation();
+    if (isSettingLocked('pet-size') || !event.deltaY) return;
     const delta = event.deltaY < 0 ? 0.1 : -0.1;
     const next = setPetSizeInternal(currentSize + delta, true);
     showBubble(`桌宠大小：${Math.round(next * 100)}%`, 1500);

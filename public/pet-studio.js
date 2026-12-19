@@ -12,6 +12,7 @@ import {
   renderBuiltinPetSvg
 } from './pet.js';
 import { localizeError } from './error-text.js';
+import { bindPetSize, isSettingLocked, lockControls, settingLock } from './setting-controls.js';
 
 function element(tag, text = '', className = '') {
   const node = document.createElement(tag);
@@ -614,6 +615,52 @@ function buildPetBehaviorSection({
   return frag;
 }
 
+function petSizeSettings(size, onChange) {
+  const box = element('div', '', 'pet-creator-group');
+  const row = element('div', '', 'pet-display-row');
+  const stepper = element('fieldset', '', 'pet-size-stepper');
+  stepper.setAttribute('aria-label', '桌宠显示大小');
+  const presets = element('div', '', 'quick-pet-size-presets');
+  bindPetSize(stepper, presets, size, onChange);
+  row.append(element('span', '桌宠大小'), stepper, settingLock('pet-size', '桌宠大小', stepper, ...presets.children));
+  box.append(row, presets);
+  return box;
+}
+
+function petDisplaySettings(size, opacity, onSizeChange, onOpacityChange) {
+  const box = petSizeSettings(size, onSizeChange);
+  const row = element('div', '', 'pet-display-row');
+  const slider = element('input');
+  slider.type = 'range';
+  slider.min = '15';
+  slider.max = '100';
+  slider.step = '5';
+  slider.setAttribute('aria-label', '桌宠透明度');
+  const value = element('output');
+  const presets = element('div', '', 'quick-pet-size-presets');
+  function sync(percent) {
+    slider.value = String(percent);
+    value.value = percent + '%';
+    for (const button of presets.children) button.setAttribute('aria-pressed', String(button.value === slider.value));
+  }
+  function change(percent) {
+    sync(percent);
+    onOpacityChange?.(percent / 100);
+  }
+  for (const pct of [25, 50, 75, 90, 100]) {
+    const button = element('button', pct + '%');
+    button.type = 'button';
+    button.value = String(pct);
+    button.onclick = () => change(pct);
+    presets.append(button);
+  }
+  slider.oninput = () => change(Number(slider.value));
+  sync(Math.round(opacity * 100));
+  row.append(element('span', '桌宠透明度'), slider, value, settingLock('pet-opacity', '桌宠透明度', slider, ...presets.children));
+  box.append(row, presets);
+  return box;
+}
+
 export function openPetBehaviorSheet({
   showSheet,
   currentSize = 1,
@@ -627,60 +674,7 @@ export function openPetBehaviorSheet({
   const wrap = element('div', '', 'pet-studio pet-l2d-ctrl');
   const statusLine = element('p', '', 'subtext');
 
-  let activeSize = Number.isFinite(Number(currentSize)) ? Number(currentSize) : 1;
-  let activeOpacity = Number.isFinite(Number(currentOpacity)) ? Math.max(0.15, Math.min(1, Number(currentOpacity))) : 1;
-  const sizeBox = element('div', '', 'pet-creator-group');
-  sizeBox.append(element('h3', '桌宠显示大小与透明度', 'pet-studio-heading'));
-  const sizeRow = element('label', '缩放比例：', 'pet-scale-row');
-  const sizeOut = element('span', `${Math.round(activeSize * 100)}%`);
-  const sizeIn = element('input');
-  sizeIn.type = 'range';
-  sizeIn.min = '30';
-  sizeIn.max = '350';
-  sizeIn.step = '5';
-  sizeIn.value = String(Math.round(activeSize * 100));
-  const applySz = v => {
-    activeSize = v;
-    sizeIn.value = String(Math.round(v * 100));
-    sizeOut.textContent = `${Math.round(v * 100)}%`;
-    onSizeChange?.(v);
-  };
-  sizeIn.addEventListener('input', () => applySz(Number(sizeIn.value) / 100));
-  sizeRow.append(sizeOut, sizeIn);
-  const szChips = element('div', '', 'pet-creator-chips');
-  for (const pct of [50, 75, 100, 150, 200, 250, 300, 350]) {
-    const b = element('button', `${pct}%`, 'chip');
-    b.type = 'button';
-    b.addEventListener('click', () => applySz(pct / 100));
-    szChips.append(b);
-  }
-  sizeBox.append(sizeRow, szChips);
-
-  const opRow = element('label', '透明度：', 'pet-scale-row');
-  const opOut = element('span', `${Math.round(activeOpacity * 100)}%`);
-  const opIn = element('input');
-  opIn.type = 'range';
-  opIn.min = '15';
-  opIn.max = '100';
-  opIn.step = '5';
-  opIn.value = String(Math.round(activeOpacity * 100));
-  const applyOp = v => {
-    activeOpacity = Math.max(0.15, Math.min(1, v));
-    opIn.value = String(Math.round(activeOpacity * 100));
-    opOut.textContent = `${Math.round(activeOpacity * 100)}%`;
-    onOpacityChange?.(activeOpacity);
-  };
-  opIn.addEventListener('input', () => applyOp(Number(opIn.value) / 100));
-  opRow.append(opOut, opIn);
-  const opChips = element('div', '', 'pet-creator-chips');
-  for (const pct of [25, 50, 75, 90, 100]) {
-    const b = element('button', `${pct}%`, 'chip');
-    b.type = 'button';
-    b.addEventListener('click', () => applyOp(pct / 100));
-    opChips.append(b);
-  }
-  sizeBox.append(opRow, opChips);
-
+  const sizeBox = petDisplaySettings(currentSize, currentOpacity, onSizeChange, onOpacityChange);
   wrap.append(
     statusLine,
     sizeBox,
@@ -747,9 +741,7 @@ export function openLive2dControlSheet({
   let activeAcc = new Set(liveState?.accessories || pet.savedToggles?.accessories || []);
   let activeScene = new Set(liveState?.scenes || pet.savedToggles?.scenes || []);
   let activeExprId = liveState?.tempExpression || '';
-  let activeSize = Number.isFinite(Number(currentSize)) ? Number(currentSize) : 1;
-  let activeOpacity = Number.isFinite(Number(currentOpacity)) ? Math.max(0.15, Math.min(1, Number(currentOpacity))) : 1;
-
+  const sizeBox = petDisplaySettings(currentSize, currentOpacity, onSizeChange, onOpacityChange);
   const moodNames = {
     idle: '待机', working: '干活中', waiting: '等你确认', happy: '开心庆祝', sleeping: '打盹中', error: '遇到报错'
   };
@@ -1023,58 +1015,6 @@ export function openLive2dControlSheet({
     const pane = panes.settings;
     pane.replaceChildren();
 
-    const sizeBox = element('div', '', 'pet-creator-group');
-    sizeBox.append(element('h3', '桌宠显示大小与透明度', 'pet-studio-heading'));
-    const sizeRow = element('label', '缩放比例：', 'pet-scale-row');
-    const sizeOut = element('span', `${Math.round(activeSize * 100)}%`);
-    const sizeIn = element('input');
-    sizeIn.type = 'range';
-    sizeIn.min = '30';
-    sizeIn.max = '350';
-    sizeIn.step = '5';
-    sizeIn.value = String(Math.round(activeSize * 100));
-    const applySz = v => {
-      activeSize = v;
-      sizeIn.value = String(Math.round(v * 100));
-      sizeOut.textContent = `${Math.round(v * 100)}%`;
-      onSizeChange?.(v);
-    };
-    sizeIn.addEventListener('input', () => applySz(Number(sizeIn.value) / 100));
-    sizeRow.append(sizeOut, sizeIn);
-    const szChips = element('div', '', 'pet-creator-chips');
-    for (const pct of [50, 75, 100, 150, 200, 250, 300, 350]) {
-      const b = element('button', `${pct}%`, 'chip');
-      b.type = 'button';
-      b.addEventListener('click', () => applySz(pct / 100));
-      szChips.append(b);
-    }
-    sizeBox.append(sizeRow, szChips);
-
-    const opRow = element('label', '透明度：', 'pet-scale-row');
-    const opOut = element('span', `${Math.round(activeOpacity * 100)}%`);
-    const opIn = element('input');
-    opIn.type = 'range';
-    opIn.min = '15';
-    opIn.max = '100';
-    opIn.step = '5';
-    opIn.value = String(Math.round(activeOpacity * 100));
-    const applyOp = v => {
-      activeOpacity = Math.max(0.15, Math.min(1, v));
-      opIn.value = String(Math.round(activeOpacity * 100));
-      opOut.textContent = `${Math.round(activeOpacity * 100)}%`;
-      onOpacityChange?.(activeOpacity);
-    };
-    opIn.addEventListener('input', () => applyOp(Number(opIn.value) / 100));
-    opRow.append(opOut, opIn);
-    const opChips = element('div', '', 'pet-creator-chips');
-    for (const pct of [25, 50, 75, 90, 100]) {
-      const b = element('button', `${pct}%`, 'chip');
-      b.type = 'button';
-      b.addEventListener('click', () => applyOp(pct / 100));
-      opChips.append(b);
-    }
-    sizeBox.append(opRow, opChips);
-
     pane.append(
       sizeBox,
       buildPetBehaviorSection({
@@ -1263,25 +1203,10 @@ export function openPetStudioSheet({
     const pane = panels.gallery;
     pane.replaceChildren();
     const topBar = element('div', '', 'pet-studio-bar');
-    const sizeWrap = element('label', '桌宠大小：', 'pet-studio-size-ctrl');
-    const sizePct = element('span', `${Math.round(activeSize * 100)}%`);
-    const sizeRange = element('input');
-    sizeRange.type = 'range';
-    sizeRange.min = '30';
-    sizeRange.max = '350';
-    sizeRange.step = '5';
-    sizeRange.value = String(Math.round(activeSize * 100));
-    const applyStudioSize = nextVal => {
-      activeSize = nextVal;
-      const pct = Math.round(nextVal * 100);
-      sizeRange.value = String(pct);
-      sizePct.textContent = `${pct}%`;
-      for (const p of studioPresetBtns) p.btn.dataset.selected = String(p.pct === pct);
-      onSizeChange?.(activeSize);
-    };
-    sizeRange.addEventListener('input', () => applyStudioSize(Number(sizeRange.value) / 100));
-    sizeWrap.append(sizePct, sizeRange);
-
+    const sizeBox = petSizeSettings(activeSize, size => {
+      activeSize = size;
+      onSizeChange?.(size);
+    });
     const snapBtn = element('button', '回到输入框右上角', 'action-button');
     snapBtn.type = 'button';
     snapBtn.addEventListener('click', () => {
@@ -1295,26 +1220,17 @@ export function openPetStudioSheet({
       if (activeLive2d) onOpenLive2dConfig?.(activeLive2d, 'settings');
       else onOpenBehaviorSettings?.();
     });
-    topBar.append(sizeWrap, behaviorBtn, snapBtn);
-
-    const studioPresetRow = element('div', '', 'pet-creator-chips');
-    const studioPresetBtns = [];
-    for (const pct of [50, 75, 100, 150, 200, 250, 300, 350]) {
-      const b = element('button', `${pct}%`, 'chip');
-      b.type = 'button';
-      b.dataset.selected = String(Math.round(activeSize * 100) === pct);
-      b.addEventListener('click', () => applyStudioSize(pct / 100));
-      studioPresetBtns.push({ pct, btn: b });
-      studioPresetRow.append(b);
-    }
-    pane.append(topBar, studioPresetRow);
-
+    topBar.append(behaviorBtn, snapBtn);
+    pane.append(sizeBox, topBar);
     const renderBuiltinGroup = (heading, items) => {
-      pane.append(element('h3', heading, 'pet-studio-heading'));
+      const title = element('h3', heading, 'pet-studio-heading pet-display-row');
+      title.append(settingLock('pet-skin', '桌宠形象'));
+      pane.append(title);
       const grid = element('div', '', 'pet-gallery-grid');
       for (const item of items) {
         const card = element('button', '', 'pet-gallery-card');
         card.type = 'button';
+        lockControls('pet-skin', card);
         card.dataset.active = String(activeSkin === item.id);
         const thumb = element('div', '', 'pet-gallery-thumb');
         thumb.innerHTML = renderBuiltinPetSvg(item.id);
@@ -1343,6 +1259,7 @@ export function openPetStudioSheet({
       card.dataset.active = String(activeSkin === pet.id);
       const useBtn = element('button', '', 'pet-gallery-select');
       useBtn.type = 'button';
+      lockControls('pet-skin', useBtn);
       const thumb = element('div', '', 'pet-gallery-thumb');
       const thumbUrl = pet.thumbnail || pet.assets?.idle || Object.values(pet.assets || {})[0] || '';
       if (thumbUrl) {
@@ -1369,6 +1286,7 @@ export function openPetStudioSheet({
       if (pet.kind === 'live2d') {
         const cfgBtn = element('button', '表情/触发', 'action-button');
         cfgBtn.type = 'button';
+        if (pet.id !== activeSkin) lockControls('pet-skin', cfgBtn);
         cfgBtn.addEventListener('click', () => {
           onSelectSkin?.(pet.id);
           onOpenLive2dConfig?.(pet);
@@ -1382,6 +1300,7 @@ export function openPetStudioSheet({
       }
       const delBtn = element('button', '删除', 'action-button');
       delBtn.type = 'button';
+      if (pet.id === activeSkin) lockControls('pet-skin', delBtn);
       delBtn.style.color = 'var(--danger)';
       delBtn.addEventListener('click', async () => {
         if (!window.confirm(`确定删除自定义桌宠「${pet.name}」吗？`)) return;
@@ -1405,6 +1324,19 @@ export function openPetStudioSheet({
       customGrid.append(card);
     }
     pane.append(customGrid);
+  }
+
+  function finishImport(res, message) {
+    pets = res.pets || [];
+    onPetsUpdated?.(pets);
+    const locked = isSettingLocked('pet-skin');
+    if (!locked) {
+      activeSkin = res.pet.id;
+      onSelectSkin?.(activeSkin);
+    }
+    renderGallery();
+    setMode('gallery');
+    statusLine.textContent = locked ? '已保存到形象库。解锁桌宠形象后即可切换。' : message;
   }
 
   // ---- TAB 2: LIVE2D IMPORTER (FOLDER + URL + ONE-CLICK OPEN SAMPLES) ----
@@ -1444,13 +1376,7 @@ export function openPetStudioSheet({
             url: preset.url,
             scale: preset.scale
           });
-          pets = res.pets || [];
-          onPetsUpdated?.(pets);
-          activeSkin = res.pet.id;
-          onSelectSkin?.(res.pet.id);
-          renderGallery();
-          setMode('gallery');
-          statusLine.textContent = `已下载并启用 Live2D 看板娘「${res.pet.name}」！`;
+          finishImport(res, `已下载并启用 Live2D 看板娘「${res.pet.name}」！`);
         } catch (err) {
           statusLine.textContent = localizeError(err, '下载 Live2D 模型失败，请检查网络或改用本地文件夹导入。');
         } finally { dlBtn.disabled = false; }
@@ -1574,15 +1500,9 @@ export function openPetStudioSheet({
           entry: detectedEntry,
           scale: modelScale
         });
-        pets = res.pets || [];
-        onPetsUpdated?.(pets);
-        activeSkin = res.pet.id;
-        onSelectSkin?.(res.pet.id);
-        renderGallery();
-        setMode('gallery');
         const expN = res.pet.live2dCatalog?.expressions?.length || 0;
         const motN = res.pet.live2dCatalog?.motions?.length || 0;
-        statusLine.textContent = `已导入并启用「${res.pet.name}」（自动匹配 ${expN} 个表情、${motN} 个动作，点卡片「表情/触发」可自由自定义）！`;
+        finishImport(res, `已导入并启用「${res.pet.name}」（自动匹配 ${expN} 个表情、${motN} 个动作，点卡片「表情/触发」可自由自定义）！`);
       } catch (err) {
         statusLine.textContent = localizeError(err, '上传本地 Live2D 模型失败。');
       } finally { uploadFolderBtn.disabled = false; }
@@ -1617,13 +1537,7 @@ export function openPetStudioSheet({
           url: urlInput.value.trim(),
           scale: 1
         });
-        pets = res.pets || [];
-        onPetsUpdated?.(pets);
-        activeSkin = res.pet.id;
-        onSelectSkin?.(res.pet.id);
-        renderGallery();
-        setMode('gallery');
-        statusLine.textContent = `已导入 Live2D「${res.pet.name}」！`;
+        finishImport(res, `已导入 Live2D「${res.pet.name}」！`);
       } catch (err) {
         statusLine.textContent = localizeError(err, '导入在线 Live2D 链接失败。');
       } finally { urlSubmit.disabled = false; }
@@ -1808,13 +1722,7 @@ export function openPetStudioSheet({
           spriteConfig: { ...cfg },
           assets: { idle: sheetDataUrl }
         });
-        pets = res.pets || [];
-        onPetsUpdated?.(pets);
-        activeSkin = res.pet.id;
-        onSelectSkin?.(res.pet.id);
-        renderGallery();
-        setMode('gallery');
-        statusLine.textContent = `已启用精灵桌宠「${res.pet.name}」！`;
+        finishImport(res, `已启用精灵桌宠「${res.pet.name}」！`);
       } catch (err) {
         statusLine.textContent = localizeError(err, '保存精灵桌宠失败。');
       } finally { saveBtn.disabled = false; }
@@ -1855,13 +1763,7 @@ export function openPetStudioSheet({
           creatorSpec: parsed.creatorSpec || null,
           assets: parsed.assets
         });
-        pets = res.pets || [];
-        onPetsUpdated?.(pets);
-        activeSkin = res.pet.id;
-        onSelectSkin?.(res.pet.id);
-        renderGallery();
-        setMode('gallery');
-        statusLine.textContent = `已导入并启用「${res.pet.name}」`;
+        finishImport(res, `已导入并启用「${res.pet.name}」`);
       } catch (err) {
         statusLine.textContent = localizeError(err, '导入形象包失败。');
       }
@@ -1966,13 +1868,7 @@ export function openPetStudioSheet({
           scale: Number(scaleInput.value) / 100,
           assets: pendingAssets
         });
-        pets = res.pets || [];
-        onPetsUpdated?.(pets);
-        activeSkin = res.pet.id;
-        onSelectSkin?.(res.pet.id);
-        renderGallery();
-        setMode('gallery');
-        statusLine.textContent = `已保存并启用「${res.pet.name}」！`;
+        finishImport(res, `已保存并启用「${res.pet.name}」！`);
       } catch (err) {
         statusLine.textContent = localizeError(err, '保存自定义桌宠失败。');
       } finally { submitBtn.disabled = false; }
@@ -2109,13 +2005,7 @@ export function openPetStudioSheet({
           creatorSpec: { ...spec },
           svg: buildCreatorSvg(spec)
         });
-        pets = res.pets || [];
-        onPetsUpdated?.(pets);
-        activeSkin = res.pet.id;
-        onSelectSkin?.(res.pet.id);
-        renderGallery();
-        setMode('gallery');
-        statusLine.textContent = `专属桌宠「${res.pet.name}」已登场！`;
+        finishImport(res, `专属桌宠「${res.pet.name}」已登场！`);
       } catch (err) {
         statusLine.textContent = localizeError(err, '保存创作形象失败。');
       } finally { saveBtn.disabled = false; }

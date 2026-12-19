@@ -1,4 +1,9 @@
-import { focusMicrophone, voiceConstraints } from './voice-focus.js';
+import { openVoiceStream } from './voice-stream.js';
+import { finishPhoneText, listenOnPhone, phoneModels } from './phone-speech.js';
+import { writeSpeechRange } from './speech-tools.js';
+import { finalNumberChoices } from './speech-numbers.js';
+import { invalidSpeechPorts, repairPauseText, checkTranscriptRevision, polishTranscript, shouldStartNewParagraph } from './speech-format.js';
+import { focusMicrophone, prepareVoiceFocus, voiceConstraints } from './voice-focus.js';
 import { localizeError, microphonePermissionMessage } from './error-text.js';
 
 const VAD_INTERVAL_MS = 60;
@@ -11,10 +16,9 @@ const IDLE_RESET_MS = 12_000;
 const FALLBACK_MAX_RECORDING_MS = 60_000;
 const WHOLE_MAX_RECORDING_MS = 120_000;
 const WARM_MIC_IDLE_MS = 20_000;
-const MAX_PENDING_PCM_CHUNKS = 160;
 const PAUSE_POLISH_DELAY_MS = 1_100;
 
-function joinBufferedSegments(parts) {
+function joinBufferedSegments(parts, paragraphBreak = false) {
   let out = '';
   for (const raw of parts || []) {
     const cleaned = String(raw || '').trim();
@@ -24,12 +28,12 @@ function joinBufferedSegments(parts) {
       continue;
     }
     const needsSpace = /[A-Za-z0-9]$/.test(out) && /^[A-Za-z0-9]/.test(cleaned);
-    out += (needsSpace ? ' ' : '') + cleaned;
+    out += (paragraphBreak ? '\n' : needsSpace ? ' ' : '') + cleaned;
   }
   return out;
 }
 
-export function insertTranscript(input, text, { preferEndWhenUnfocused = true } = {}) {
+export function insertTranscript(input, text, { preferEndWhenUnfocused = true, paragraphBreak = false } = {}) {
   const cleaned = String(text ?? '').trim();
   if (!cleaned) return false;
   const focused = typeof document !== 'undefined' && document.activeElement === input;
@@ -37,14 +41,31 @@ export function insertTranscript(input, text, { preferEndWhenUnfocused = true } 
   const end = focused || !preferEndWhenUnfocused ? (input.selectionEnd ?? start) : start;
   const before = input.value.slice(0, start);
   const after = input.value.slice(end);
-  const spaceBefore = /[A-Za-z0-9]$/.test(before) && /^[A-Za-z0-9]/.test(cleaned) ? ' ' : '';
+  const spaceBefore = paragraphBreak && before.trim() && !before.endsWith('\n') ? '\n'
+    : /[A-Za-z0-9]$/.test(before) && /^[A-Za-z0-9]/.test(cleaned) ? ' ' : '';
   const spaceAfter = /[A-Za-z0-9]$/.test(cleaned) && /^[A-Za-z0-9]/.test(after) ? ' ' : '';
   const available = Math.max(0, 6000 - (input.value.length - (end - start)));
   if (!available) return false;
   const insertion = (spaceBefore + cleaned + spaceAfter).slice(0, available);
-  input.setRangeText(insertion, start, end, 'end');
-  input.dispatchEvent(new Event('input', { bubbles: true }));
+  writeSpeechRange(input, insertion, start, end);
   return true;
+}
+
+// Hold a large rollback for one more hypothesis. Appends and small edits
+// remain instant, and a final always wins even when the recognizer jumps.
+export function stableSpeechPreview() {
+  let shown = '', waiting = '';
+  return text => {
+    let common = 0;
+    while (common < Math.min(shown.length, text.length) && shown[common] === text[common]) common++;
+    if (text && shown.length - common > 4 && !waiting) {
+      waiting = text;
+      return null;
+    }
+    waiting = '';
+    shown = text;
+    return text;
+  };
 }
 
 export function createLiveRangeInserter(input, onProgrammatic, onRange) {
@@ -67,7 +88,7 @@ export function createLiveRangeInserter(input, onProgrammatic, onRange) {
     ensureAnchor();
     const before = input.value.slice(0, start);
     const after = input.value.slice(end);
-    if (rangePrefix === null) {
+    if (rangePrefix === null || paragraphBreak) {
       if (paragraphBreak && before.trim().length > 0 && !before.endsWith('\n')) {
         rangePrefix = '\n';
       } else {
@@ -82,8 +103,7 @@ export function createLiveRangeInserter(input, onProgrammatic, onRange) {
     const insertion = (prefix + spaceBefore + cleaned + spaceAfter).slice(0, available);
     onProgrammatic?.(true);
     try {
-      input.setRangeText(insertion, start, end, 'end');
-      input.dispatchEvent(new Event('input', { bubbles: true }));
+      writeSpeechRange(input, insertion, start, end);
     } finally {
       onProgrammatic?.(false);
     }
@@ -107,6 +127,12 @@ export function createLiveRangeInserter(input, onProgrammatic, onRange) {
       start = pos;
       end = pos;
       rangePrefix = null;
+    },
+    shiftAfter(boundary, delta) {
+      if (start !== null && start >= boundary) {
+        start += delta;
+        end += delta;
+      }
     },
     reanchor() {
       const pos = input.selectionStart ?? input.value.length;
@@ -231,9 +257,17 @@ function downsampleToInt16(float32, inputRate, targetRate = 16000) {
 
 export function installVoice(button, input, feedback, transcribe, {
   useDictation = () => false,
+  phoneSpeech,
+  localScope = () => undefined,
+  onLocalEnd,
+  onTiming,
+  getDictationFormat = () => undefined,
   getVoiceFocus = () => 'standard',
   canStream = () => false,
   canCloudRefine = () => false,
+  getSpeechProvider = () => '',
+  canPreviewPolish = () => false,
+  speechTools,
   getTriggerMode = () => 'toggle',
   getLayoutMode = () => 'single',
   getDeliveryMode = () => 'stream',
@@ -248,6 +282,7 @@ export function installVoice(button, input, feedback, transcribe, {
   toolbarAnchor = typeof document !== 'undefined' ? document.getElementById?.('send') : null
 } = {}) {
   let active;
+  let pendingRevision;
   let composing = false;
   let programmatic = false;
   let pendingInserts = [];
@@ -258,6 +293,47 @@ export function installVoice(button, input, feedback, transcribe, {
   let warmStream = null;
   let warmGain;
   let warmStreamTimer;
+  // Keep at most one interrupted phone draft in this WebView. Never store
+  // PCM, speaker data, authorization or a request to restart the microphone.
+  const draftKey = 'morai:phone-draft:v1';
+  const draftLifetime = 10 * 60_000;
+  let checkedScope;
+  function checkpoint(session) {
+    if (!session?.phone || active !== session || !session.scope || session.scope !== localScope()) return;
+    const buffered = !session.manualEdited && session.bufferedVoice?.();
+    const text = buffered ? joinBufferedSegments([input.value, buffered]) : input.value;
+    try {
+      if (text.trim()) sessionStorage.setItem(draftKey, JSON.stringify({
+        scope: session.scope, text: text.slice(0, 6000), at: Date.now()
+      }));
+      else sessionStorage.removeItem(draftKey);
+      checkedScope = undefined;
+    } catch { /* Storage can be disabled. Live dictation still works. */ }
+  }
+  function clearCheckpoint(session) {
+    if (session?.phone && session.scope) {
+      try { sessionStorage.removeItem(draftKey); } catch {}
+    }
+  }
+  function restoreDraft() {
+    if (!phoneSpeech || active || input.disabled || document.hidden) return;
+    const scope = localScope();
+    if (!scope || checkedScope === scope) return;
+    checkedScope = scope;
+    let draft;
+    try {
+      draft = JSON.parse(sessionStorage.getItem(draftKey));
+      if (!draft) return;
+      const age = Date.now() - draft.at;
+      const valid = age >= 0 && age <= draftLifetime && typeof draft.text === 'string' &&
+        draft.text.length <= 6000 && draft.text.trim();
+      if (valid && draft.scope !== scope) return;
+      sessionStorage.removeItem(draftKey);
+      if (!valid || input.value) return;
+    } catch { return; }
+    writeSpeechRange(input, draft.text, 0, 0);
+    feedback('已恢复中断前的听写草稿，请核对后再发送。');
+  }
   const toggleParent = button.parentNode || null;
   const toggleNextSibling = button.nextSibling || null;
   const labelNode = button.querySelector?.('.voice-label') || null;
@@ -360,22 +436,82 @@ export function installVoice(button, input, feedback, transcribe, {
         if (!liveInserter.partial(entry.text, entry.options)) overflow = true;
       } else if (entry.kind === 'commit') {
         if (!liveInserter.commit(entry.text, entry.options)) overflow = true;
-      } else if (!insertTranscript(input, entry.text)) {
+      } else if (!insertTranscript(input, entry.text, entry.options)) {
         overflow = true;
       }
     }
     if (overflow) feedback('输入框已达到 6000 字符。', true);
   }
 
-  input.addEventListener('compositionstart', () => { composing = true; });
+  function discardRevision() {
+    pendingRevision?.previewTask?.controller.abort();
+    pendingRevision?.controller.abort();
+    pendingRevision = undefined;
+  }
+  input.addEventListener('compositionstart', () => { composing = true; discardRevision(); });
   input.addEventListener('compositionend', () => {
     composing = false;
     flushPendingInserts();
   });
+  const portWarning = typeof document !== 'undefined' && document.getElementById?.(input.id + '-speech-warning');
+  const warningLabel=portWarning?.textContent;
+  function resetNumbers() {
+    if (!portWarning) return;
+    portWarning.hidden=true;
+    portWarning.textContent=warningLabel;
+  }
+  function showNumbers(session, hints, start, end, choices) {
+    if (!portWarning) return;
+    resetNumbers();
+    const value=input.value, raw=value.slice(start,end);
+    choices ??= finalNumberChoices(raw,hints);
+    if (!choices.length) {
+      portWarning.hidden=!invalidSpeechPorts(raw);
+      return;
+    }
+    const field=choices[0];
+    portWarning.hidden=false;
+    const row=document.createElement('div');
+    row.className='speech-number-options';
+    const title=document.createElement('span');
+    title.textContent=field.label+' '+field.from+field.unit+
+      (field.outOfRange?' 超出 0–65535 范围':' 识别有分歧')+(choices.length>1?'（还有 '+(choices.length-1)+' 处）':'');
+    row.append(title);
+    for (const choice of [...field.candidates,null]) {
+      const button=document.createElement('button');
+      button.type='button';
+      button.textContent=choice==null?'保留原文':'改为 '+choice+field.unit;
+      button.onclick=()=>{
+        if (!portWarning.contains(row)) return;
+        if (input.disabled || composing || active || value!==input.value ||
+            session.scope && localScope()!==session.scope) return resetNumbers();
+        const remaining=choices.slice(1);
+        if (choice!=null) {
+          discardRevision();
+          const from=start+field.start;
+          const patch=replaceInputSpan(from,from+field.from.length,field.from,choice,true);
+          if (!patch) return resetNumbers();
+          const delta=choice.length-field.from.length;
+          end+=delta;
+          for (const later of remaining) { later.start+=delta; later.end+=delta; }
+          review(session,start,end);
+        }
+        if (remaining.length) showNumbers(session,hints,start,end,remaining);
+        else resetNumbers();
+      };
+      row.append(button);
+    }
+    portWarning.replaceChildren(row);
+  }
   input.addEventListener('input', () => {
+    if (portWarning && !portWarning.hidden) resetNumbers();
+    if (!programmatic) discardRevision();
     if (!programmatic && active) {
       active.manualEdited = true;
+      checkpoint(active);
       cancelPausePolish(active);
+      if (active.reconnecting) return cancel({ clearFeedback: true });
+      if (active.streaming && liveInserter.hasActivePartial()) active.skipEditedPartial = true;
       if (active.streaming) liveInserter.reanchor();
     }
   });
@@ -383,6 +519,7 @@ export function installVoice(button, input, feedback, transcribe, {
   function enqueueInsert(text, kind = 'append', options) {
     if (input.disabled) return;
     if (kind === 'append' && !text) return;
+    if (text && active?.terms) text = active.terms.correct(text);
     if (composing) {
       if (kind === 'partial' && pendingInserts.at(-1)?.kind === 'partial') {
         pendingInserts[pendingInserts.length - 1].text = text;
@@ -400,16 +537,17 @@ export function installVoice(button, input, feedback, transcribe, {
       const startPos = typeof input.selectionStart === 'number' && typeof document !== 'undefined' && document.activeElement === input
         ? input.selectionStart
         : beforeLen;
-      ok = insertTranscript(input, text);
-      if (ok && active) {
-        const delta = input.value.length - beforeLen;
-        if (delta > 0) {
-          if (active.spanStart === null || startPos < active.spanStart) active.spanStart = startPos;
-          active.spanEnd = Math.max(active.spanEnd ?? 0, startPos + delta);
-        }
+      programmatic = true;
+      try { ok = insertTranscript(input, text, options); } finally { programmatic = false; }
+      if (ok && active && input.selectionEnd > startPos) {
+        if (active.spanStart == null || startPos < active.spanStart) active.spanStart = startPos;
+        active.spanEnd = input.selectionEnd;
       }
     }
     if (!ok && text) feedback('输入框已达到 6000 字符。', true);
+    if (ok && text && active?.timing && active.timing.first == null) {
+      active.timing.first = Math.round(performance.now() - active.timing.start);
+    }
   }
 
   function setStatus(state) {
@@ -447,7 +585,7 @@ export function installVoice(button, input, feedback, transcribe, {
           delivery === 'whole'
             ? '正在整段转写与整理标点…'
             : delivery === 'hybrid'
-              ? '正在整段精修并替换草稿…'
+              ? (session.pauseRefine ? '正在核对最后一段…' : '正在整段精修并替换草稿…')
               : '正在收尾最后一句并整理标点…',
           false,
           true
@@ -456,6 +594,8 @@ export function installVoice(button, input, feedback, transcribe, {
         setStatus('recording');
         if (delivery === 'whole') {
           feedback(isHold ? '按住整段录音中（松开后一次性转写）' : '整段录音中（说完一次性转写，不中途切句）· 再点结束', false, true);
+        } else if (session.pauseRefine) {
+          feedback('录音中，停顿时自动精修上一段 · ' + endCue, false, true);
         } else if (delivery === 'hybrid') {
           feedback(isHold ? '按住说话中（实时预览 · 松开整段精修）' : '实时预览中（结束时整段精修替换）· 再点结束', false, true);
         } else {
@@ -568,7 +708,13 @@ export function installVoice(button, input, feedback, transcribe, {
     const gain = constraints.audio.autoGainControl;
     if (warmStream && warmGain !== gain) releaseWarmStream();
     const raw = await acquireRawStream(constraints);
+    if (active !== session || session.cancelled) {
+      raw.getTracks().forEach(track => track.stop());
+      return raw;
+    }
+    session.openingStream = raw;
     const capture = await focusMicrophone(raw, mode, session.audioCtx);
+    session.openingStream = null;
     if (active !== session || session.cancelled) {
       capture.dispose();
       raw.getTracks().forEach(track => track.stop());
@@ -596,9 +742,14 @@ export function installVoice(button, input, feedback, transcribe, {
   }
 
   function teardownAudio(session, { keepWarm = false } = {}) {
+    session.openingStream?.getTracks().forEach(track => track.stop());
+    session.openingStream = null;
     clearInterval(session.vadTimer);
     clearTimeout(session.fallbackTimer);
     clearTimeout(session.stopTimer);
+    clearTimeout(session.tailTimer);
+    clearTimeout(session.flushTimer);
+    session.onFlushed = null;
     session.vadTimer = undefined;
     session.fallbackTimer = undefined;
     session.stopTimer = undefined;
@@ -629,11 +780,12 @@ export function installVoice(button, input, feedback, transcribe, {
     window.removeEventListener('pointercancel', onWindowPointerUp);
   }
 
-  function cancelPausePolish(session) {
+  function cancelPausePolish(session, keepRequest = false) {
     if (!session) return;
     clearTimeout(session.pausePolishTimer);
     session.pausePolishTimer = undefined;
-    if (session.pausePolishController) {
+    if (session.pausePolishController && !keepRequest) {
+      session.previewTask = null;
       try { session.pausePolishController.abort(); } catch { /* ignore */ }
       session.pausePolishController = undefined;
     }
@@ -641,7 +793,8 @@ export function installVoice(button, input, feedback, transcribe, {
 
   function schedulePausePolish(session) {
     if (!session || active !== session || session.stopping || session.cancelled || session.manualEdited) return;
-    if (!shouldAutoPolish() || input.disabled) return;
+    if (session.lite || !shouldAutoPolish() || input.disabled) return;
+    if (session.previewTask?.rawSegment === input.value.slice(session.spanStart, session.spanEnd)) return;
     cancelPausePolish(session);
     session.pausePolishTimer = setTimeout(() => {
       session.pausePolishTimer = undefined;
@@ -652,30 +805,37 @@ export function installVoice(button, input, feedback, transcribe, {
   async function runPausePolish(session) {
     if (!session || active !== session || session.stopping || session.cancelled || session.manualEdited) return;
     if (!shouldAutoPolish() || input.disabled || composing) return;
-    if (session.streaming && liveInserter.hasActivePartial()) return;
+    const speculative = session.streaming && session.deliveryMode === 'hybrid';
+    if (!speculative && session.streaming && liveInserter.hasActivePartial()) return;
     const s = session.spanStart;
     const e = session.spanEnd;
     if (s === null || e === null || e <= s || e > input.value.length) return;
     const rawSegment = input.value.slice(s, e);
-    if (rawSegment.trim().length < 4 || rawSegment === session.lastPolishedText) return;
+    if (rawSegment.trim().length < 4 || rawSegment === session.lastPolishedText || rawSegment === session.preview?.rawSegment) return;
 
     const controller = new AbortController();
     session.pausePolishController = controller;
     try {
-      const result = await polishText(rawSegment, controller.signal);
+      const task = polishText(rawSegment, controller.signal, { localPreview: true });
+      if (speculative) session.previewTask = { rawSegment, controller, task };
+      const result = await task;
       if (controller.signal.aborted || active !== session || session.cancelled || session.manualEdited) return;
-      if (session.streaming && liveInserter.hasActivePartial()) return;
-      const cleaned = typeof result?.text === 'string' ? result.text.trim() : '';
-      if (!cleaned) return;
+      if (!speculative && session.streaming && liveInserter.hasActivePartial()) return;
+      const cleaned = typeof result?.text === 'string' ? checkTranscriptRevision(rawSegment, result.text.trim(), getDictationFormat()) : '';
+      if (!cleaned || input.value.length - (e - s) + cleaned.length > 6000) return;
       if (input.value.slice(s, e) !== rawSegment) return;
+      if (speculative) {
+        // Preview never edits the streaming caret. Validate again on completion.
+        session.preview = { rawSegment, cleaned };
+        return;
+      }
       const leadingNewline = rawSegment.startsWith('\n') && !cleaned.startsWith('\n') ? '\n' : '';
       const replacement = leadingNewline + cleaned;
       session.lastPolishedText = replacement;
       if (replacement !== rawSegment) {
         programmatic = true;
         try {
-          input.setRangeText(replacement, s, e, 'end');
-          input.dispatchEvent(new Event('input', { bubbles: true }));
+          writeSpeechRange(input, replacement, s, e);
         } finally {
           programmatic = false;
         }
@@ -686,22 +846,24 @@ export function installVoice(button, input, feedback, transcribe, {
     } catch {
       // Ignore abort or transient pause-polish failures; final stop polish or raw text remains intact.
     } finally {
+      if (session.previewTask?.controller === controller) session.previewTask = null;
       if (session.pausePolishController === controller) session.pausePolishController = undefined;
     }
   }
 
-  function replaceInputSpan(start, end, expectedRaw, nextText) {
+  function replaceInputSpan(start, end, expectedRaw, nextText, preserveCaret = false) {
     if (input.disabled || start === null || end === null || end < start || end > input.value.length) return null;
     if (input.value.slice(start, end) !== expectedRaw) return null;
     const cleaned = String(nextText ?? '').trim();
     if (!cleaned) return null;
     const leadingNewline = expectedRaw.startsWith('\n') && !cleaned.startsWith('\n') ? '\n' : '';
-    const replacement = leadingNewline + cleaned;
+    const replacement = leadingNewline + (expectedRaw.startsWith(' ') ? ' ' : '') + cleaned +
+      (expectedRaw.endsWith(' ') ? ' ' : '');
+    if (input.value.length - (end - start) + replacement.length > 6000) return null;
     if (replacement !== expectedRaw) {
       programmatic = true;
       try {
-        input.setRangeText(replacement, start, end, 'end');
-        input.dispatchEvent(new Event('input', { bubbles: true }));
+        writeSpeechRange(input, replacement, start, end, preserveCaret);
       } finally {
         programmatic = false;
       }
@@ -758,131 +920,145 @@ export function installVoice(button, input, feedback, transcribe, {
     }
   }
 
-  async function runAutoPolish(start, end, rawSegment, { repunctuate = false, doneMessage = '' } = {}) {
-    if (!polishText || input.disabled) return;
-    feedback(repunctuate ? '✨ 正在整段重排标点与纠错…' : '✨ 正在根据上下文纠错与排版…', false, true);
+  function review(session, start, end) {
+    speechTools?.review(start, end, session.original, session.terms?.id);
+  }
+
+  async function reviseDraft(session, start, end, initial, { cloudAudio, repunctuate, polish, message }) {
+    const signal = session.controller.signal;
+    pendingRevision = session;
+    let raw = initial;
+    const valid = () => pendingRevision === session && !signal.aborted && !input.disabled &&
+      !composing && input.value.slice(start, end) === raw;
+    const apply = candidate => {
+      if (!valid()) return false;
+      const checked = checkTranscriptRevision(raw, candidate, getDictationFormat());
+      if (!checked) return false;
+      const text = session.terms?.correct(checked) ?? checked;
+      const result = replaceInputSpan(start, end, raw, text);
+      if (!result) return false;
+      raw = result.text;
+      end = result.end;
+      if (result.changed) review(session, start, end);
+      return true;
+    };
     try {
-      const result = await polishText(rawSegment, undefined, repunctuate ? { repunctuate: true } : undefined);
-      const cleaned = typeof result?.text === 'string' ? result.text.trim() : '';
-      if (!cleaned) {
-        feedback(doneMessage || '语音输入已结束，可编辑后发送。');
-        return;
+      if (cloudAudio) {
+        feedback('正在用完整录音进行云端精修…', false, true);
+        try {
+          const audio = await cloudAudio;
+          if (!valid()) return;
+          const result = audio?.blob?.size && canCloudRefine()
+            ? await transcribe(audio.blob, audio.format, signal, { live: false, refine: true }) : null;
+          const accepted = result?.text && apply(result.text.trim());
+          message = accepted ? '已完成云端录音精修。' : '精修结果未通过检查，已保留实时草稿。';
+          repunctuate = !accepted;
+        } catch {
+          message = '云端精修失败，已保留实时草稿。';
+          repunctuate = true;
+        }
       }
-      const applied = replaceInputSpan(start, end, rawSegment, cleaned);
-      if (!applied) return;
-      if (!applied.changed) {
-        feedback(doneMessage || '语音输入已结束，可编辑后发送。');
-        return;
+      if (!valid()) return;
+      if (polish && raw.trim().length >= 4 && polishText) {
+        const preview = session.preview;
+        const equivalent = preview && (preview.rawSegment === raw ||
+          (preview.rawSegment + '。' === raw && preview.cleaned.endsWith('。')));
+        const cached = equivalent && checkTranscriptRevision(raw, preview.cleaned, getDictationFormat());
+        feedback('正在整理语音草稿…', false, true);
+        const pending = session.previewTask?.rawSegment === raw ? session.previewTask.task : null;
+        const result = cached || (await (pending || polishText(raw, signal, { repunctuate })))?.text;
+        if (!valid()) return;
+        if (result && result !== raw && apply(result)) message = '已整理语音草稿，可编辑或恢复原文。';
       }
-      feedback(repunctuate ? '✨ 已完成整段标点重排与纠错' : '✨ 已根据上下文完成纠错与排版');
+      if (valid()) feedback(message || '语音输入已结束，可编辑后发送。');
     } catch (error) {
-      feedback(error?.message || 'AI 上下文整理失败，已保留原文本。', true);
+      if (valid()) feedback(error?.message || '整理失败，已保留原文。', true);
+    } finally {
+      if (pendingRevision === session) pendingRevision = undefined;
     }
   }
 
-  async function runHybridAudioRefine(start, end, rawSegment, fullAudioPromise, { thenPolish = false } = {}) {
-    if (!fullAudioPromise || input.disabled) return;
-    feedback('✨ 正在用完整录音精修替换草稿…', false, true);
-    try {
-      const captured = await fullAudioPromise;
-      if (!captured?.blob?.size) {
-        if (thenPolish && rawSegment.trim().length >= 4) {
-          await runAutoPolish(start, end, rawSegment, { repunctuate: true });
-        } else {
-          feedback('实时语音已结束，可编辑后发送。');
-        }
-        return;
-      }
-      const res = await transcribe(captured.blob, captured.format, undefined, { live: false, refine: true });
-      const refined = typeof res?.text === 'string' ? res.text.trim() : '';
-      if (!refined) {
-        if (thenPolish && rawSegment.trim().length >= 4) {
-          await runAutoPolish(start, end, rawSegment, { repunctuate: true });
-        } else {
-          feedback('实时语音已结束，可编辑后发送。');
-        }
-        return;
-      }
-      const applied = replaceInputSpan(start, end, rawSegment, refined);
-      if (!applied) return;
-      if (thenPolish && applied.text.trim().length >= 4) {
-        await runAutoPolish(applied.start, applied.end, applied.text, { doneMessage: '✨ 已用完整录音精修替换草稿' });
-      } else {
-        feedback('✨ 已用完整录音精修替换草稿');
-      }
-    } catch {
-      if (thenPolish && rawSegment.trim().length >= 4) {
-        await runAutoPolish(start, end, rawSegment, { repunctuate: true });
-      } else {
-        feedback('整段精修失败，已保留实时预览文本。');
-      }
+  // Include silent and interrupted attempts. Only measurements leave the composer.
+  function reportTiming(session, outcome) {
+    const timing = session.timing;
+    if (!timing) return;
+    const now = performance.now();
+    timing.duration = Math.round(now - timing.start);
+    timing.outcome = outcome;
+    if (timing.stopped != null && !session.cancelled) timing.stop = Math.round(now - timing.stopped);
+    if (!session.cancelled && session.spanStart != null && session.spanEnd != null) {
+      timing.invalidPorts = invalidSpeechPorts(input.value.slice(session.spanStart, session.spanEnd));
+      if (portWarning && !session.manualEdited && (timing.invalidPorts || session.numberChoices?.length))
+        showNumbers(session,session.numberChoices,session.spanStart,session.spanEnd);
     }
+    onTiming?.(timing);
   }
 
-  function finishSession(session, { clearFeedback = false, message = '', error = false } = {}) {
+  function finishSession(session, { clearFeedback = false, message = '', error = false, outcome } = {}) {
     if (active !== session) return;
     active = undefined;
-    cancelPausePolish(session);
+    clearCheckpoint(session);
+    if (session.dictation) onLocalEnd?.();
+    reportTiming(session, outcome || (error ? 'failed' : session.timing.first == null && !session.original ? 'empty' : 'done'));
+    if (session.phone) {
+      session.controller.abort();
+      if (!error && !session.manualEdited && session.original) review(session, session.spanStart, session.spanEnd);
+    }
+    const reuse = !error && !session.manualEdited && session.previewTask &&
+      session.previewTask.rawSegment === input.value.slice(session.spanStart, session.spanEnd);
+    cancelPausePolish(session, reuse);
     clearHoldListeners();
     liveInserter.reset();
-    if (session.ws) {
-      const ws = session.ws;
-      session.ws = undefined;
-      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
-        try { ws.close(); } catch { /* ignore */ }
-      }
-    }
+    session.transport?.close();
     stopParallelFullRecorder(session, { discard: error });
     teardownAudio(session, { keepWarm: !error && session.streaming });
     setStatus();
-    if (!error && session.insertedCount > 0 && !session.manualEdited) {
+    if (!error && !session.dictation && session.insertedCount > 0 && !session.manualEdited) {
       const s = session.spanStart;
       const e = session.spanEnd;
       if (s !== null && e !== null && e > s && e <= input.value.length) {
         const rawSegment = input.value.slice(s, e);
-        if (session.deliveryMode === 'hybrid' && session.fullAudioPromise) {
-          void runHybridAudioRefine(s, e, rawSegment, session.fullAudioPromise, { thenPolish: canAutoPolish() });
+        session.original ||= rawSegment;
+        review(session, s, e);
+        const cloudAudio = session.deliveryMode === 'hybrid' && session.fullAudioPromise;
+        const repunctuate = session.deliveryMode === 'hybrid' && !session.serverReplaced ||
+          session.deliveryMode === 'whole' && session.needsRepunctuate;
+        const polish = session.lite ? false : cloudAudio ? canAutoPolish() : Boolean(polishText &&
+          (repunctuate || (shouldAutoPolish() && (!session.serverReplaced || canAutoPolish()))) &&
+          (repunctuate || rawSegment !== session.lastPolishedText));
+        if (cloudAudio || polish) {
+          void reviseDraft(session, s, e, rawSegment, { cloudAudio, repunctuate, polish, message });
           return;
-        }
-        const needHybridFallbackRepunct = session.deliveryMode === 'hybrid' && !session.serverReplaced && Boolean(polishText);
-        const needWholeFallbackRepunct = session.deliveryMode === 'whole' && session.needsRepunctuate && Boolean(polishText);
-        if (needHybridFallbackRepunct || needWholeFallbackRepunct || shouldAutoPolish()) {
-          if (rawSegment === session.lastPolishedText && !needHybridFallbackRepunct && !needWholeFallbackRepunct) {
-            feedback('✨ 已自动完成纠错与排版，可直接发送。');
-            return;
-          }
-          if (rawSegment.trim().length >= 4) {
-            void runAutoPolish(s, e, rawSegment, {
-              repunctuate: needHybridFallbackRepunct || needWholeFallbackRepunct,
-              doneMessage: message
-            });
-            return;
-          }
         }
       }
     }
+    if (reuse) cancelPausePolish(session);
     if (message) feedback(message, error);
     else if (clearFeedback) feedback('');
   }
 
-  function cancel({ clearFeedback = true, releaseMic = false } = {}) {
+  function cancel({ clearFeedback = true, releaseMic = false, interrupted = false } = {}) {
     clearHoldListeners();
+    pendingInserts = [];
+    discardRevision();
+    speechTools?.reset();
+    resetNumbers();
     if (releaseMic) releaseWarmStream();
     if (!active) return;
     const session = active;
+    if (interrupted) checkpoint(session);
+    else clearCheckpoint(session);
     active = undefined;
+    if (session.dictation) onLocalEnd?.();
     cancelPausePolish(session);
     session.cancelled = true;
+    reportTiming(session, interrupted ? 'interrupted' : 'cancelled');
     if (session.dictation) void window.__moraiAndroid.stopDictation(true);
     session.stopping = true;
     session.queue.length = 0;
     session.controller.abort();
     liveInserter.reset();
-    if (session.ws) {
-      const ws = session.ws;
-      session.ws = undefined;
-      try { ws.close(); } catch { /* ignore */ }
-    }
+    session.transport?.close();
     const rec = session.recorder;
     session.recorder = undefined;
     if (rec && rec.state === 'recording') {
@@ -897,8 +1073,6 @@ export function installVoice(button, input, feedback, transcribe, {
   // --- Mode 1: True Local WebSocket Word-by-Word Streaming ASR ---
   async function startStreamingSession(session) {
     session.streaming = true;
-    session.wsReadyDone = false;
-    session.pendingPcm = [];
     session.bufferedFinals = [];
     session.bufferedPartial = '';
     session.serverWholeFinal = false;
@@ -906,59 +1080,158 @@ export function installVoice(button, input, feedback, transcribe, {
     session.needsRepunctuate = false;
     liveInserter.reset();
     const delivery = session.deliveryMode || 'stream';
-    const wsScheme = location.protocol === 'https:' ? 'wss://' : 'ws://';
-    const query = delivery !== 'stream' ? `?delivery=${encodeURIComponent(delivery)}` : '';
-    const ws = new WebSocket(wsScheme + location.host + '/api/transcribe/stream' + query);
-    ws.binaryType = 'arraybuffer';
-    session.ws = ws;
-
-    const audioCtx = session.audioCtx;
-    if (!audioCtx) throw new Error('当前浏览器不支持 Web Audio 实时采集。');
-    const workletPromise = ensureWorkletLoaded(audioCtx);
-
-    const flushPendingPcm = () => {
-      if (!session.pendingPcm?.length || ws.readyState !== WebSocket.OPEN) return;
-      const queued = session.pendingPcm;
-      session.pendingPcm = [];
-      for (const chunk of queued) {
-        if (ws.readyState !== WebSocket.OPEN) break;
-        ws.send(chunk);
+    let prefix = '', committed = '', original = '';
+    // Frame numbers identify confirmed audio on this socket. A revision may
+    // arrive after the next partial or even another final has been inserted.
+    const ranges = new Map();
+    const stable = stableSpeechPreview();
+    function reviseUtterance(msg) {
+      const range = ranges.get(msg.frame);
+      if (!session.phone) ranges.delete(msg.frame);
+      if (!range || !msg.text || session.manualEdited || composing || input.disabled) return;
+      const text = session.terms?.correct(msg.text) ?? msg.text;
+      const result = replaceInputSpan(range.start, range.end, range.value, text, true);
+      if (!result?.changed) return;
+      const delta = result.end - range.end;
+      liveInserter.shiftAfter(range.end, delta);
+      session.spanEnd += delta;
+      committed = input.value.slice(session.spanStart, session.spanStart + committed.length + delta);
+      for (const next of ranges.values()) {
+        if (next.start < range.end) continue;
+        next.start += delta;
+        next.end += delta;
       }
-    };
-
-    const wsReady = new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error('实时语音连接超时，请检查电脑端状态。')), 8000);
-      ws.addEventListener('message', function onFirst(event) {
-        let msg;
-        try { msg = JSON.parse(event.data); } catch { return; }
-        if (msg.type === 'ready') {
-          clearTimeout(timeout);
-          ws.removeEventListener('message', onFirst);
-          resolve(msg);
-        } else if (msg.type === 'error') {
-          clearTimeout(timeout);
-          ws.removeEventListener('message', onFirst);
-          reject(new Error(msg.error || '本地流式语音模型未就绪。'));
-        }
-      });
-      ws.addEventListener('error', () => {
-        clearTimeout(timeout);
-        reject(new Error('无法建立实时语音 WebSocket 连接。'));
-      }, { once: true });
-      ws.addEventListener('close', () => {
-        clearTimeout(timeout);
-        reject(new Error('实时语音连接已断开。'));
-      }, { once: true });
-    });
-    session.wsReady = wsReady;
-    // A permission dialog can outlive the handshake or prevent the await below.
-    void wsReady.catch(() => {});
-
-    ws.addEventListener('message', event => {
+      if (session.phone) {
+        range.end = result.end;
+        range.value = result.text;
+      }
+      if (!session.stopping && !liveInserter.hasActivePartial()) {
+        feedback('已纠正上一段，可继续说话。', false, true);
+      }
+    }
+    // Keep frame boundaries until all paired reviews and speaker decisions
+    // have arrived. Apply only exact, untouched ranges in reverse order.
+    function finishPhoneDraft(msg) {
+      if (!speechTools?.review || session.manualEdited || composing || input.disabled) return;
+      const { spanStart, spanEnd } = session;
+      if (spanStart == null || spanEnd == null || input.value.slice(spanStart, spanEnd) !== committed ||
+          !msg.original || input.value.length - committed.length + msg.original.length > 6000) return;
+      let next = committed, removed = 0, partial = 0;
+      const appliedFrames = new Set();
+      const targets = [];
+      if (session.speakerFilter) {
+        for (const id of msg.omit || []) if (ranges.has(id)) targets.push({ frame:id, range: ranges.get(id) });
+        for (const edit of msg.patches || []) if (ranges.has(edit.frame)) targets.push({ frame:edit.frame, range: ranges.get(edit.frame), edit });
+      }
+      targets.sort((a, b) => b.range.start - a.range.start);
+      for (const { frame, range: { start, end, value }, edit } of targets) {
+        if (start < spanStart || end > spanEnd || input.value.slice(start, end) !== value) continue;
+        if (edit && value.trim() !== edit.before.trim()) continue;
+        const replacement = edit ? value.replace(edit.before.trim(), () => edit.text.trim()) : '';
+        next = next.slice(0, start - spanStart) + replacement + next.slice(end - spanStart);
+        appliedFrames.add(frame);
+        if (edit) partial += edit.removed;
+        else removed++;
+      }
+      if (!next.trim()) return;
+      // A late PC revision may have completed a sentence across a pause.
+      next = finishPhoneText(next, msg.joins, getDictationFormat());
+      if (next === committed) return;
+      const patch = replaceInputSpan(spanStart, spanEnd, committed, next, true);
+      if (!patch?.changed) return;
+      session.spanEnd = patch.end;
+      if (msg.capture?.speakerFiltered != null) {
+        for (const row of msg.capture.segmentLog || []) if (appliedFrames.has(row.frame)) row.filter = 'cut';
+        msg.capture.speakerPartial = partial;
+        msg.capture.speakerFiltered = removed + partial;
+      }
+    }
+    function message(msg) {
       if (active !== session || session.cancelled) return;
-      let msg;
-      try { msg = JSON.parse(event.data); } catch { return; }
-      if (msg.type === 'ready') return;
+      if (msg.type === 'partial' || msg.type === 'final') {
+        if (msg.type === 'final') stable('');
+        if (session.skipEditedPartial) {
+          if (msg.type === 'final') session.skipEditedPartial = false;
+          return;
+        }
+        if (msg.type === 'partial' && stable(msg.text || '') === null) return;
+      }
+      if (session.phone) {
+        if (msg.type === 'reviewConnection') {
+          session.reviewOffline = !msg.connected;
+          if (session.started && !session.stopping) {
+            feedback(msg.connected ? '复核已恢复，继续听写中。' : msg.congested ?
+              '复核积压，手机继续听写，稍后自动重试。' : '复核连接已中断，手机继续听写。', false, true);
+          }
+          return;
+        }
+        if (msg.type === 'ready') {
+          session.started = true;
+          session.pauseRefine = true;
+          setStatus('recording');
+          const hint = session.reviewOffline ? '复核连接已中断，手机继续听写' :
+            msg.limited ? '手机省电听写中' : msg.degraded ? '仅手机实时识别中' :
+            session.share ? (session.provider ? '手机听写中，云端复核' : '手机听写中，配对电脑分段精修') : '手机本地听写中';
+          session.recordingHint = hint + (session.triggerMode === 'hold' ? ' · 松开结束' : ' · 再点结束');
+          feedback(session.recordingHint, false, true);
+          return;
+        }
+        if (msg.type === 'backlog') {
+          session.backlogged = true;
+          if (session.stopping) return armFinishTimeout(session, 45000);
+          return feedback(msg.loading ? '已开始录音，模型加载中，开头的语音会保留。' :
+            '正在补转前面的语音，录音仍在继续。', false, true);
+        }
+        if (msg.type === 'caughtUp') {
+          session.backlogged = false;
+          if (!session.stopping) feedback(session.reviewOffline ? '复核连接已中断，手机继续听写。' : session.recordingHint, false, true);
+          return;
+        }
+        if (msg.type === 'captureLimit') {
+          session.stopping = true;
+          setStatus('processing');
+          armFinishTimeout(session, 45000);
+          return feedback('手机识别积压，已停止录音，正在转写已录内容。', false, true);
+        }
+        if (msg.type === 'limited') return feedback('手机已降低识别负载，继续实时听写。', false, true);
+        if (msg.type === 'done') {
+          session.original = msg.original;
+          if (delivery !== 'whole') finishPhoneDraft(msg);
+          session.timing.capture = { ...msg.capture, limited: msg.limited, degraded: msg.degraded };
+          if (delivery === 'whole' && !session.manualEdited && session.bufferedFinals.length) {
+            enqueueInsert(session.bufferedFinals.join(''), 'commit');
+          }
+          const info = msg.capture?.bufferFull ? '手机处理较慢，录音已提前停止。请核对末尾，或改用「配对电脑」识别。' :
+            !msg.original ? '没有听清，请再说一次。' : session.manualEdited ? '已保留手动修改。' :
+            msg.capture?.speakerFiltered ? '已过滤疑似旁人语音 ' + msg.capture.speakerFiltered + ' 段，可恢复原文。' :
+            msg.capture?.review?.timeout ? '部分复核超时，未完成的片段已保留手机识别结果。' :
+            msg.capture?.review?.reconnects ? '复核已恢复，中断期间保留手机识别结果。' :
+            msg.degraded ? '部分精修不可用，已保留手机识别结果。' :
+            msg.capture?.speakerChanges > 0 ? '检测到可能的说话人变化，请核对文字后发送。' : '听写完成，可编辑后发送。';
+          return finishSession(session, { message: info, error: !msg.original,
+            outcome: msg.capture?.bufferFull ? 'limit' : !msg.original ? 'empty' : 'done' });
+        }
+      }
+      if (msg.type === 'ready') {
+        session.reconnecting = false;
+        session.pauseRefine = msg.pauseRefine === true;
+        if (Array.isArray(msg.terms)) session.terms?.extend?.(msg.terms);
+        session.punctuationMode = msg.punctuationMode || 'off';
+        if (session.started && !session.stopping) updateLiveHint(session);
+        return;
+      }
+      if (msg.type === 'revision') {
+        if (Number.isFinite(msg.elapsed)) session.timing.revision = msg.elapsed;
+        reviseUtterance(msg);
+        return;
+      }
+      if (msg.type === 'refining') {
+        const qwen = ['qwen3', 'qwen-gpu'].includes(msg.model);
+        armFinishTimeout(session, qwen ? 45000 : 15000);
+        feedback(qwen ? 'Qwen3-ASR 正在本机精修…' : msg.model === 'sensevoice' ? 'SenseVoice 正在本机精修…' : '正在等待云端复核…', false, true);
+        return;
+      }
+      if (msg.type === 'done') session.original = joinBufferedSegments([session.previousOriginal, msg.original]);
       const options = msg.paragraphBreak ? { paragraphBreak: true } : undefined;
       if (delivery === 'whole') {
         if (msg.type === 'partial') {
@@ -980,7 +1253,7 @@ export function installVoice(button, input, feedback, transcribe, {
           }
           finishSession(session, {
             message: session.insertedCount > 0 ? '整段语音已转写，可编辑后发送。' : '未检测到语音内容。',
-            error: session.insertedCount === 0
+            outcome: session.insertedCount ? 'done' : 'empty', error: session.insertedCount === 0
           });
         } else if (msg.type === 'error') {
           finishSession(session, { message: msg.error || '实时语音转写异常。', error: true });
@@ -994,14 +1267,48 @@ export function installVoice(button, input, feedback, transcribe, {
           cancelPausePolish(session);
         }
         enqueueInsert(msg.text || '', 'partial', options);
+        if (delivery === 'hybrid' && !session.pauseRefine && msg.text?.length >= 8 && canPreviewPolish() && !session.fullAudioPromise) {
+          schedulePausePolish(session);
+        }
       } else if (msg.type === 'final') {
         if (msg.text) session.insertedCount++;
         enqueueInsert(msg.text || '', 'commit', options);
-        if (msg.text && delivery === 'stream') schedulePausePolish(session);
+        if (msg.frame && session.spanStart != null && session.spanEnd != null) {
+          let repaired = false;
+          if (committed && !session.speakerFilter && !session.manualEdited && !composing) {
+            const draft = input.value.slice(session.spanStart, session.spanEnd);
+            const fixed = repairPauseText(draft, getDictationFormat());
+            if (draft.startsWith(committed) && draft !== fixed) {
+              // Change only the affected tail. Invalidate late recognition
+              // for the two joined pieces, leaving unrelated ranges active.
+              let offset = 0;
+              while (offset < draft.length && draft[offset] === fixed[offset]) offset++;
+              const start = session.spanStart + offset;
+              const patch = replaceInputSpan(start, session.spanEnd, draft.slice(offset), fixed.slice(offset));
+              if (patch?.changed) {
+                repaired = true;
+                session.spanEnd = patch.end;
+                liveInserter.setCaret(patch.end);
+                for (const [id, range] of ranges) if (range.end >= start) ranges.delete(id);
+              }
+            }
+          }
+          if (!repaired && session.pauseRefine && !session.manualEdited && !composing) {
+            const start = session.spanStart + committed.length;
+            const end = session.spanEnd;
+            if (end > start) ranges.set(msg.frame, { start, end, value: input.value.slice(start, end) });
+          }
+          committed = input.value.slice(session.spanStart, session.spanEnd);
+          original = joinBufferedSegments([original, msg.original || msg.text], msg.paragraphBreak);
+        }
+        if (!session.phone && msg.text && ((delivery === 'stream' && (!canAutoPolish() || canPreviewPolish())) ||
+          (delivery === 'hybrid' && !session.pauseRefine && canPreviewPolish() && !session.fullAudioPromise))) schedulePausePolish(session);
       } else if (msg.type === 'replace') {
+        ranges.clear();
         if (msg.text && !session.manualEdited && session.spanStart !== null && session.spanEnd !== null) {
           const curRaw = input.value.slice(session.spanStart, session.spanEnd);
-          const applied = replaceInputSpan(session.spanStart, session.spanEnd, curRaw, msg.text);
+          const revised = joinBufferedSegments([prefix, session.terms?.correct(msg.text) ?? msg.text]);
+          const applied = replaceInputSpan(session.spanStart, session.spanEnd, curRaw, revised);
           if (applied) {
             session.spanEnd = applied.end;
             liveInserter.setCaret(applied.end);
@@ -1011,29 +1318,66 @@ export function installVoice(button, input, feedback, transcribe, {
       } else if (msg.type === 'done') {
         finishSession(session, {
           message: session.insertedCount > 0
-            ? (session.serverReplaced ? '✨ 已完成整段标点重排与精修，可编辑后发送。' : '实时语音已结束，可编辑后发送。')
+            ? (msg.degraded ? '精修服务暂不可用，已保留本地结果。' :
+              msg.refined ? (msg.vendor ? '已完成云端复核。' : '已完成本地二次识别。') : msg.attempted ? '已保留流式草稿，本次未采用二次识别结果。'
+              : session.serverReplaced ? '已完成整段整理，可编辑后发送。' : '实时语音已结束，可编辑后发送。')
             : '未检测到语音内容。',
-          error: session.insertedCount === 0
+          outcome: session.insertedCount ? 'done' : 'empty', error: session.insertedCount === 0
         });
       } else if (msg.type === 'error') {
         finishSession(session, { message: msg.error || '实时语音转写异常。', error: true });
       }
-    });
-    ws.addEventListener('close', () => {
+    }
+    if (session.phone) {
+      const focus = getVoiceFocus();
+      const options = await phoneSpeech.prepare(session.timing, session.controller.signal);
+      session.timing.prepareMs = Math.round(performance.now() - session.timing.start);
+      session.lite = options.model === 'morai-lite';
+      session.speakerFilter = options.speakerCheck && options.speakerFilter;
       if (active !== session || session.cancelled) return;
-      finishSession(session, {
-        message: session.stopping
-          ? (session.insertedCount > 0 ? '实时语音已结束，可编辑后发送。' : '未检测到语音内容。')
-          : '实时语音连接已断开。',
-        error: !session.stopping
-      });
+      session.canRestore = raw => Boolean(speechTools?.review) && !input.disabled && !composing && input.value.length + raw.length <= 6000;
+      session.share = options.share;
+      session.provider = options.share && options.provider;
+      session.timing.engine = phoneModels[options.model] +
+        (options.share ? ' + ' + (options.provider || '配对电脑') : ' · 手机');
+      return listenOnPhone(window.__moraiAndroid, { ...options, focus }, session, getDictationFormat(), message);
+    }
+    const wsScheme = location.protocol === 'https:' ? 'wss://' : 'ws://';
+    const params = new URLSearchParams();
+    if (delivery !== 'stream') params.set('delivery', delivery);
+    if (delivery === 'hybrid' && getSpeechProvider()) {
+      session.provider = getSpeechProvider();
+      params.set('enhance', session.provider);
+    }
+    const context = session.terms?.context;
+    if (context) params.set('context', '1');
+    const url = wsScheme + location.host + '/api/transcribe/stream' + (params.size ? '?' + params : '');
+    const audioCtx = session.audioCtx;
+    if (!audioCtx) throw new Error('当前浏览器不支持 Web Audio 实时采集。');
+    let loaded = false;
+    const workletPromise = ensureWorkletLoaded(audioCtx).then(ok => (loaded = ok));
+    const capture = acquireMicStream(session, true);
+    session.transport = openVoiceStream(url, context, {
+      message,
+      allow: () => !session.provider || session.provider === getSpeechProvider(),
+      canRetry: () => !session.provider && active === session && !session.manualEdited && !composing && !input.disabled && !session.cancelled,
+      retry() {
+        ranges.clear();
+        stable('');
+        prefix = committed;
+        session.previousOriginal = original;
+        session.reconnecting = true;
+        cancelPausePolish(session);
+        clearTimeout(session.stopTimer);
+        if (session.tailDrained) armFinishTimeout(session, 12000);
+        feedback('正在重新连接，未确认的录音会自动补传…', false, true);
+      },
+      sentEnd: () => armFinishTimeout(session, prefix || session.reconnecting ? 12000 : 6000),
+      fail: reason => finishSession(session, { message: reason, error: true })
     });
-
-    // Capture audio immediately in parallel with WebSocket handshake so the first syllable is never clipped!
-    const [stream, workletReady] = await Promise.all([
-      acquireMicStream(session, true),
-      workletPromise
-    ]);
+    // Do not wait for a cold worklet download before connecting the mic.
+    const stream = await capture;
+    const workletReady = loaded || (!audioCtx.createScriptProcessor && await workletPromise);
     if (active !== session || session.cancelled) {
       stream.getTracks().forEach(track => track.stop());
       return;
@@ -1044,6 +1388,7 @@ export function installVoice(button, input, feedback, transcribe, {
     }
 
     if (audioCtx.state === 'suspended') await audioCtx.resume().catch(() => {});
+    if (active !== session || session.cancelled) return;
     const source = audioCtx.createMediaStreamSource(stream);
     const muteGain = audioCtx.createGain();
     muteGain.gain.value = 0;
@@ -1051,12 +1396,12 @@ export function installVoice(button, input, feedback, transcribe, {
     session.muteGain = muteGain;
 
     const sendPcm = arrayBuffer => {
-      if (active !== session || session.stopping || session.cancelled) return;
-      if (session.wsReadyDone && ws.readyState === WebSocket.OPEN) {
-        if (ws.bufferedAmount < 128 * 1024) ws.send(arrayBuffer);
-      } else if (session.pendingPcm.length < MAX_PENDING_PCM_CHUNKS) {
-        session.pendingPcm.push(arrayBuffer);
-      }
+      if (active !== session || (session.stopping && !session.drainingTail) || session.cancelled) return;
+      const samples = new Int16Array(arrayBuffer);
+      let energy = 0;
+      for (let i = 0; i < samples.length; i++) energy += samples[i] ** 2;
+      if (energy > samples.length * 400 ** 2) session.lastVoiceAt = performance.now();
+      session.transport.push(arrayBuffer);
     };
 
     let attachedWorklet = false;
@@ -1065,6 +1410,7 @@ export function installVoice(button, input, feedback, transcribe, {
         const worklet = new AudioWorkletNode(audioCtx, 'morai-pcm16-processor');
         worklet.port.onmessage = event => {
           if (event.data instanceof ArrayBuffer) sendPcm(event.data);
+          else if (event.data === 'flushed') session.onFlushed?.();
         };
         source.connect(worklet);
         worklet.connect(muteGain);
@@ -1088,70 +1434,50 @@ export function installVoice(button, input, feedback, transcribe, {
       session.processor = processor;
     }
 
-    // Audio is now capturing immediately — flip UI to active recording without waiting for WS!
     session.started = true;
     updateLiveHint(session);
+  }
+  function waitForTail(session, finish) {
+    session.stopping = true;
+    session.drainingTail = true;
+    clearInterval(session.vadTimer);
+    clearTimeout(session.fallbackTimer);
+    updateLiveHint(session);
+    const silence = performance.now() - (session.lastVoiceAt ?? -Infinity);
+    session.tailTimer = setTimeout(() => {
+      if (active === session && !session.cancelled) finish();
+    }, silence < 500 ? 300 : session.lastVoiceAt != null && silence > 750 ? 80 : 140);
+  }
 
-    const readyInfo = await wsReady;
-    if (active !== session || session.cancelled) return;
-    session.wsReadyDone = true;
-    session.punctuationMode = readyInfo?.punctuationMode || 'off';
-    flushPendingPcm();
-    if (session.stopping) {
-      try { ws.send(JSON.stringify({ type: 'end' })); } catch { /* ignore */ }
-    } else {
-      updateLiveHint(session);
-    }
+  function armFinishTimeout(session, delay) {
+    clearTimeout(session.stopTimer);
+    session.stopTimer = setTimeout(() => {
+      finishSession(session, {
+        outcome: 'timeout',
+        message: session.insertedCount ? '转写等待超时，已保留实时草稿。' : '未检测到语音内容。',
+        error: !session.insertedCount
+      });
+    }, delay);
   }
 
   function stopStreamingGracefully(session) {
     if (active !== session || session.stopping) return;
-    session.stopping = true;
-    stopParallelFullRecorder(session, { discard: false });
-    teardownAudio(session, { keepWarm: true });
-    updateLiveHint(session);
-    const sendEnd = () => {
-      if (active !== session || session.cancelled) return;
-      if (session.ws?.readyState === WebSocket.OPEN) {
-        try { session.ws.send(JSON.stringify({ type: 'end' })); } catch { /* ignore */ }
-        clearTimeout(session.stopTimer);
-        session.stopTimer = setTimeout(() => {
-          finishSession(session, {
-            message: session.insertedCount > 0 ? '实时语音已结束，可编辑后发送。' : '未检测到语音内容。',
-            error: session.insertedCount === 0
-          });
-        }, 2500);
-      } else {
-        finishSession(session, {
-          message: session.insertedCount > 0 ? '实时语音已结束，可编辑后发送。' : '未检测到语音内容。',
-          error: session.insertedCount === 0
-        });
-      }
-    };
-    if (session.wsReadyDone) {
-      sendEnd();
-    } else if (session.wsReady) {
-      // User spoke briefly and released while WS was finishing handshake — wait briefly so buffered PCM flushes!
-      session.stopTimer = setTimeout(() => {
-        finishSession(session, {
-          message: session.insertedCount > 0 ? '实时语音已结束，可编辑后发送。' : '未检测到语音内容。',
-          error: session.insertedCount === 0
-        });
-      }, 3500);
-      session.wsReady.then(() => {
-        if (active === session && !session.cancelled && session.stopping) {
-          clearTimeout(session.stopTimer);
-          session.stopTimer = setTimeout(() => {
-            finishSession(session, {
-              message: session.insertedCount > 0 ? '实时语音已结束，可编辑后发送。' : '未检测到语音内容。',
-              error: session.insertedCount === 0
-            });
-          }, 2500);
-        }
-      }).catch(() => {});
-    } else {
-      sendEnd();
-    }
+    waitForTail(session, () => {
+      stopParallelFullRecorder(session);
+      const complete = () => {
+        if (active !== session || session.cancelled || session.tailDrained) return;
+        session.drainingTail = false;
+        session.tailDrained = true;
+        teardownAudio(session, { keepWarm: true });
+        armFinishTimeout(session, 12000);
+        session.transport.end();
+      };
+      const port = session.worklet?.port;
+      if (!port?.postMessage) return complete();
+      session.onFlushed = complete;
+      session.flushTimer = setTimeout(complete, 350);
+      try { port.postMessage('flush'); } catch { complete(); }
+    });
   }
 
   // --- Mode 2: HTTP Cloud / Local Offline Segmented Fallback ---
@@ -1164,12 +1490,22 @@ export function installVoice(button, input, feedback, transcribe, {
         session.inFlight = true;
         updateLiveHint(session);
         try {
-          const { text } = await transcribe(item.blob, item.format, session.controller.signal, { live: item.live });
+          const { text, original } = await transcribe(item.blob, item.format, session.controller.signal, { live: item.live });
           if (active !== session || session.cancelled) return;
           if (text && text.trim()) {
+            const paragraphBreak = shouldStartNewParagraph(text, {
+              hasPrevious: session.insertedCount > 0 && !session.manualEdited,
+              pauseGapMs: item.pauseGapMs,
+              previousText: session.lastSegmentText,
+              autoFormat: getDictationFormat()?.autoFormat !== false
+            });
             session.insertedCount++;
-            enqueueInsert(text, 'append');
-            if (item.live && !session.stopping && session.deliveryMode === 'stream') schedulePausePolish(session);
+            session.lastSegmentText = text.replace(/[。！？]$/, '');
+            session.original = joinBufferedSegments([session.original, original || text], paragraphBreak);
+            enqueueInsert(text, 'append', { paragraphBreak });
+            if (item.live && !session.stopping && session.deliveryMode === 'stream' && (!canAutoPolish() || canPreviewPolish())) {
+              schedulePausePolish(session);
+            }
           }
         } catch (error) {
           if (active !== session || session.cancelled) return;
@@ -1187,10 +1523,10 @@ export function installVoice(button, input, feedback, transcribe, {
       session.draining = false;
     }
     if (active !== session || session.cancelled) return;
-    if (session.stopping && !session.pendingRecorders && !session.queue.length) {
+    if (session.stopping && !session.drainingTail && !session.pendingRecorders && !session.queue.length) {
       finishSession(session, {
         message: session.insertedCount > 0 ? '语音输入已结束，可编辑后发送。' : '未检测到语音内容，请靠近麦克风重试。',
-        error: session.insertedCount === 0
+        outcome: session.insertedCount ? 'done' : 'empty', error: session.insertedCount === 0
       });
     } else {
       updateLiveHint(session);
@@ -1227,12 +1563,12 @@ export function installVoice(button, input, feedback, transcribe, {
       const blob = new Blob(chunks);
       const format = (chunks[0]?.type || recorder.mimeType || session.mimeType || 'audio/webm').split(';', 1)[0];
       if (!meta.discard && blob.size > 0) {
-        session.queue.push({ blob, format, live: meta.live });
+        session.queue.push({ blob, format, live: meta.live, pauseGapMs: meta.pauseGapMs });
         void drainQueue(session);
       } else if (session.stopping && !session.pendingRecorders && !session.queue.length && !session.inFlight) {
         finishSession(session, {
           message: session.insertedCount > 0 ? '语音输入已结束，可编辑后发送。' : '未检测到语音内容，请靠近麦克风重试。',
-          error: session.insertedCount === 0
+          outcome: session.insertedCount ? 'done' : 'empty', error: session.insertedCount === 0
         });
       }
     };
@@ -1257,15 +1593,29 @@ export function installVoice(button, input, feedback, transcribe, {
   }
 
   function stopGracefully(session) {
+    session.timing.stopped = performance.now();
     if (session.dictation) {
       session.stopping = true;
       setStatus('processing');
-      void window.__moraiAndroid.stopDictation(false);
+      // A fresh native endpoint already includes half a second of silence.
+      // Keep the usual tail for ongoing speech, a backlog or an older bridge.
+      const quiet = session.phone && !session.backlogged && session.quietEndpointAt != null &&
+        performance.now() - session.quietEndpointAt < 240;
+      session.tailTimer = setTimeout(() => {
+        if (active !== session) return;
+        session.stopRequestedAt = performance.now();
+        void window.__moraiAndroid.stopDictation(false);
+      }, quiet ? 0 : 180);
+      if (session.phone) armFinishTimeout(session, session.backlogged ? 45000 : 16000);
       return;
     }
     if (session.streaming) return stopStreamingGracefully(session);
     if (active !== session || session.stopping) return;
-    session.stopping = true;
+    waitForTail(session, () => stopSegmentRecording(session));
+  }
+
+  function stopSegmentRecording(session) {
+    session.drainingTail = false;
     const hadSpeech = !session.vadEnabled || !session.vad?.seenSignal() || session.vad.hasSpeech();
     const current = session.recorder;
     session.recorder = undefined;
@@ -1284,7 +1634,7 @@ export function installVoice(button, input, feedback, transcribe, {
     if (!session.pendingRecorders && !session.queue.length && !session.inFlight) {
       finishSession(session, {
         message: session.insertedCount > 0 ? '语音输入已结束，可编辑后发送。' : '未检测到语音内容，请靠近麦克风重试。',
-        error: session.insertedCount === 0
+        outcome: session.insertedCount ? 'done' : 'empty', error: session.insertedCount === 0
       });
     } else {
       updateLiveHint(session);
@@ -1292,16 +1642,36 @@ export function installVoice(button, input, feedback, transcribe, {
   }
 
   async function startSession(mode) {
+    resetNumbers();
+    discardRevision();
+    const timing = { start: performance.now(), engine: '配对电脑' };
+    const terms = speechTools?.begin();
     if (useDictation()) {
       releaseWarmStream();
-      const session = { dictation: true, started: true, triggerMode: mode, queue: [], controller: new AbortController() };
+      const phone = Boolean(phoneSpeech && phoneSpeech.mode !== 'system');
+      timing.engine = phone ? '手机识别' : '系统听写';
+      const session = { terms, timing, phone, scope: localScope(), dictation: true, started: !phone, triggerMode: mode, queue: [],
+        deliveryMode: deliveryMode(), insertedCount: 0,
+        spanStart: null, spanEnd: null, controller: new AbortController() };
+      session.checkpoint = () => checkpoint(session);
+      liveInserter.reset();
       active = session;
-      setStatus('recording');
-      feedback('本机离线听写中…', false, true);
+      setStatus(phone ? 'opening' : 'recording');
+      feedback(phone ? '正在加载手机语音模型…' : '本机离线听写中…', false, true);
       try {
-        const text = await window.__moraiAndroid.dictate();
+        if (phone) return await startStreamingSession(session);
+        const text = await window.__moraiAndroid.dictate({
+          hotwords: terms?.words || [],
+          partial: deliveryMode() === 'whole' ? undefined : value => {
+            if (active === session && !session.manualEdited) enqueueInsert(value, 'partial');
+          }
+        });
         if (active !== session) return;
-        enqueueInsert(text);
+        if (session.manualEdited) return finishSession(session, { message: '已保留手动修改的听写内容。' });
+        // Keep native dictation entirely on-device, including text cleanup.
+        enqueueInsert(polishTranscript(text, getDictationFormat()) || text, 'commit');
+        session.original = text;
+        if (text) review(session, session.spanStart, session.spanEnd);
         finishSession(session, { clearFeedback: true });
       } catch (error) {
         finishSession(session, { error: true, message: error.message });
@@ -1323,6 +1693,7 @@ export function installVoice(button, input, feedback, transcribe, {
     }
 
     const session = {
+      terms, timing,
       controller: new AbortController(),
       queue: [],
       draining: false,
@@ -1395,6 +1766,7 @@ export function installVoice(button, input, feedback, transcribe, {
             const now = performance.now();
             analyser.getByteTimeDomainData(samples);
             const rms = computeRms(samples);
+            if (rms > 0.012) session.lastVoiceAt = now;
             if (!vad.seenSignal() && now - vadStartedAt > 2000 && rms < 0.0002) {
               clearInterval(session.vadTimer);
               session.vadTimer = undefined;
@@ -1407,6 +1779,11 @@ export function installVoice(button, input, feedback, transcribe, {
             }
             const action = vad.step(rms, now);
             const hasSpeechNow = vad.hasSpeech();
+            if (vad.isSpeaking()) {
+              const meta = session.recorder?.__moraiMeta;
+              if (meta) meta.pauseGapMs ??= now - (session.lastSpokenAt ?? now);
+              session.lastSpokenAt = now;
+            }
             if (hasSpeechNow !== lastHadSpeech) {
               lastHadSpeech = hasSpeechNow;
               updateLiveHint(session);
@@ -1426,7 +1803,7 @@ export function installVoice(button, input, feedback, transcribe, {
 
       session.started = true;
       startSegmentRecorder(session);
-      if (delivery === 'hybrid' && session.vadEnabled) {
+      if (delivery === 'hybrid' && session.vadEnabled && canCloudRefine()) {
         startParallelFullRecorder(session, stream);
       }
       if (!session.vadEnabled) {
@@ -1455,7 +1832,7 @@ export function installVoice(button, input, feedback, transcribe, {
     if (!active.started) {
       const quickTap = Date.now() - holdStartedAt < 220;
       cancel({ clearFeedback: !quickTap });
-      if (quickTap) feedback('当前为长按说话模式：请按住麦克风说话，松开结束。', false);
+      feedback(quickTap ? '当前为长按说话模式：请按住麦克风说话，松开结束。' : '麦克风尚未就绪，未开始录音。请等到显示录音中再说话。', !quickTap);
       return;
     }
     if (!active.stopping) stopGracefully(active);
@@ -1465,7 +1842,18 @@ export function installVoice(button, input, feedback, transcribe, {
     releaseHold(event.pointerId);
   }
 
+  // Warm up processing modules only. No microphone access until activation.
+  function prepareCapture() {
+    if (!active && canStream() && !useDictation()) {
+      const ctx = ensureSharedAudioContext();
+      void ensureWorkletLoaded(ctx);
+      void prepareVoiceFocus(ctx, getVoiceFocus());
+    }
+  }
+  button.addEventListener('pointerenter', prepareCapture);
+  button.addEventListener('focus', prepareCapture);
   button.addEventListener('pointerdown', event => {
+    prepareCapture();
     if (triggerMode() !== 'hold') return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     event.preventDefault();
@@ -1500,14 +1888,20 @@ export function installVoice(button, input, feedback, transcribe, {
     await startSession('toggle');
   });
 
-  window.addEventListener('pagehide', () => cancel({ releaseMic: true }));
+  window.addEventListener('pagehide', () => cancel({ releaseMic: true, interrupted: true }));
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) cancel({ releaseMic: true });
+    if (document.hidden) cancel({ releaseMic: true, interrupted: true });
+    else restoreDraft();
   });
 
   function syncTriggerMode() {
     if (!active) setStatus();
   }
   setStatus();
-  return { cancel, syncTriggerMode };
+  return {
+    cancel, syncTriggerMode, restoreDraft,
+    get localActive() {
+      return Boolean(active?.dictation && active.scope && active.scope === localScope());
+    }
+  };
 }

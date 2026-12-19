@@ -1,3 +1,4 @@
+import { installMcpConfiguration } from './configuration-mcp.js?v=1';
 import { installConfigurationTransfer } from './configuration-transfer.js?v=backup-download-1';
 import { dismissibleError, localizeError } from './error-text.js';
 import { icon } from './icons.js';
@@ -47,6 +48,15 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
   const speechLocalInstall = byId('config-speech-local-install');
   const speechLocalCancel = byId('config-speech-local-cancel');
   const speechLocalDelete = byId('config-speech-local-delete');
+  const speechPrivate = byId('config-speech-private');
+  const speechRefine = byId('config-speech-refine');
+  const speechVad = byId('config-speech-neural-vad');
+  const speechExtras = [
+    ['sensevoice', 'SenseVoice', 'refine'], ['qwen3', 'Qwen3-ASR', 'qwen3'], ['silero', 'Silero', 'silero']
+  ].map(([id, name, key]) => ({
+    id, name, install: byId('config-speech-' + key + '-install'), remove: byId('config-speech-' + key + '-delete')
+  }));
+  const speechNumbers = byId('config-speech-numbers');
   const speechAutoPunct = byId('config-speech-auto-punct');
   const speechAutoClean = byId('config-speech-auto-clean');
   const speechAutoTypos = byId('config-speech-auto-typos');
@@ -108,6 +118,8 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
   let speechPollTimer;
   let ttsPollTimer;
   let accountLoginPollTimer;
+  const poolPanels = [installPool('kimi', 'Kimi Code'), installPool('antigravity', 'Antigravity'),
+    installPool('codex', 'Codex')].filter(Boolean);
   let activeLoginAccountId = '';
   let previewAudio;
   let sequence = 0;
@@ -140,7 +152,8 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
     if (page.hidden || !configNav) return;
     const links = [...configNav.querySelectorAll('a[href^="#"]')].filter(link => !link.hidden);
     if (!links.length) return;
-    const threshold = (configSide?.getBoundingClientRect().height || 56) + 28;
+    // Only the compact navigation covers the top of the settings column.
+    const threshold = configNavToggle?.getClientRects().length ? configSide.getBoundingClientRect().bottom + 28 : 28;
     let currentId = links[0].getAttribute('href').slice(1);
     for (const link of links) {
       const id = link.getAttribute('href').slice(1);
@@ -195,7 +208,7 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
     login.hidden = false;
     if (configNavLogin) configNavLogin.hidden = false;
     for (const part of page.querySelectorAll('[data-admin]')) part.hidden = true;
-    setActiveNav('config-preferences');
+    setActiveNav(location.hash.slice(1));
     byId('config-machine').textContent = location.host;
     byId('config-cards').replaceChildren();
     byId('config-long-state').textContent = '';
@@ -214,10 +227,9 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
     activeLoginAccountId = '';
     if (byId('config-account-login-box')) byId('config-account-login-box').hidden = true;
     if (byId('config-accounts-list')) byId('config-accounts-list').replaceChildren();
+    for (const panel of poolPanels) panel.reset();
     if (byId('config-client-defaults-list')) byId('config-client-defaults-list').replaceChildren();
-    if (byId('config-mcp-list')) byId('config-mcp-list').replaceChildren();
-    if (byId('config-mcp-clients')) byId('config-mcp-clients').replaceChildren();
-    if (byId('config-mcp-form')) byId('config-mcp-form').hidden = true;
+    mcp.reset();
     if (previewAudio) { try { previewAudio.pause(); } catch { /* ignore */ } previewAudio = undefined; }
     speechForm?.reset();
     ttsForm?.reset();
@@ -240,6 +252,18 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
     login.hidden = true;
     if (configNavLogin) configNavLogin.hidden = true;
     for (const part of page.querySelectorAll('[data-admin]')) part.hidden = false;
+    const enabled = id => !Array.isArray(result.allowedEngines) || result.allowedEngines.includes(id);
+    mcpClientsOrder = mcpClients.filter(meta => enabled(meta.id));
+    for (const { id } of mcpClients) byId('config-mcp-client-' + id).closest('label').hidden = !enabled(id);
+    for (const section of ['config-accounts', 'config-mcp', 'config-client-defaults']) {
+      byId(section).hidden = !mcpClientsOrder.length;
+      const link = page.querySelector('a[href="#' + section + '"]');
+      if (link) link.hidden = !mcpClientsOrder.length;
+    }
+    const accountClient = byId('config-account-client');
+    for (const option of accountClient.options) option.hidden = option.disabled = !enabled(option.value);
+    if (!enabled(accountClient.value)) accountClient.value = mcpClientsOrder[0]?.id || '';
+    syncAccountClientFields();
     transfer.refreshTargets();
     syncActiveNavFromScroll();
     byId('config-machine').textContent = result.machine;
@@ -265,12 +289,12 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
     displayPairing(result.longPairing);
     displayRelay(result.relay);
     displayClientDefaults(result.clientDefaults);
-    displayMcp(result.mcp);
+    mcp.display(result.mcp, mcpClientsOrder);
     displayNotifications(result.notifications);
     displaySpeech(result.speech);
     displayTts(result.tts);
     displayTranslation(result.translation);
-    displayAccounts(result.accounts);
+    displayAccounts(result.accounts, result.pools ?? { codex: result.codexPool });
     if (Array.isArray(result.agents)) onAgentsChanged?.(result.agents);
   }
 
@@ -442,11 +466,86 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
     }
   }
 
+  const vendorNames = { aliyun: '阿里云', doubao: '豆包', tencent: '腾讯混元' };
+  const vendorFields = byId('config-speech-vendors');
+  function renderVendorKeys(configured) {
+    const keys = byId('config-speech-vendor-keys');
+    keys.replaceChildren();
+    for (const field of vendorFields.querySelectorAll('[data-field]')) {
+      field.value = '';
+      field.placeholder = configured.includes(field.closest('fieldset').dataset.vendor) ? '已保存，留空保留' : '未设置';
+    }
+    for (const id of configured) {
+      const label = document.createElement('label'), box = document.createElement('input');
+      label.className = 'config-speech-toggle';
+      box.type = 'checkbox';
+      box.dataset.removeVendor = id;
+      label.append(box, '删除已保存的' + vendorNames[id] + '复核凭据');
+      keys.append(label);
+    }
+    keys.hidden = !keys.childElementCount;
+  }
+  function vendorPayload() {
+    const result = {};
+    for (const field of vendorFields.querySelectorAll('fieldset:not([hidden]) [data-field]')) {
+      const id = field.closest('fieldset').dataset.vendor;
+      (result[id] ??= {})[field.dataset.field] = field.value.trim();
+    }
+    for (const box of byId('config-speech-vendor-keys').querySelectorAll('input:checked')) {
+      result[box.dataset.removeVendor] = { clear: true };
+    }
+    return result;
+  }
+
   function syncSpeechModePanels() {
     if (!speechMode) return;
     const modeValue = speechMode.value;
     if (speechLocalBox) speechLocalBox.hidden = !['local-stream', 'disabled'].includes(modeValue);
-    if (speechCloudBox) speechCloudBox.hidden = modeValue !== 'cloud';
+    const local = ['local-stream', 'windows-offline'].includes(modeValue);
+    const lite = modeValue === 'local-stream' && speechLocalModel?.value === 'morai-lite';
+    speechPrivate.disabled = speechRefine.disabled = speechVad.disabled = lite;
+    if (speechPolishEnabled) speechPolishEnabled.disabled = lite;
+    if (lite) {
+      speechPrivate.checked = true;
+      speechRefine.value = 'off';
+      speechVad.checked = false;
+      if (speechPolishEnabled) speechPolishEnabled.checked = false;
+      syncPolishPanel();
+    }
+    const offline = local && speechPrivate.checked;
+    byId('config-speech-privacy').hidden = !local;
+    const cloudChoice = speechRefine.querySelector('option[value="cloud"]');
+    const senseChoice = speechRefine.querySelector('option[value="sensevoice"]');
+    cloudChoice.disabled = offline;
+    senseChoice.disabled = modeValue !== 'local-stream';
+    speechRefine.querySelector('option[value="qwen3"]').disabled = modeValue !== 'local-stream';
+    speechRefine.querySelector('option[value="qwen-gpu"]').disabled = modeValue !== 'local-stream';
+    for (const option of speechRefine.options) {
+      if (vendorNames[option.value]) option.disabled = offline || modeValue !== 'local-stream';
+    }
+    if (speechRefine.selectedOptions[0]?.disabled) speechRefine.value = 'off';
+    byId('config-speech-gpu').hidden = speechRefine.value !== 'qwen-gpu';
+    byId('config-speech-refiner').hidden = modeValue !== 'local-stream';
+    const vendor = vendorNames[speechRefine.value];
+    vendorFields.hidden = !vendor;
+    for (const panel of vendorFields.querySelectorAll('fieldset')) panel.hidden = panel.dataset.vendor !== speechRefine.value;
+    const cloudRefine = local && speechRefine.value === 'cloud';
+    if (speechCloudBox) speechCloudBox.hidden = modeValue !== 'cloud' && !cloudRefine;
+    byId('config-speech-policy').textContent = lite
+      ? 'MORAI Lite 仅使用本机小模型、内置纠错和规则标点。英文术语与数字需要核对。'
+      : offline
+      ? '不会调用第三方语音或文字纠错服务。可使用本机 Ollama。'
+      : vendor ? '选择「预览精修」会实时将音频发送给' + vendor + '，可能产生费用。项目热词不会发送给该服务。安卓高精度仍仅用配对电脑复核。'
+      : cloudRefine ? '选择「预览精修」时会上传完整录音，可能产生费用。'
+        : '录音保留在本地。启用下方 AI 纠错后，仅发送文字。';
+    for (const button of speechPolishPresetsBox?.querySelectorAll('button') || []) {
+      button.disabled = lite || offline && !localPolishUrl(button.dataset.url);
+    }
+  }
+
+  function localPolishUrl(value) {
+    try { return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(value).hostname); }
+    catch { return false; }
   }
 
   function formatMegabytes(bytes) {
@@ -456,10 +555,21 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
   function renderLocalSpeechDetails(speech) {
     const local = speech?.local;
     if (!local || !speechLocalModel) return;
+    const gpu = local.gpu;
+    byId('config-speech-gpu').textContent = (gpu?.state === 'ready' ? 'GPU 就绪 · ' + gpu.device :
+      gpu?.state === 'warming' ? '正在预热 GPU 模型。' : gpu?.state === 'fallback' ? 'CUDA 启动失败。' :
+        gpu?.installed ? 'GPU 模型已安装，启用后自动检测 CUDA。' : '请在电脑运行 scripts/setup-speech-gpu.ps1 安装独立推理环境和模型。') +
+      (gpu?.cpu ? ' 预热或不可用时使用本机 0.6B。' : ' 建议下载 0.6B 作为后备，否则仅保留实时识别结果。');
     const models = local.models ?? [];
     const selectedId = speechLocalModel.value || speech.localModel || local.activeModelId;
     const chosen = models.find(item => item.id === selectedId) || models[0];
     const installing = local.installing;
+    for (const { id, install, remove } of speechExtras) {
+      const installed = local.installedExtras?.includes(id) ?? (id === 'sensevoice' && local.refineInstalled);
+      install.disabled = remove.disabled = Boolean(installing);
+      install.hidden = installed;
+      remove.hidden = !installed;
+    }
     const installingAsr = installing?.kind === 'asr';
     const installingPunct = installing?.kind === 'punctuation';
     if (speechLocalDesc && chosen) {
@@ -491,7 +601,11 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
       }
     }
     if (speechPunctInstall && punct) {
-      speechPunctInstall.hidden = punct.installed && !installingPunct;
+      speechPunctInstall.hidden = chosen?.id === 'morai-lite' || punct.installed && !installingPunct;
+      if (chosen?.id === 'morai-lite' && speechPunctState) {
+        speechPunctState.textContent = 'Lite 使用内置规则标点';
+        speechPunctState.dataset.active = 'true';
+      }
       speechPunctInstall.disabled = Boolean(installing);
       speechPunctInstall.textContent = installingPunct ? '标点模型下载中…' : `一键下载标点模型（${punct.sizeLabel}）`;
     }
@@ -511,7 +625,8 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
     }
     if (speechLocalInstall) {
       speechLocalInstall.disabled = Boolean(installing);
-      speechLocalInstall.textContent = installingAsr ? '正在部署中…' : (chosen?.installed ? '立即启用此模型' : '一键下载并启用');
+      speechLocalInstall.textContent = installingAsr ? '正在部署中…' : chosen?.installed ? '立即启用此模型'
+        : chosen?.id === 'morai-lite' ? '从本机导入并启用' : '一键下载并启用';
     }
     if (speechLocalCancel) speechLocalCancel.hidden = !installing;
     if (speechLocalDelete) speechLocalDelete.hidden = Boolean(installing) || !chosen?.installed;
@@ -522,7 +637,8 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
 
   function scheduleLocalSpeechPoll(request) {
     clearTimeout(speechPollTimer);
-    if (!view?.speech?.local?.installing || !current(request)) return;
+    const local = view?.speech?.local;
+    if ((!local?.installing && local?.gpu?.state !== 'warming') || !current(request)) return;
     speechPollTimer = setTimeout(async () => {
       if (!current(request)) return;
       try {
@@ -532,7 +648,9 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
         view.speech = next.speech;
         displaySpeech(next.speech, { preserveInputs: true });
         if (prevKind && !next.speech?.local?.installing && !next.speech?.local?.error) {
-          byId('config-speech-status').textContent = prevKind === 'punctuation'
+          byId('config-speech-status').textContent = prevKind === 'refine'
+            ? '本地模型已下载并校验。选择对应选项并保存后生效。'
+            : prevKind === 'punctuation'
             ? '自动标点模型（CT-Transformer）部署完成，下次点击麦克风即自动实时打标点与排版！'
             : '本地开源流式模型部署完成并已自动启用，现在可以回会话直接体验实时逐字语音！';
         }
@@ -551,6 +669,12 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
       clearStoredPolishKey = false;
       speechMode.value = speech.mode || (speech.enabled ? 'cloud' : hasWindowsOffline ? 'windows-offline' : 'disabled');
       if (speechMode.value === 'windows-offline' && !hasWindowsOffline) speechMode.value = 'disabled';
+      speechPrivate.checked = speech.localOnly !== false;
+      speechRefine.value = speech.refineMode || 'off';
+      renderVendorKeys(speech.configuredVendors || []);
+      speechVad.checked = Boolean(speech.neuralVad);
+      byId('speech-dictionary').dispatchEvent(new Event('refresh'));
+      speechNumbers.checked = speech.normalizeNumbers !== false;
       if (speechAutoPunct) speechAutoPunct.checked = speech.autoPunctuation !== false;
       if (speechAutoClean) speechAutoClean.checked = speech.autoCleanSpeech !== false;
       if (speechAutoTypos) speechAutoTypos.checked = speech.autoFixTypos !== false;
@@ -585,7 +709,7 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
     const badge = byId('config-speech-badge');
     if (badge) {
       if (speech.mode === 'local-stream' && speech.local?.ready) {
-        badge.textContent = '本地流式已启用';
+        badge.textContent = vendorNames[speech.refineMode] ? '本地流式 + ' + vendorNames[speech.refineMode] + '复核' : '本地流式已启用';
         badge.dataset.active = 'true';
       } else if (speech.mode === 'cloud') {
         badge.textContent = '云端 API 已启用';
@@ -618,7 +742,7 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
         button.dataset.url = preset.baseUrl;
         button.dataset.model = preset.model;
         button.addEventListener('click', () => {
-          speechMode.value = 'cloud';
+          if (speechRefine.value !== 'cloud') speechMode.value = 'cloud';
           syncSpeechModePanels();
           speechUrl.value = preset.baseUrl;
           speechModel.value = preset.model;
@@ -648,7 +772,8 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
         syncPolishPresets();
       }
     }
-    if (speech.local?.installing) scheduleLocalSpeechPoll(request);
+    syncSpeechModePanels();
+    if (speech.local?.installing || speech.local?.gpu?.state === 'warming') scheduleLocalSpeechPoll(request);
   }
 
   const deviceKey = byId('device-voice-key');
@@ -1043,7 +1168,16 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
   });
   codeEditor.addEventListener('toggle', () => { if (!codeEditor.open) newCode.value = ''; });
   function speechPayload() {
+    const localOnly = ['local-stream', 'windows-offline'].includes(speechMode.value) && speechPrivate.checked;
+    if (localOnly && speechPolishEnabled.checked && !localPolishUrl(speechPolishUrl.value)) {
+      throw new Error('纯本地模式请关闭 AI 纠错或选择本机 Ollama。如需云端文字纠错，请先取消勾选纯本地。');
+    }
     return {
+      localOnly,
+      refineMode: speechRefine.value,
+      vendorKeys: vendorPayload(),
+      neuralVad: speechVad.checked,
+      normalizeNumbers: speechNumbers.checked,
       revision: view?.speech?.revision,
       mode: speechMode.value,
       localModel: speechLocalModel?.value || view?.speech?.localModel,
@@ -1066,8 +1200,46 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
       prompt: speechPrompt.value.trim()
     };
   }
-  speechMode?.addEventListener('change', syncSpeechModePanels);
-  speechLocalModel?.addEventListener('change', () => { if (view?.speech) renderLocalSpeechDetails(view.speech); });
+  speechMode?.addEventListener('change', () => {
+    if (speechMode.value !== 'cloud') {
+      speechPrivate.checked = true;
+      if (!localPolishUrl(speechPolishUrl.value)) speechPolishEnabled.checked = false;
+      syncPolishPanel();
+    }
+    syncSpeechModePanels();
+  });
+  speechPrivate.addEventListener('change', () => {
+    if (speechPrivate.checked && !localPolishUrl(speechPolishUrl.value)) speechPolishEnabled.checked = false;
+    syncPolishPanel();
+    syncSpeechModePanels();
+  });
+  speechRefine.addEventListener('change', syncSpeechModePanels);
+  async function changeRefiner(extra, remove) {
+    const { id, name } = extra;
+    if (!view || (remove && !window.confirm('删除 ' + name + ' 并停用该模型？'))) return;
+    const request = sequence;
+    const button = remove ? extra.remove : extra.install;
+    button.disabled = true;
+    try {
+      const next = await api('/api/configuration/speech/local/refine-' + (remove ? 'delete' : 'install'), { modelId: id });
+      if (!current(request)) return;
+      view.speech = next.speech;
+      if (remove && speechRefine.value === id) speechRefine.value = 'off';
+      if (remove && id === 'silero') speechVad.checked = false;
+      displaySpeech(next.speech, { preserveInputs: true });
+      byId('config-speech-status').textContent = remove ? '已删除 ' + name + '。' : '正在下载并校验 ' + name + '…';
+    } catch (error) {
+      if (current(request)) report('config-speech-status', error);
+    } finally { if (current(request) && !view?.speech?.local?.installing) button.disabled = false; }
+  }
+  for (const extra of speechExtras) {
+    extra.install.addEventListener('click', () => changeRefiner(extra, false));
+    extra.remove.addEventListener('click', () => changeRefiner(extra, true));
+  }
+  speechLocalModel?.addEventListener('change', () => {
+    syncSpeechModePanels();
+    if (view?.speech) renderLocalSpeechDetails(view.speech);
+  });
   speechLocalInstall?.addEventListener('click', async () => {
     if (!view) return;
     const modelId = speechLocalModel.value;
@@ -1087,7 +1259,8 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
         displaySpeech(next.speech);
         byId('config-speech-status').textContent = `已启用本地开源流式语音（${chosen.name}）。`;
       } else {
-        byId('config-speech-status').textContent = '正在启动一键下载并部署，请保持电脑联网…';
+        byId('config-speech-status').textContent = modelId === 'morai-lite'
+            ? '正在校验本机模型包…' : '正在启动一键下载并部署，请保持电脑联网…';
         const next = await api('/api/configuration/speech/local/install', {
           modelId,
           autoEnable: true,
@@ -1201,8 +1374,9 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
       if (!current(request)) return;
       view.speech = next.speech;
       displaySpeech(next.speech);
-      byId('config-speech-status').textContent = next.speech.mode === 'local-stream'
-        ? '已切换为本地开源流式语音（实时逐字上屏）。'
+      byId('config-speech-status').textContent = vendorNames[next.speech.refineMode]
+        ? '已保存。在「预览精修」模式下，录音将发送至' + vendorNames[next.speech.refineMode] + '复核。'
+        : next.speech.mode === 'local-stream' ? '已切换为本地开源流式语音（实时逐字上屏）。'
         : next.speech.mode === 'cloud' ? '云端语音转写配置已保存并生效。'
           : next.speech.mode === 'windows-offline' ? '已切换为本机 Windows 离线语音。' : '已停用语音转写。';
     } catch (error) {
@@ -1491,11 +1665,127 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
     }, 1500);
   }
 
-  function displayAccounts(accounts) {
+  function installPool(client, title) {
+    const template = byId('config-codex-pool');
+    if (!template) return;
+    const poolForm = client === 'codex' ? template : template.cloneNode(true);
+    const prefix = client === 'codex' ? '' : client + '-';
+    if (prefix) {
+      poolForm.id = 'config-' + client + '-pool';
+      for (const node of poolForm.querySelectorAll('[id]')) node.id = prefix + node.id;
+      poolForm.querySelector('label').lastChild.textContent = title + ' 多账号聚合';
+      const hints = poolForm.querySelectorAll('.config-hint');
+      hints[0].textContent = '单独增加「' + title + ' · 聚合」入口，原账号仍可独立使用。关闭后保留聚合会话。';
+      hints[1].textContent = '按顺序选择至少两个' + (client === 'kimi' ? '已登录账号。' : '已连接的隔离桌面。') +
+        '额度耗尽后，备用账号将在新会话中接收已保存的对话和工具记录。原生进程、审批和附件不会迁移。';
+      template.parentNode.insertBefore(poolForm, byId('config-accounts-list'));
+    }
+    const field = name => byId(prefix + name);
+    const poolEnabled = field('pool-enabled');
+    let poolIds = [];
+    function renderPool() {
+      if (!poolForm || !view?.pools?.[client]) return;
+      const pool = view.pools[client];
+      const accounts = view.accounts.filter(a => a.client === client);
+      const selected = poolIds.map(id => accounts.find(a => a.id === id)).filter(Boolean);
+      const label = field('pool-state');
+      label.textContent = pool.enabled ? '已开启 · ' + pool.memberIds.length + ' 个账号' : '未开启';
+      label.dataset.ready = String(pool.enabled);
+      field('pool-options').hidden = !poolEnabled.checked;
+      const list = field('pool-members');
+      list.replaceChildren();
+      for (const account of [...selected, ...accounts.filter(a => !poolIds.includes(a.id))]) {
+        const row = element('div', '', 'pool-member');
+        const index = poolIds.indexOf(account.id);
+        const check = element('label', '', 'config-check');
+        const box = element('input');
+        box.type = 'checkbox';
+        box.value = account.id;
+        box.checked = index >= 0;
+        box.disabled = index < 0 && !account.auth?.loggedIn;
+        box.addEventListener('change', () => {
+          poolIds = box.checked ? [...poolIds, account.id] : poolIds.filter(id => id !== account.id);
+          renderPool();
+        });
+        const name = element('span', account.label);
+        const info = pool.members.find(m => m.id === account.id);
+        const detail = !account.auth?.loggedIn ? '请先登录' : info?.blockedUntil > Date.now()
+          ? '额度已用完，稍后重试' : index < 0 ? '未加入' : index === 0 ? '首选' : '备用 ' + index;
+        name.append(element('small', detail));
+        check.append(box, name);
+        row.append(check);
+        if (index >= 0) for (const [delta, text] of [[-1, '上移'], [1, '下移']]) {
+          const move = element('button', text, 'action-button');
+          move.type = 'button';
+          move.setAttribute('aria-label', text + account.label);
+          const target = index + delta;
+          move.disabled = target < 0 || target >= poolIds.length;
+          move.addEventListener('click', () => {
+            [poolIds[index], poolIds[target]] = [poolIds[target], poolIds[index]];
+            renderPool();
+          });
+          row.append(move);
+        }
+        list.append(row);
+      }
+      field('pool-status').textContent = poolEnabled.checked && selected.length < 2
+        ? '还需选择 ' + (2 - selected.length) + ' 个账号' : '';
+      field('pool-save').disabled = poolEnabled.checked
+        ? selected.length < 2 || selected.some(a => !a.auth?.loggedIn) : !pool.enabled;
+    }
+
+    poolEnabled?.addEventListener('change', renderPool);
+    poolForm?.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (!view?.pools?.[client]) return;
+      const request = sequence;
+      const enabled = poolEnabled.checked;
+      field('pool-save').disabled = true;
+      try {
+        const result = await api('/api/configuration/' + client + '-pool', {
+          enabled, memberIds: enabled ? poolIds : [], revision: view.pools[client].revision
+        });
+        if (!current(request)) return;
+        displayAccounts(result.accounts, { [client]: result.pools[client] });
+        onAgentsChanged?.(result.agents, enabled ? client + '-pool' : undefined);
+        field('pool-status').textContent = enabled ? '已保存，可在本机客户端列表选择「' + title + ' · 聚合」。' : '已关闭，聚合会话已保留。';
+      } catch (error) {
+        if (current(request)) {
+          renderPool();
+          report(field('pool-status').id, error);
+        }
+      }
+    });
+
+    return {
+      reset() {
+        poolIds = [];
+        field('pool-members').replaceChildren();
+        poolForm.hidden = true;
+      },
+      update(rows, pool) {
+        if (pool) {
+          view.pools[client] = pool;
+          poolEnabled.checked = pool.enabled;
+          poolIds = [...pool.memberIds];
+        }
+        poolIds = poolIds.filter(id => rows.some(a => a.id === id));
+        poolForm.hidden = !view.pools[client] || !rows.some(a => a.client === client);
+        if (!poolForm.hidden) renderPool();
+      }, client
+    };
+  }
+
+  function displayAccounts(accounts, pools) {
     const list = byId('config-accounts-list');
     if (!list) return;
     list.replaceChildren();
     const rows = Array.isArray(accounts) ? accounts : [];
+    if (view) {
+      view.accounts = rows;
+      view.pools ??= {};
+      for (const panel of poolPanels) panel.update(rows, pools?.[panel.client]);
+    }
     const grouped = new Map([['codex', []], ['kimi', []], ['antigravity', []]]);
     for (const acc of rows) {
       if (!grouped.has(acc.client)) grouped.set(acc.client, []);
@@ -1670,7 +1960,7 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
     try {
       const res = await api('/api/configuration/accounts');
       if (!current(request)) return;
-      displayAccounts(res.accounts);
+      displayAccounts(res.accounts, res.pools ?? { codex: res.codexPool });
       if (Array.isArray(res.agents)) onAgentsChanged?.(res.agents);
       byId('config-accounts-status').textContent = '账号状态已刷新。';
     } catch (error) {
@@ -1712,7 +2002,7 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
       return;
     }
     const efforts = data.efforts ?? [{ id: '', label: '跟随客户端默认' }];
-    list.replaceChildren(...clientDefaultMeta.map(meta => {
+    list.replaceChildren(...clientDefaultMeta.filter(meta => !Array.isArray(view?.allowedEngines) || view.allowedEngines.includes(meta.id)).map(meta => {
       const entry = data.clients[meta.id] || { permissionMode: '', model: '', effort: '', permissionModes: [], models: [] };
       const card = element('section', '', 'client-default-card');
       card.dataset.client = meta.id;
@@ -1868,278 +2158,13 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
     }
   });
 
-  const mcpClientsOrder = [
+  const mcpClients = [
     { id: 'codex', label: 'Codex' },
     { id: 'antigravity', label: 'Antigravity' },
     { id: 'kimi', label: 'Kimi Code' }
   ];
-  let latestMcp = null;
-  let mcpSecretPlaceholders = { env: new Map(), headers: new Map() };
-
-  function syncMcpTransportFields() {
-    const transport = byId('config-mcp-transport')?.value || 'stdio';
-    const isStdio = transport === 'stdio';
-    if (byId('config-mcp-stdio-fields')) byId('config-mcp-stdio-fields').hidden = !isStdio;
-    if (byId('config-mcp-remote-fields')) byId('config-mcp-remote-fields').hidden = isStdio;
-  }
-  byId('config-mcp-transport')?.addEventListener('change', syncMcpTransportFields);
-
-  function openMcpEditor(server = null) {
-    const form = byId('config-mcp-form');
-    if (!form) return;
-    form.hidden = false;
-    mcpSecretPlaceholders = { env: new Map(), headers: new Map() };
-    byId('config-mcp-form-title').textContent = server ? `编辑 MCP · ${server.name}` : '新增 MCP 服务器';
-    byId('config-mcp-original-name').value = server?.name || '';
-    byId('config-mcp-name').value = server?.name || '';
-    byId('config-mcp-transport').value = server?.transport || 'stdio';
-    byId('config-mcp-command').value = server?.command || '';
-    byId('config-mcp-args').value = Array.isArray(server?.args) ? server.args.join('\n') : '';
-    byId('config-mcp-url').value = server?.url || '';
-    byId('config-mcp-startup-timeout').value = server?.startupTimeoutSec || '';
-    byId('config-mcp-tool-timeout').value = server?.toolTimeoutSec || '';
-
-    const envLines = [];
-    for (const item of server?.env || []) {
-      const displayVal = item.sensitive ? `（保留原值 ${item.masked}）` : item.masked;
-      if (item.sensitive) mcpSecretPlaceholders.env.set(item.key, displayVal);
-      envLines.push(`${item.key}=${displayVal}`);
-    }
-    byId('config-mcp-env').value = envLines.join('\n');
-
-    const headerLines = [];
-    for (const item of server?.headers || []) {
-      const displayVal = `（保留原值 ${item.masked}）`;
-      mcpSecretPlaceholders.headers.set(item.key, displayVal);
-      headerLines.push(`${item.key}: ${displayVal}`);
-    }
-    byId('config-mcp-headers').value = headerLines.join('\n');
-
-    for (const meta of mcpClientsOrder) {
-      const cb = byId(`config-mcp-client-${meta.id}`);
-      if (!cb) continue;
-      cb.checked = server ? Boolean(server.clients?.[meta.id]?.installed) : true;
-    }
-    syncMcpTransportFields();
-    form.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    byId('config-mcp-name')?.focus();
-  }
-
-  function parseKeyValueLines(raw, separator, secretMap) {
-    const result = {};
-    for (const line of String(raw || '').split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith('#')) continue;
-      const idx = trimmed.indexOf(separator);
-      if (idx <= 0) continue;
-      const key = trimmed.slice(0, idx).trim();
-      const val = trimmed.slice(idx + 1).trim();
-      if (!key) continue;
-      if (secretMap.has(key) && (val === secretMap.get(key) || val.startsWith('（保留原值'))) {
-        result[key] = '__MORAI_KEEP__';
-      } else {
-        result[key] = val;
-      }
-    }
-    return result;
-  }
-
-  function displayMcp(data) {
-    latestMcp = data || null;
-    const strip = byId('config-mcp-clients');
-    const list = byId('config-mcp-list');
-    if (strip) {
-      strip.replaceChildren();
-      for (const meta of mcpClientsOrder) {
-        const info = data?.clients?.[meta.id];
-        const pill = element('div', '', 'mcp-client-pill');
-        pill.dataset.exists = String(Boolean(info?.exists));
-        const head = element('strong', `${meta.label} · ${info?.count ?? 0} 个`);
-        const sub = element('small', info?.secondaryCount ? `含 ${info.secondaryCount} 个副账号同步` : (info?.exists ? '配置已就绪' : '尚未创建配置'));
-        if (info?.path) pill.title = info.path;
-        pill.append(head, sub);
-        strip.append(pill);
-      }
-    }
-    if (!list) return;
-    list.replaceChildren();
-    const servers = data?.servers || [];
-    if (!servers.length) {
-      list.append(element('p', '当前尚未在 Codex、Antigravity 或 Kimi Code 中配置任何 MCP 服务器，点击右上角「新增 MCP」即可统一添加。', 'config-hint'));
-      return;
-    }
-    for (const server of servers) {
-      const card = element('section', '', 'mcp-card');
-      const top = element('div', '', 'mcp-card-head');
-      const titleWrap = element('div', '', 'mcp-card-title');
-      const transportLabel = server.transport === 'stdio' ? 'stdio' : server.transport === 'sse' ? 'SSE' : 'HTTP';
-      titleWrap.append(
-        element('strong', server.name),
-        element('span', transportLabel, 'mcp-transport-badge')
-      );
-      const endpointText = server.transport === 'stdio'
-        ? [server.command, ...(server.args || [])].filter(Boolean).join(' ')
-        : server.url;
-      if (endpointText) {
-        const ep = element('code', endpointText, 'mcp-endpoint');
-        ep.title = endpointText;
-        titleWrap.append(ep);
-      }
-      const actions = element('div', '', 'mcp-card-actions');
-      const missingClients = mcpClientsOrder.filter(m => !server.clients?.[m.id]?.installed);
-      if (missingClients.length) {
-        const syncBtn = element('button', '同步三端', 'action-button');
-        syncBtn.type = 'button';
-        syncBtn.addEventListener('click', async () => {
-          const request = sequence;
-          syncBtn.disabled = true;
-          byId('config-mcp-status').textContent = `正在将「${server.name}」同步到全部客户端…`;
-          try {
-            const res = await api('/api/configuration/mcp/sync', { name: server.name });
-            if (!current(request)) return;
-            displayMcp(res.mcp);
-            byId('config-mcp-status').textContent = `已将「${server.name}」同步到 Codex、Antigravity 与 Kimi Code。`;
-          } catch (error) {
-            if (current(request)) report('config-mcp-status', error);
-          } finally { syncBtn.disabled = false; }
-        });
-        actions.append(syncBtn);
-      }
-      const editBtn = element('button', '编辑', 'action-button');
-      editBtn.type = 'button';
-      editBtn.addEventListener('click', () => openMcpEditor(server));
-      const delBtn = element('button', '删除', 'action-button danger');
-      delBtn.type = 'button';
-      delBtn.addEventListener('click', async () => {
-        if (!window.confirm(`确定从全部客户端中删除 MCP「${server.name}」吗？`)) return;
-        const request = sequence;
-        delBtn.disabled = true;
-        byId('config-mcp-status').textContent = `正在删除「${server.name}」…`;
-        try {
-          const res = await api('/api/configuration/mcp/delete', { name: server.name });
-          if (!current(request)) return;
-          displayMcp(res.mcp);
-          byId('config-mcp-status').textContent = `已从全部客户端移除 MCP「${server.name}」。`;
-        } catch (error) {
-          if (current(request)) report('config-mcp-status', error);
-        } finally { delBtn.disabled = false; }
-      });
-      actions.append(editBtn, delBtn);
-      top.append(titleWrap, actions);
-
-      const matrix = element('div', '', 'mcp-client-matrix');
-      for (const meta of mcpClientsOrder) {
-        const st = server.clients?.[meta.id] || { installed: false, enabled: false };
-        const btn = element('button', '', 'mcp-toggle-chip');
-        btn.type = 'button';
-        btn.dataset.state = !st.installed ? 'missing' : st.enabled ? 'enabled' : 'disabled';
-        const dot = element('span', '', 'mcp-toggle-dot');
-        const stateText = !st.installed ? '未同步 · 点此同步' : st.enabled ? '已启用' : '已停用';
-        btn.append(dot, element('span', meta.label, 'mcp-toggle-client'), element('small', stateText));
-        btn.title = !st.installed ? `点击将 ${server.name} 同步并启用到 ${meta.label}` : `点击在 ${meta.label} 中${st.enabled ? '停用' : '启用'} ${server.name}`;
-        btn.addEventListener('click', async () => {
-          const request = sequence;
-          btn.disabled = true;
-          try {
-            const res = await api('/api/configuration/mcp/toggle', {
-              name: server.name,
-              client: meta.id,
-              enabled: !st.installed ? true : !st.enabled
-            });
-            if (!current(request)) return;
-            displayMcp(res.mcp);
-            byId('config-mcp-status').textContent = !st.installed
-              ? `已将「${server.name}」同步并启用到 ${meta.label}。`
-              : `已在 ${meta.label} 中${st.enabled ? '停用' : '启用'}「${server.name}」（新建会话生效）。`;
-          } catch (error) {
-            if (current(request)) report('config-mcp-status', error);
-          } finally { btn.disabled = false; }
-        });
-        matrix.append(btn);
-      }
-
-      const metaRow = [];
-      if (server.headers?.length) metaRow.push('请求头：' + server.headers.map(h => h.key).join('、'));
-      if (server.env?.length) metaRow.push(`环境变量：${server.env.length} 项`);
-      if (server.toolTimeoutSec) metaRow.push(`工具超时：${server.toolTimeoutSec}s`);
-      card.append(top, matrix);
-      if (metaRow.length) card.append(element('p', metaRow.join(' · '), 'mcp-card-meta'));
-      list.append(card);
-    }
-  }
-
-  byId('config-mcp-add-open')?.addEventListener('click', () => openMcpEditor(null));
-  byId('config-mcp-form-cancel')?.addEventListener('click', () => {
-    if (byId('config-mcp-form')) byId('config-mcp-form').hidden = true;
-  });
-  byId('config-mcp-reload')?.addEventListener('click', async () => {
-    if (!view) return;
-    const btn = byId('config-mcp-reload');
-    const request = sequence;
-    btn.disabled = true;
-    byId('config-mcp-status').textContent = '正在刷新 MCP 配置…';
-    try {
-      const res = await api('/api/configuration/mcp');
-      if (!current(request)) return;
-      displayMcp(res.mcp);
-      byId('config-mcp-status').textContent = '已刷新各客户端 MCP 配置。';
-    } catch (error) {
-      if (current(request)) report('config-mcp-status', error);
-    } finally { btn.disabled = false; }
-  });
-  byId('config-mcp-sync-accounts')?.addEventListener('click', async () => {
-    if (!view) return;
-    const btn = byId('config-mcp-sync-accounts');
-    const request = sequence;
-    btn.disabled = true;
-    byId('config-mcp-status').textContent = '正在同步 MCP 到 Kimi / Codex 多账号目录…';
-    try {
-      const res = await api('/api/configuration/mcp/sync-accounts', {});
-      if (!current(request)) return;
-      displayMcp(res.mcp);
-      byId('config-mcp-status').textContent = '已将主账号 MCP 配置同步到全部副账号，新建对话即生效。';
-    } catch (error) {
-      if (current(request)) report('config-mcp-status', error);
-    } finally { btn.disabled = false; }
-  });
-  byId('config-mcp-form')?.addEventListener('submit', async event => {
-    event.preventDefault();
-    if (!view) return;
-    const btn = byId('config-mcp-save');
-    const request = sequence;
-    const name = byId('config-mcp-name').value.trim();
-    const originalName = byId('config-mcp-original-name').value.trim();
-    const transport = byId('config-mcp-transport').value;
-    const command = byId('config-mcp-command').value.trim();
-    const args = byId('config-mcp-args').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-    const url = byId('config-mcp-url').value.trim();
-    const env = parseKeyValueLines(byId('config-mcp-env').value, '=', mcpSecretPlaceholders.env);
-    const headers = parseKeyValueLines(byId('config-mcp-headers').value, ':', mcpSecretPlaceholders.headers);
-    const startupTimeoutSec = Number(byId('config-mcp-startup-timeout').value) || undefined;
-    const toolTimeoutSec = Number(byId('config-mcp-tool-timeout').value) || undefined;
-    const clients = {};
-    const existingServer = latestMcp?.servers?.find(s => s.name === (originalName || name));
-    for (const meta of mcpClientsOrder) {
-      const checked = Boolean(byId(`config-mcp-client-${meta.id}`)?.checked);
-      const prev = existingServer?.clients?.[meta.id];
-      clients[meta.id] = checked
-        ? { installed: true, enabled: prev?.installed ? prev.enabled : true }
-        : { installed: false, enabled: false };
-    }
-    btn.disabled = true;
-    byId('config-mcp-status').textContent = `正在保存「${name}」…`;
-    try {
-      const res = await api('/api/configuration/mcp/save', {
-        name, originalName, transport, command, args, url, env, headers, startupTimeoutSec, toolTimeoutSec, clients
-      });
-      if (!current(request)) return;
-      displayMcp(res.mcp);
-      byId('config-mcp-form').hidden = true;
-      byId('config-mcp-status').textContent = `已保存并同步 MCP「${name}」，新建对话即生效。`;
-    } catch (error) {
-      if (current(request)) report('config-mcp-status', error);
-    } finally { btn.disabled = false; }
-  });
+  let mcpClientsOrder = mcpClients;
+  const mcp = installMcpConfiguration(api, report);
 
   function displayNotifications(data) {
     if (!data) return;

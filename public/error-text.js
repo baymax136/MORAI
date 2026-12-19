@@ -63,6 +63,13 @@ const errorRules = [
   [/\bEMFILE\b/i, '系统打开的文件数已达上限，请稍后重试。']
 ];
 
+export function modelRetryLabel({ attempt, waiting, maxAttempts, timeout }) {
+  const reason = timeout ? '模型请求超时' : '模型请求失败';
+  if (waiting && !maxAttempts) return `${reason}，等待状态更新`;
+  const count = maxAttempts ? `${waiting ? attempt + 1 : attempt}/${maxAttempts}` : attempt;
+  return `${reason}，${waiting ? '即将开始' : '正在进行'}第 ${count} 次尝试`;
+}
+
 function stripNoise(raw) {
   return String(raw ?? '')
     .replace(/^Error invoking remote method '[^']+':\s*/i, '')
