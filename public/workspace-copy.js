@@ -291,12 +291,12 @@ async function openTargetFromSpec(spec, { api, relay }) {
     return await directConnection(spec.destOrigin);
   }
   if (spec.destHostId && relay?.openCopy) {
-    return relay.openCopy(spec.destHostId, { allowCurrent: true });
+    return relay.openCopy(spec.destHostId, { allowCurrent: true, account: spec.destAccount || null });
   }
   throw new Error('缺少目标电脑连接信息，请重新发起复制。');
 }
 
-export function openWorkspaceCopy({ content, element, api, relay, agent, client, machine, spec, destinations, picker, onDismiss, copyTasks, onBackground }) {
+export function openWorkspaceCopy({ content, element, api, relay, agent, client, machine, spec, destinations = [], loadDestinations, picker, onDismiss, copyTasks, onBackground }) {
   const source = (action, body) => api('/api/configuration/copy/' + action, body);
   const form = element('form', '', 'create-form');
   const field = (label, node) => {
@@ -334,9 +334,50 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
   const title = element('strong', spec.title);
   const select = element('select');
   select.id = 'copy-machine';
-  for (const dest of destinations) select.append(option(dest.label, dest.id));
+  const destNotice = element('div', '');
+  destNotice.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--muted)';
+  destNotice.hidden = true;
+  const destNoticeText = element('span', '');
+  const destRefresh = element('button', '刷新电脑列表', 'action-button');
+  destRefresh.type = 'button';
+  destRefresh.style.cssText = 'padding:3px 9px;min-height:28px;font-size:12px;flex:none';
+  destNotice.append(destNoticeText, destRefresh);
   const connect = element('button', '连接目标电脑', 'action-button');
   connect.type = 'button';
+
+  let allDestinations = [];
+  let userPickedDest = false;
+  let loadAbort = null;
+
+  function mergeDestinations(extra = []) {
+    const byId = new Map();
+    const orderRank = item => item.local ? 3 : item.origin ? 0 : item.online ? 1 : 2;
+    for (const item of [...destinations, ...extra]) {
+      if (!item?.id) continue;
+      const prev = byId.get(item.id);
+      if (!prev || (item.online && !prev.online)) byId.set(item.id, item);
+    }
+    const list = [...byId.values()].sort((a, b) => orderRank(a) - orderRank(b));
+    const labelCounts = new Map();
+    for (const item of list) labelCounts.set(item.label, (labelCounts.get(item.label) || 0) + 1);
+    allDestinations = list.map(item => (
+      item.hint && (labelCounts.get(item.label) || 0) > 1
+        ? { ...item, displayLabel: `${item.label} · ${item.hint}` }
+        : { ...item, displayLabel: item.label }
+    ));
+    const prevValue = select.value;
+    select.replaceChildren(...allDestinations.map(dest => option(dest.displayLabel, dest.id)));
+    if (prevValue && allDestinations.some(d => d.id === prevValue) && (userPickedDest || prevValue !== '__local__')) {
+      select.value = prevValue;
+    } else {
+      const firstRemote = allDestinations.find(d => !d.local);
+      if (firstRemote) select.value = firstRemote.id;
+    }
+    const chosen = allDestinations.find(d => d.id === select.value);
+    connect.disabled = !allDestinations.length;
+    connect.textContent = chosen?.local ? '在本机选择目标客户端' : '连接目标电脑';
+  }
+  mergeDestinations();
 
   const account = element('select');
   account.id = 'copy-account';
@@ -423,12 +464,37 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
   for (const input of [account, mode, select, transport]) {
     input.style.cssText = 'width:100%;min-width:0;min-height:42px;background:var(--surface);color:inherit;border:1px solid var(--thin-line);border-radius:10px;padding:6px';
   }
-  fields.append(title, field('复制到', select), connect, details);
+  fields.append(title, field('复制到', select), destNotice, connect, details);
   start.hidden = true;
   form.append(fields, progressBox, status, start, runBg, cancel);
   content.append(form);
 
-  if (!destinations.length) {
+  async function refreshRemoteDestinations() {
+    if (!loadDestinations || closed) return;
+    loadAbort?.abort();
+    const ctrl = loadAbort = new AbortController();
+    destNotice.hidden = false;
+    destNoticeText.textContent = '正在加载账号下的全部在线电脑…';
+    destRefresh.disabled = true;
+    try {
+      const extra = await loadDestinations(ctrl.signal);
+      if (closed || ctrl.signal.aborted) return;
+      mergeDestinations(Array.isArray(extra) ? extra : []);
+      if (allDestinations.length && status.textContent.includes('请先在电脑列表配对')) status.textContent = '';
+      const onlineCount = (extra || []).length;
+      destNoticeText.textContent = onlineCount ? `已加载 ${onlineCount} 台在线电脑` : '未发现其他在线电脑，可点击刷新重试';
+    } catch (error) {
+      if (closed || ctrl.signal.aborted) return;
+      destNoticeText.textContent = '获取在线电脑失败：' + (error?.message || '请稍后重试');
+    } finally {
+      if (loadAbort === ctrl) loadAbort = null;
+      destRefresh.disabled = false;
+    }
+  }
+  destRefresh.onclick = () => void refreshRemoteDestinations();
+  if (loadDestinations) void refreshRemoteDestinations();
+
+  if (!allDestinations.length) {
     connect.disabled = true;
     status.textContent = '请先在电脑列表配对另一台电脑，或在本机接入其他客户端。';
   }
@@ -513,6 +579,7 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
   fields.addEventListener('input', clearPreview);
 
   select.onchange = () => {
+    userPickedDest = true;
     connection?.close();
     connection = null;
     currentDest = null;
@@ -520,18 +587,13 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
     directory.value = name.value = lanInput.value = '';
     details.hidden = start.hidden = progressBox.hidden = true;
     connect.hidden = false;
-    const chosen = destinations.find(d => d.id === select.value);
+    const chosen = allDestinations.find(d => d.id === select.value);
     connect.textContent = chosen?.local ? '在本机选择目标客户端' : '连接目标电脑';
     status.textContent = '';
   };
 
-  if (destinations.length) {
-    const initial = destinations.find(d => d.id === select.value);
-    connect.textContent = initial?.local ? '在本机选择目标客户端' : '连接目标电脑';
-  }
-
   connect.onclick = async () => {
-    const dest = destinations.find(d => d.id === select.value);
+    const dest = allDestinations.find(d => d.id === select.value);
     if (!dest) return;
     connect.disabled = select.disabled = true;
     status.textContent = dest.local
@@ -600,6 +662,7 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
   };
   onDismiss(() => {
     closed = true;
+    loadAbort?.abort();
     clearPreview();
     if (activeHandle) {
       // Keep the transfer running in background when user closes the modal!
@@ -718,6 +781,7 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
           destId: currentDest?.id || '',
           destOrigin: currentDest?.origin || '',
           destHostId: currentDest?.isRelay ? currentDest.id : '',
+          destAccount: currentDest?.account || null,
           destLocal: currentDest?.local === true,
           destMachineId: currentDest?.machineId || '',
           destLabel: currentDest?.label || '',

@@ -1274,10 +1274,20 @@ export async function initRelayTransport({ autoConnect = true, onHostChange, onT
         close: () => connection.close()
       };
     },
-    openCopy(hostId, { allowCurrent = false } = {}) {
+    openCopy(hostId, { allowCurrent = false, account = null } = {}) {
       const profiles = loadProfiles();
-      const target = Object.hasOwn(profiles, hostId) && profiles[hostId];
-      if (!target || (!allowCurrent && hostId === profile?.hostId)) throw new Error('请选择另一台已经配对的电脑。');
+      const saved = Object.hasOwn(profiles, hostId) && profiles[hostId];
+      let target = saved;
+      if (account) {
+        const fromAccount = accountHostProfile(account);
+        if (!fromAccount.hostId || fromAccount.hostId !== hostId) throw new Error('目标电脑身份信息无效。');
+        if (saved && saved.hostPublicKey && fromAccount.hostPublicKey && saved.hostPublicKey !== fromAccount.hostPublicKey) {
+          throw new Error('目标电脑身份已变化，请重新确认。');
+        }
+        target = { ...(saved || {}), ...fromAccount };
+        try { saveProfile(target, { activate: false }); } catch { /* ignore storage quota */ }
+      }
+      if (!target || (!allowCurrent && hostId === profile?.hostId)) throw new Error('请选择另一台在线或已配对的电脑。');
       const connection = pairedClient(target, { enableP2p: true });
       return {
         transportKind: () => connection.status()?.transport || 'relay',

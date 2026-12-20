@@ -1,8 +1,8 @@
 import { icon, referenceIcon } from './icons.js';
 import { installQuickSettings } from './quick-settings.js';
 import { bindPetSize, isSettingLocked, lockControls } from './setting-controls.js';
-import { initRelayTransport } from './relay-transport.js?v=workspace-copy-1';
-import { openWorkspaceCopy, openWorkspaceSync, retryWorkspaceCopy } from './workspace-copy.js?v=sync-1';
+import { initRelayTransport } from './relay-transport.js?v=copy-hosts-1';
+import { openWorkspaceCopy, openWorkspaceSync, retryWorkspaceCopy } from './workspace-copy.js?v=copy-hosts-1';
 import { createCopyTaskManager } from './copy-tasks.js?v=sync-1';
 import { installConversationActivity } from './conversation-activity.js?v=activity-hub-1';
 import { copyText, element, formatTime, transcriptSearchContent } from './message.js';
@@ -2945,14 +2945,35 @@ function pickerMenu(title, glyph, label, value, back, { pinAction, deleteAction,
     const caption = copy.threadId ? '复制会话到另一台电脑' : '复制工作区到另一台电脑';
     content.append(sheetAction('computer', caption, () => {
       const relay = window.__moraiRelay;
+      const activeHostId = relay?.active ? relay.getStatus?.().hostId : '';
       const destinations = [
-        ...machines.savedMachines().filter(m => m.origin !== location.origin && m.id !== machine.id)
-          .map(m => ({ id: m.origin, origin: m.origin, label: m.name + '（直连）', machineId: m.id })),
-        ...(relay?.savedMachines?.() ?? []).filter(m => m.hostId !== relay.getStatus?.().hostId)
-          .map(m => ({ id: m.hostId, label: (m.machineName || 'MORAI') + '（公网中继）', isRelay: true, open: () => relay.openCopy(m.hostId) })),
+        ...machines.savedMachines().filter(m => m.origin !== location.origin && (!machine?.id || m.id !== machine.id))
+          .map(m => ({ id: m.origin, origin: m.origin, label: m.name + '（直连）', machineId: m.id, hint: m.origin })),
+        ...(relay?.savedMachines?.() ?? []).filter(m => m.hostId && m.hostId !== activeHostId)
+          .map(m => ({ id: m.hostId, label: (m.machineName || 'MORAI') + '（公网已配对）', isRelay: true, hint: m.hostId.slice(-8), open: () => relay.openCopy(m.hostId) })),
         { id: '__local__', local: true, label: (machine.name || '本机') + '（转到其他客户端）', machineId: machine.id }
       ];
-      openWorkspaceCopy({ content: showSheet(caption, false, back), client, machine, destinations,
+      const canFetchOnline = Boolean(relay?.active && relay.fetchOnlineHosts &&
+        (!relay.serverInfo?.authMode || relay.serverInfo.authMode === 'subscription'));
+      const loadDestinations = canFetchOnline ? async signal => {
+        const data = await relay.fetchOnlineHosts(signal);
+        if (data?.subscription && !data.subscription.ok) return [];
+        return (data?.hosts || [])
+          .filter(host => host?.hostId && host.hostId !== activeHostId)
+          .map(host => {
+            const account = { ...host, relays: data.relays, sessionToken: data.relaySessionToken };
+            return {
+              id: host.hostId,
+              isRelay: true,
+              online: true,
+              label: (host.machineName || 'MORAI') + '（公网在线）',
+              hint: host.fingerprint || host.hostId.slice(-8),
+              account,
+              open: () => relay.openCopy(host.hostId, { account })
+            };
+          });
+      } : null;
+      openWorkspaceCopy({ content: showSheet(caption, false, back), client, machine, destinations, loadDestinations,
         agent: activeAgent, api, relay, element, picker: computerFolderPicker, spec: { title, ...copy },
         copyTasks, onBackground: () => { if (sheet.open) sheet.close(); },
         onDismiss: handler => { dismissSheetContent = handler; } });
