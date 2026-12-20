@@ -1003,7 +1003,7 @@ dialog.reply-image-preview[open] { display: flex; flex-direction: column; }
 .copy-task-title { flex: 1; min-width: 0; display: grid; gap: 2px; }
 .copy-task-title strong { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .copy-task-title small { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.copy-task-cancel { padding: 3px 9px; min-height: 28px; font-size: 12px; }
+.copy-task-cancel, .copy-task-action { padding: 3px 9px; min-height: 28px; font-size: 12px; flex: none; }
 .copy-task-meter { display: grid; gap: 4px; }
 .copy-task-track {
   position: relative; height: 7px; border-radius: 999px; background: var(--line); overflow: hidden;

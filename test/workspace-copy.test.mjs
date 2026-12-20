@@ -333,3 +333,58 @@ test('局域网直传期间控制面轮询多次 502/断网波动时，不误杀
   assert.equal(cancelCalled, false, '轮询瞬时报错绝不能误发 cancel 终止局域网传输');
   assert.equal(await readFile(join(res.dest, 'big.txt'), 'utf8'), 'line-data\n'.repeat(120000));
 });
+
+test('双向增量同步：增量推送（本机 → 目标）与增量回传（目标 → 本机），仅传变更文件且不删除其他文件', async t => {
+  const { src, recv, root, dest } = await pair(t);
+  await writeFile(join(root, 'unchanged.txt'), 'same-content-forever');
+  await writeFile(join(root, 'edit-me.txt'), 'v1');
+
+  // 1. 首次全量局域网转移
+  const initMeta = await src('prepare', { workspaceId: 'project', withFiles: true });
+  const initRes = await transferParts(src, { call: recv }, initMeta, {
+    agent: 'kimi', directory: dest, name: 'SyncProj', transport: 'lan'
+  }, () => {}, new AbortController().signal);
+  const remoteDir = initRes.dest;
+
+  // 2. 在目标端放一个目标独有的文件（验证同步不会误删）
+  await writeFile(join(remoteDir, 'target-only.txt'), 'keep-on-target');
+
+  // 3. 在源端修改 edit-me.txt 并新增 new-from-source.txt
+  await writeFile(join(root, 'edit-me.txt'), 'v2-updated-from-source');
+  await writeFile(join(root, 'new-from-source.txt'), 'hello-from-source');
+
+  // 4. 增量推送（本机 → 目标）
+  const targetScan = await recv('scan-dir', { directory: remoteDir });
+  const pushMeta = await src('prepare', { sync: true, sourceDir: root, targetEntries: targetScan.entries });
+  assert.equal(pushMeta.addedFiles, 1);
+  assert.equal(pushMeta.updatedFiles, 1);
+  assert.ok(pushMeta.unchangedFiles >= 3, '未修改文件应全部跳过');
+  assert.equal(pushMeta.files, 2);
+
+  const pushRes = await transferParts(src, { call: recv }, pushMeta, {
+    directory: remoteDir, syncMode: 'incremental', transport: 'lan'
+  }, () => {}, new AbortController().signal);
+  assert.equal(pushRes.ok, true);
+  assert.equal(pushRes.syncMode, 'incremental');
+  assert.equal(await readFile(join(remoteDir, 'edit-me.txt'), 'utf8'), 'v2-updated-from-source');
+  assert.equal(await readFile(join(remoteDir, 'new-from-source.txt'), 'utf8'), 'hello-from-source');
+  assert.equal(await readFile(join(remoteDir, 'target-only.txt'), 'utf8'), 'keep-on-target');
+
+  // 5. 在目标端修改 edit-me.txt 并新增 new-from-target.txt，执行增量回传（目标 → 本机）
+  await writeFile(join(remoteDir, 'edit-me.txt'), 'v3-updated-on-target');
+  await writeFile(join(remoteDir, 'new-from-target.txt'), 'hello-back-from-target');
+
+  const sourceScan = await src('scan-dir', { directory: root });
+  const pullMeta = await recv('prepare', { sync: true, sourceDir: remoteDir, targetEntries: sourceScan.entries });
+  assert.equal(pullMeta.addedFiles, 2, '应包含 target-only.txt 和 new-from-target.txt');
+  assert.equal(pullMeta.updatedFiles, 1, '应包含被目标端修改的 edit-me.txt');
+  assert.ok(pullMeta.unchangedFiles >= 4, '未修改文件应被跳过');
+
+  const pullRes = await transferParts(recv, { call: src }, pullMeta, {
+    directory: root, syncMode: 'incremental', transport: 'lan'
+  }, () => {}, new AbortController().signal);
+  assert.equal(pullRes.ok, true);
+  assert.equal(await readFile(join(root, 'edit-me.txt'), 'utf8'), 'v3-updated-on-target');
+  assert.equal(await readFile(join(root, 'new-from-target.txt'), 'utf8'), 'hello-back-from-target');
+  assert.equal(await readFile(join(root, 'unchanged.txt'), 'utf8'), 'same-content-forever');
+});

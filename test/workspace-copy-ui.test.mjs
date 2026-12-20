@@ -125,7 +125,13 @@ test('两台 MORAI 直连，手机配置 Kimi 聚合并复制项目到指定目�
   await page.locator('.app-toast').filter({ hasText: /转移完成/ }).waitFor();
   await page.locator('.app-toast .app-toast-btn').click();
   await page.locator('.activity-tabs button[data-tab="transfers"][aria-pressed="true"]').waitFor();
-  await page.locator('.copy-task-card[data-status="done"]').filter({ hasText: /项目会话/ }).waitFor();
+  const doneCard = page.locator('.copy-task-card[data-status="done"]').filter({ hasText: /项目会话/ });
+  await doneCard.waitFor();
+  // 成功卡片上应出现「同步」按钮，点击进入统一增量同步面板（支持增量推送与增量回传）
+  await doneCard.getByRole('button', { name: '同步' }).click();
+  await page.locator('#sync-direction').waitFor();
+  assert.deepEqual(await page.locator('#sync-direction option').evaluateAll(opts => opts.map(o => o.value)), ['push', 'pull']);
+  await page.getByRole('button', { name: '返回消息中心', exact: true }).click();
   await page.locator('.activity-tabs button[data-tab="downloads"]').click();
   await page.locator('.activity-tabs button[data-tab="downloads"][aria-pressed="true"]').waitFor();
   const result = await page.request.get(target.origin + '/api/agents/kimi-inbox/threads');

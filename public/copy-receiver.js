@@ -19,15 +19,14 @@ if (!opener || !/^https?:\/\//.test(source) || new URL(source).origin !== source
     port.onmessage = async ({ data: { id, action, body } }) => {
       if (action === 'close') { port.close(); window.close(); return; }
       try {
-        if (!['targets', 'folders', 'begin', 'write', 'cancel', 'status'].includes(action) ||
-            (['write', 'cancel', 'status'].includes(action) && (!job || job !== body.id)) ||
-            (action === 'begin' && job)) throw new Error('无效的接收操作。');
+        if (!['targets', 'folders', 'begin', 'write', 'cancel', 'status', 'scan-dir', 'prepare', 'read', 'push'].includes(action) ||
+            (['write', 'cancel', 'status', 'read', 'push'].includes(action) && job && job !== body.id)) throw new Error('无效的接收或同步操作。');
         const response = await fetch('/api/configuration/copy/' + action, {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
         });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || '请先配对目标电脑。');
-        if (action === 'begin') {
+        if (action === 'begin' || action === 'prepare') {
           job = result.id;
           if (result.lan?.urls?.length) status.textContent = '已就绪，支持局域网高速直传…';
         }

@@ -35,26 +35,26 @@ export function copyTransportLabel(detail) {
   return '直连加密传输';
 }
 
-function statusText(status) {
-  if (status === 'running') return '转移中';
-  if (status === 'done') return '已完成';
-  if (status === 'cancelled') return '已取消';
-  if (status === 'interrupted') return '已中断';
-  return '转移失败';
+function statusText(row) {
+  const prefix = row.syncDirection === 'pull' ? '回传' : row.syncDirection === 'push' ? '同步' : '转移';
+  if (row.status === 'running') return prefix + '中';
+  if (row.status === 'done') return '已完成';
+  if (row.status === 'cancelled') return '已取消';
+  if (row.status === 'interrupted') return '已中断';
+  return prefix + '失败';
 }
 
-export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpenCenter }) {
+export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpenCenter, onRetry, onSync }) {
   const events = new EventTarget();
   const byMachine = new Map();
-  const activeControllers = new Map(); // id -> { abort, connection }
+  const activeControllers = new Map(); // id -> { abort, connection, extraClose, row, key }
   let seq = 0;
 
-  function storageKey() {
-    return 'morai:copy-tasks:' + (getMachineId?.() || '');
+  function storageKey(machineId = getMachineId?.() || '') {
+    return 'morai:copy-tasks:' + machineId;
   }
 
-  function loadRows() {
-    const key = storageKey();
+  function loadRowsForKey(key) {
     if (!byMachine.has(key)) {
       let rows = [];
       try {
@@ -64,7 +64,24 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
       } catch { rows = []; }
       byMachine.set(key, rows);
     }
-    return { key, rows: byMachine.get(key) };
+    return byMachine.get(key);
+  }
+
+  function loadRows() {
+    const key = storageKey();
+    const rows = loadRowsForKey(key);
+    return { key, rows };
+  }
+
+  // Always include all globally active running tasks even after user switches to another computer
+  function combinedRows() {
+    const { rows } = loadRows();
+    const seen = new Set(rows.map(r => r.id));
+    const extras = [];
+    for (const ctrl of activeControllers.values()) {
+      if (!seen.has(ctrl.row.id)) extras.push(ctrl.row);
+    }
+    return [...extras, ...rows];
   }
 
   function persist(key, rows) {
@@ -81,7 +98,7 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
   }
 
   function activeRows() {
-    return loadRows().rows.filter(r => r.status === 'running');
+    return [...activeControllers.values()].map(c => c.row);
   }
 
   function refreshIndicator() {
@@ -101,7 +118,8 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
     indicator.toggleAttribute('data-indeterminate', indeterminate);
     const first = running[0];
     const speed = first?.speedBps > 0 ? ' · ' + formatCopySize(first.speedBps) + '/s' : '';
-    const title = '项目/会话转移中（' + running.length + ' 项）' + (percent === null ? '' : ' · ' + percent + '%') + speed;
+    const verb = first?.syncDirection === 'pull' ? '增量回传中' : first?.syncDirection === 'push' ? '增量同步中' : '项目/会话转移中';
+    const title = `${verb}（${running.length} 项）` + (percent === null ? '' : ' · ' + percent + '%') + speed;
     indicator.title = title;
     indicator.setAttribute('aria-label', title);
   }
@@ -113,12 +131,18 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
     targetMachine,
     sourceClient,
     targetClient,
+    sourceRoot = '',
     withFiles,
+    syncDirection = '',
+    unchangedFiles = 0,
+    unchangedBytes = 0,
     totalBytes = 0,
     totalFiles = 0,
     totalThreads = 0,
     initialTransport = 'lan',
+    retrySpec = null,
     connection,
+    extraClose = null,
     run,
     onUpdate
   }) {
@@ -131,7 +155,11 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
       targetMachine: targetMachine || '',
       sourceClient: sourceClient || '',
       targetClient: targetClient || sourceClient || '',
+      sourceRoot: sourceRoot || '',
       withFiles: Boolean(withFiles),
+      syncDirection: syncDirection || '',
+      unchangedFiles,
+      unchangedBytes,
       status: 'running',
       phase: 'starting',
       transport: initialTransport,
@@ -151,6 +179,7 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
       label: '',
       sessionCount: 0,
       error: '',
+      retrySpec: retrySpec ? { ...retrySpec } : null,
       time: Date.now(),
       updatedAt: Date.now(),
       _onUpdate: onUpdate
@@ -160,7 +189,7 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
       const idx = rows.findLastIndex(item => item.status !== 'running');
       if (idx >= 0) rows.splice(idx, 1);
     }
-    activeControllers.set(id, { abort, connection });
+    activeControllers.set(id, { abort, connection, extraClose, row, key });
     persist(key, rows);
     emitChange({ type: 'start', task: row });
 
@@ -190,7 +219,7 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
         row.bytes = row.totalBytes || row.bytes;
         row.files = row.totalFiles || row.files;
         row.etaSeconds = 0;
-        row.dest = result.dest || '';
+        row.dest = result.dest || row.dest || '';
         row.label = result.label || '';
         row.sessionCount = result.ids?.length ?? row.totalThreads;
         if (result.transport) row.transport = result.transport;
@@ -203,15 +232,19 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
         emitChange({ type: 'done', task: row, result });
 
         const channelText = copyTransportLabel(row);
+        const actionTitle = row.syncDirection === 'pull'
+          ? '增量回传完成'
+          : row.syncDirection === 'push'
+            ? '增量同步完成'
+            : '转移完成';
         const targetHint = row.label ? `在「管理客户端」选择「${row.label}」` : '';
+        const summaryPart = row.syncDirection
+          ? `${row.totalFiles} 个变更文件 (${formatCopySize(row.totalBytes)})` + (row.unchangedFiles ? ` · 跳过 ${row.unchangedFiles} 个未变` : '')
+          : `${row.sessionCount} 条会话` + (row.withFiles ? ` · ${row.totalFiles} 个文件 (${formatCopySize(row.totalBytes)})` : '');
         onToast?.({
           kind: 'success',
-          title: `转移完成 · ${row.title}`,
-          detail: [
-            `${row.sessionCount} 条会话` + (row.withFiles ? ` · ${row.totalFiles} 个文件 (${formatCopySize(row.totalBytes)})` : ''),
-            channelText,
-            row.dest || targetHint
-          ].filter(Boolean).join(' · '),
+          title: `${actionTitle} · ${row.title}`,
+          detail: [summaryPart, channelText, row.dest || targetHint].filter(Boolean).join(' · '),
           actionLabel: '消息中心',
           onAction: () => onOpenCenter?.('transfers')
         });
@@ -226,11 +259,16 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
         row._onUpdate?.(row, null, error);
         emitChange({ type: row.status, task: row, error });
         if (!cancelled) {
+          const failTitle = row.syncDirection === 'pull'
+            ? '增量回传失败'
+            : row.syncDirection === 'push'
+              ? '增量同步失败'
+              : '转移失败';
           onToast?.({
             kind: 'error',
-            title: `转移失败 · ${row.title}`,
+            title: `${failTitle} · ${row.title}`,
             detail: row.error,
-            actionLabel: '查看详情',
+            actionLabel: '查看 / 重试',
             onAction: () => onOpenCenter?.('transfers')
           });
         }
@@ -239,6 +277,7 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
         const ctrl = activeControllers.get(id);
         activeControllers.delete(id);
         try { ctrl?.connection?.close?.(); } catch { /* ignore */ }
+        try { ctrl?.extraClose?.(); } catch { /* ignore */ }
         refreshIndicator();
       }
     })();
@@ -279,22 +318,34 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
     return true;
   }
 
+  function canSyncRow(row) {
+    return row.status === 'done'
+      && row.withFiles
+      && Boolean(row.sourceRoot)
+      && Boolean(row.dest)
+      && Boolean(row.retrySpec)
+      && !row.retrySpec.destLocal;
+  }
+
   function renderTaskCard(row, { compact = false } = {}) {
     const card = element('div', '', 'copy-task-card');
     card.dataset.status = row.status;
 
     const head = element('div', '', 'copy-task-head');
     const titleWrap = element('div', '', 'copy-task-title');
-    const name = element('strong', row.title);
+    const dirPrefix = row.syncDirection === 'pull' ? '[回传] ' : row.syncDirection === 'push' ? '[同步] ' : '';
+    const name = element('strong', dirPrefix + row.title);
     const routeParts = [];
-    if (row.targetMachine) routeParts.push('→ ' + row.targetMachine);
-    if (row.sourceClient && row.targetClient && row.sourceClient !== row.targetClient) {
+    if (row.targetMachine) {
+      routeParts.push((row.syncDirection === 'pull' ? '← ' : '→ ') + row.targetMachine);
+    }
+    if (!row.syncDirection && row.sourceClient && row.targetClient && row.sourceClient !== row.targetClient) {
       routeParts.push(`${CLIENT_LABELS[row.sourceClient] || row.sourceClient} → ${CLIENT_LABELS[row.targetClient] || row.targetClient}`);
     }
     const sub = element('small', [routeParts.join(' · '), copyTransportLabel(row)].filter(Boolean).join(' · '));
     titleWrap.append(name, sub);
 
-    const badge = element('span', statusText(row.status), 'activity-status copy-task-badge');
+    const badge = element('span', statusText(row), 'activity-status copy-task-badge');
     head.append(titleWrap, badge);
 
     if (row.status === 'running') {
@@ -303,6 +354,18 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
       stopBtn.onclick = () => cancelTask(row.id);
       head.append(stopBtn);
     } else if (!compact) {
+      if (row.status !== 'done' && row.retrySpec && onRetry) {
+        const retryBtn = element('button', '重试', 'action-button copy-task-action');
+        retryBtn.type = 'button';
+        retryBtn.onclick = () => void onRetry(row);
+        head.append(retryBtn);
+      }
+      if (canSyncRow(row) && onSync) {
+        const syncBtn = element('button', '同步', 'action-button primary copy-task-action');
+        syncBtn.type = 'button';
+        syncBtn.onclick = () => onSync(row);
+        head.append(syncBtn);
+      }
       const del = iconButton('trash', '删除记录 · ' + row.title);
       del.classList.add('download-history-delete');
       del.onclick = () => removeTask(row.id);
@@ -339,11 +402,14 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
       }
       card.append(meter);
     } else if (row.status === 'done') {
-      const detailParts = [
-        new Date(row.time).toLocaleString(),
-        `${row.sessionCount || row.totalThreads || 0} 条会话`
-      ];
-      if (row.withFiles) detailParts.push(`${row.totalFiles || 0} 文件 (${formatCopySize(row.totalBytes)})`);
+      const detailParts = [new Date(row.time).toLocaleString()];
+      if (row.syncDirection) {
+        detailParts.push(`${row.totalFiles || 0} 个变更文件 (${formatCopySize(row.totalBytes)})`);
+        if (row.unchangedFiles > 0) detailParts.push(`跳过 ${row.unchangedFiles} 个未变`);
+      } else {
+        detailParts.push(`${row.sessionCount || row.totalThreads || 0} 条会话`);
+        if (row.withFiles) detailParts.push(`${row.totalFiles || 0} 文件 (${formatCopySize(row.totalBytes)})`);
+      }
       if (row.wireBytes > 0 && row.totalBytes > 65536 && row.wireBytes < row.totalBytes * 0.92) {
         detailParts.push(`压缩省 ${Math.round((1 - row.wireBytes / row.totalBytes) * 100)}%`);
       }
@@ -351,19 +417,19 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
       if (row.dest) card.append(element('div', row.dest, 'subtext copy-task-file'));
       if (row.label) card.append(element('div', `在目标电脑「管理客户端」勾选「${row.label}」查看`, 'subtext copy-task-meta'));
     } else {
-      card.append(element('div', `${new Date(row.time).toLocaleString()} · ${row.error || statusText(row.status)}`, 'subtext copy-task-meta'));
+      card.append(element('div', `${new Date(row.time).toLocaleString()} · ${row.error || statusText(row)}`, 'subtext copy-task-meta'));
     }
 
     return card;
   }
 
   function renderPanel(container) {
-    const { rows } = loadRows();
+    const rows = combinedRows();
     const header = element('div', '', 'setting-row download-history-header');
     const runningCount = rows.filter(r => r.status === 'running').length;
     const countText = runningCount
       ? `进行中 ${runningCount} 项 · 共 ${rows.length} 条记录`
-      : `共 ${rows.length} 条转移记录`;
+      : `共 ${rows.length} 条转移 / 同步记录`;
     const count = element('span', countText, 'subtext');
     const clear = element('button', '清空已完成', 'action-button');
     clear.type = 'button';
@@ -386,7 +452,7 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
     removeTask,
     clearFinished,
     refresh: refreshIndicator,
-    getRows: () => loadRows().rows,
+    getRows: () => combinedRows(),
     activeCount: () => activeRows().length,
     renderTaskCard,
     renderPanel,

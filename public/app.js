@@ -2,8 +2,8 @@ import { icon, referenceIcon } from './icons.js';
 import { installQuickSettings } from './quick-settings.js';
 import { bindPetSize, isSettingLocked, lockControls } from './setting-controls.js';
 import { initRelayTransport } from './relay-transport.js?v=workspace-copy-1';
-import { openWorkspaceCopy } from './workspace-copy.js';
-import { createCopyTaskManager } from './copy-tasks.js';
+import { openWorkspaceCopy, openWorkspaceSync, retryWorkspaceCopy } from './workspace-copy.js?v=sync-1';
+import { createCopyTaskManager } from './copy-tasks.js?v=sync-1';
 import { installConversationActivity } from './conversation-activity.js?v=activity-hub-1';
 import { copyText, element, formatTime, transcriptSearchContent } from './message.js';
 import { installPairing } from './pairing.js?v=pwa-colors-1';
@@ -641,7 +641,28 @@ const copyTasks = createCopyTaskManager({
   getMachineId: () => machine?.id || '',
   indicator: copyActivity,
   onToast: showAppToast,
-  onOpenCenter: tab => conversationActivity?.open?.(tab || 'transfers')
+  onOpenCenter: tab => conversationActivity?.open?.(tab || 'transfers'),
+  onRetry: row => retryWorkspaceCopy({
+    row,
+    api,
+    relay: window.__moraiRelay,
+    copyTasks,
+    onToast: showAppToast,
+    onOpenCenter: tab => conversationActivity?.open?.(tab || 'transfers')
+  }),
+  onSync: row => {
+    const content = showSheet('项目增量同步', false, () => conversationActivity?.open?.('transfers'));
+    openWorkspaceSync({
+      row,
+      content,
+      element,
+      api,
+      relay: window.__moraiRelay,
+      copyTasks,
+      onBackground: () => conversationActivity?.open?.('transfers'),
+      onDismiss: handler => { dismissSheetContent = handler; }
+    });
+  }
 });
 onDownloadChange(event => {
   const detail = event?.detail;
@@ -2932,7 +2953,7 @@ function pickerMenu(title, glyph, label, value, back, { pinAction, deleteAction,
         { id: '__local__', local: true, label: (machine.name || '本机') + '（转到其他客户端）', machineId: machine.id }
       ];
       openWorkspaceCopy({ content: showSheet(caption, false, back), client, machine, destinations,
-        agent: activeAgent, api, element, picker: computerFolderPicker, spec: { title, ...copy },
+        agent: activeAgent, api, relay, element, picker: computerFolderPicker, spec: { title, ...copy },
         copyTasks, onBackground: () => { if (sheet.open) sheet.close(); },
         onDismiss: handler => { dismissSheetContent = handler; } });
     }));

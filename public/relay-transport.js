@@ -1274,21 +1274,21 @@ export async function initRelayTransport({ autoConnect = true, onHostChange, onT
         close: () => connection.close()
       };
     },
-    openCopy(hostId) {
+    openCopy(hostId, { allowCurrent = false } = {}) {
       const profiles = loadProfiles();
       const target = Object.hasOwn(profiles, hostId) && profiles[hostId];
-      if (!target || hostId === profile?.hostId) throw new Error('请选择另一台已经配对的电脑。');
+      if (!target || (!allowCurrent && hostId === profile?.hostId)) throw new Error('请选择另一台已经配对的电脑。');
       const connection = pairedClient(target, { enableP2p: true });
       return {
         transportKind: () => connection.status()?.transport || 'relay',
         async call(action, payload) {
-          if (!['targets', 'folders', 'begin', 'write', 'cancel', 'status'].includes(action)) throw new Error('无效的接收操作。');
+          if (!['targets', 'folders', 'begin', 'write', 'cancel', 'status', 'scan-dir', 'prepare', 'read', 'push'].includes(action)) throw new Error('无效的复制或同步操作。');
           const res = await connection.fetch('/api/configuration/copy/' + action, {
             method: 'POST', headers: { 'content-type': 'application/json' },
             body: JSON.stringify(payload), signal: AbortSignal.timeout?.(120000)
           });
           const result = await res.json().catch(() => null);
-          if (!res.ok || !result) throw new Error(result?.error || '请检查接收端连接和 MORAI 版本。');
+          if (!res.ok || !result) throw new Error(result?.error || '请检查目标电脑连接和 MORAI 版本。');
           return result;
         },
         close: () => connection.close()

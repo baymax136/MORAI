@@ -1,7 +1,7 @@
 {
   "name": "morai-android",
   "private": true,
-  "version": "0.1.26",
+  "version": "0.1.27",
   "scripts": {
     "sync": "node build-web.mjs && cap sync android",
     "debug": "npm run sync && node build-debug.mjs"

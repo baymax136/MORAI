@@ -263,7 +263,40 @@ export async function transferParts(source, target, meta, options, progress, sig
   }
 }
 
-export function openWorkspaceCopy({ content, element, api, agent, client, machine, spec, destinations, picker, onDismiss, copyTasks, onBackground }) {
+function createPinnedSource(api, relay, sourceHostId) {
+  let dedicated = null;
+  const call = (action, body) => {
+    if (sourceHostId && relay?.active && relay.getStatus?.().hostId !== sourceHostId) {
+      dedicated ??= relay.openCopy(sourceHostId, { allowCurrent: true });
+      return dedicated.call(action, body);
+    }
+    return api('/api/configuration/copy/' + action, body);
+  };
+  const close = () => {
+    try { dedicated?.close?.(); } catch { /* ignore */ }
+    dedicated = null;
+  };
+  return { call, close, transportKind: () => (dedicated ? dedicated.transportKind?.() : (relay?.active ? relay.getStatus?.().transport || 'relay' : 'direct')) };
+}
+
+async function openTargetFromSpec(spec, { api, relay }) {
+  if (spec.destLocal) {
+    return {
+      transportKind: () => 'local',
+      call: (action, body) => api('/api/configuration/copy/' + action, body),
+      close() {}
+    };
+  }
+  if (spec.destOrigin) {
+    return await directConnection(spec.destOrigin);
+  }
+  if (spec.destHostId && relay?.openCopy) {
+    return relay.openCopy(spec.destHostId, { allowCurrent: true });
+  }
+  throw new Error('缺少目标电脑连接信息，请重新发起复制。');
+}
+
+export function openWorkspaceCopy({ content, element, api, relay, agent, client, machine, spec, destinations, picker, onDismiss, copyTasks, onBackground }) {
   const source = (action, body) => api('/api/configuration/copy/' + action, body);
   const form = element('form', '', 'create-form');
   const field = (label, node) => {
@@ -671,19 +704,49 @@ export function openWorkspaceCopy({ content, element, api, agent, client, machin
       let res;
       if (copyTasks) {
         // Hand connection ownership to the background task manager so closing this modal never kills it.
+        const sourceHostId = relay?.active ? (relay.getStatus?.().hostId || '') : '';
+        const pinnedSource = createPinnedSource(api, relay, sourceHostId);
+        const retrySpec = {
+          kind: 'copy',
+          title: spec.title || meta.name || '项目与会话',
+          sourceHostId,
+          sourceAgent: agent,
+          sourceClient: client,
+          sourceRoot: meta.root || spec.root || '',
+          threadId: spec.threadId || '',
+          workspaceId: spec.workspaceId || '',
+          destId: currentDest?.id || '',
+          destOrigin: currentDest?.origin || '',
+          destHostId: currentDest?.isRelay ? currentDest.id : '',
+          destLocal: currentDest?.local === true,
+          destMachineId: currentDest?.machineId || '',
+          destLabel: currentDest?.label || '',
+          targetAgent: account.value,
+          targetClient,
+          directory: directory.value.trim(),
+          name: name.value.trim(),
+          withFiles: meta.withFiles,
+          includeBuild: includeBuild.checked,
+          includeSecrets: includeSecrets.checked,
+          transport: currentDest?.local ? 'relay' : transport.value,
+          manualAddress: lanInput.value.trim()
+        };
         connection = null;
         activeHandle = copyTasks.startTask({
           title: spec.title || meta.name || '项目与会话',
           targetMachine: currentDest?.label || '',
           sourceClient: client,
           targetClient,
+          sourceRoot: meta.root || spec.root || '',
           withFiles: meta.withFiles,
           totalBytes: meta.bytes || 0,
           totalFiles: meta.files || 0,
           totalThreads: meta.threads || 0,
           initialTransport: currentDest?.local ? 'local' : transport.value === 'relay' ? 'relay' : 'lan',
+          retrySpec,
           connection: ownedConnection,
-          run: (onProgress, signal) => transferParts(source, ownedConnection, meta, transferOptions, (bytes, detail) => {
+          extraClose: pinnedSource.close,
+          run: (onProgress, signal) => transferParts(pinnedSource.call, ownedConnection, meta, transferOptions, (bytes, detail) => {
             onProgress(bytes, detail);
             handleProgress(bytes, detail);
           }, signal)
@@ -734,6 +797,368 @@ export function openWorkspaceCopy({ content, element, api, agent, client, machin
       cancel.hidden = true;
       runBg.hidden = true;
       fields.disabled = start.disabled = false;
+    }
+  };
+}
+
+export async function retryWorkspaceCopy({ row, api, relay, copyTasks, onToast, onOpenCenter }) {
+  const spec = row?.retrySpec;
+  if (!spec || !copyTasks) throw new Error('该记录缺少重试所需信息，请重新发起。');
+
+  const sourceHostId = spec.sourceHostId || (relay?.active ? (relay.getStatus?.().hostId || '') : '');
+  const localPinned = createPinnedSource(api, relay, sourceHostId);
+  let targetConn = null;
+
+  try {
+    targetConn = await openTargetFromSpec(spec, { api, relay });
+
+    if (spec.kind === 'sync') {
+      const pull = spec.syncDirection === 'pull';
+      const sender = pull ? targetConn : localPinned;
+      const receiver = pull ? localPinned : targetConn;
+      const senderDir = pull ? spec.remoteDir : spec.localDir;
+      const receiverDir = pull ? spec.localDir : spec.remoteDir;
+
+      const scanned = await receiver.call('scan-dir', {
+        directory: receiverDir,
+        includeBuild: Boolean(spec.includeBuild),
+        includeSecrets: Boolean(spec.includeSecrets)
+      });
+      const meta = await sender.call('prepare', {
+        sync: true,
+        sourceDir: senderDir,
+        targetEntries: scanned.entries,
+        includeBuild: Boolean(spec.includeBuild),
+        includeSecrets: Boolean(spec.includeSecrets)
+      });
+      if (!meta.files) {
+        void sender.call('cancel', { id: meta.id }).catch(() => {});
+        targetConn.close();
+        localPinned.close();
+        onToast?.({
+          kind: 'info',
+          title: `${pull ? '增量回传' : '增量同步'} · ${row.title}`,
+          detail: '两边项目文件完全一致，无需传输。'
+        });
+        return;
+      }
+      const handle = copyTasks.startTask({
+        title: spec.title || row.title,
+        targetMachine: spec.destLabel || row.targetMachine,
+        sourceClient: spec.sourceClient,
+        targetClient: spec.targetClient,
+        sourceRoot: spec.localDir,
+        withFiles: true,
+        syncDirection: spec.syncDirection,
+        unchangedFiles: meta.unchangedFiles || 0,
+        unchangedBytes: meta.unchangedBytes || 0,
+        totalBytes: meta.bytes || 0,
+        totalFiles: meta.files || 0,
+        totalThreads: 0,
+        initialTransport: spec.transport === 'relay' ? 'relay' : 'lan',
+        retrySpec: spec,
+        connection: targetConn,
+        extraClose: localPinned.close,
+        run: (onProgress, signal) => transferParts(sender.call, receiver, meta, {
+          directory: receiverDir,
+          syncMode: 'incremental',
+          transport: spec.transport || 'auto',
+          manualAddress: spec.manualAddress || '',
+          compress: true
+        }, onProgress, signal)
+      });
+      onOpenCenter?.('transfers');
+      void handle.promise.catch(() => {});
+      return;
+    }
+
+    const meta = await localPinned.call('prepare', {
+      agent: spec.sourceAgent,
+      threadId: spec.threadId || undefined,
+      workspaceId: spec.workspaceId || undefined,
+      withFiles: Boolean(spec.withFiles),
+      includeBuild: Boolean(spec.includeBuild),
+      includeSecrets: Boolean(spec.includeSecrets)
+    });
+    const handle = copyTasks.startTask({
+      title: spec.title || row.title || meta.name,
+      targetMachine: spec.destLabel || row.targetMachine,
+      sourceClient: spec.sourceClient,
+      targetClient: spec.targetClient,
+      sourceRoot: meta.root || spec.sourceRoot || '',
+      withFiles: meta.withFiles,
+      totalBytes: meta.bytes || 0,
+      totalFiles: meta.files || 0,
+      totalThreads: meta.threads || 0,
+      initialTransport: spec.destLocal ? 'local' : spec.transport === 'relay' ? 'relay' : 'lan',
+      retrySpec: spec,
+      connection: targetConn,
+      extraClose: localPinned.close,
+      run: (onProgress, signal) => transferParts(localPinned.call, targetConn, meta, {
+        agent: spec.targetAgent,
+        directory: spec.directory,
+        name: spec.name,
+        sameMachine: Boolean(spec.destLocal),
+        transport: spec.destLocal ? 'relay' : (spec.transport || 'auto'),
+        manualAddress: spec.manualAddress || '',
+        compress: true
+      }, onProgress, signal)
+    });
+    onOpenCenter?.('transfers');
+    void handle.promise.catch(() => {});
+  } catch (error) {
+    try { targetConn?.close?.(); } catch { /* ignore */ }
+    localPinned.close();
+    onToast?.({
+      kind: 'error',
+      title: `重试失败 · ${row.title}`,
+      detail: error?.message || '请检查目标电脑连接后重试。'
+    });
+  }
+}
+
+export function openWorkspaceSync({ row, content, element, api, relay, copyTasks, onBackground, onDismiss }) {
+  const baseSpec = row?.retrySpec || {};
+  const localDirDefault = row.sourceRoot || baseSpec.localDir || baseSpec.sourceRoot || '';
+  const remoteDirDefault = row.syncDirection === 'pull'
+    ? (baseSpec.remoteDir || '')
+    : (row.dest || baseSpec.remoteDir || '');
+
+  const form = element('form', '', 'create-form');
+  const field = (label, node) => {
+    const wrapper = element('label', '', 'create-field');
+    wrapper.append(element('span', label), node);
+    return wrapper;
+  };
+  const option = (label, value) => {
+    const el = element('option', label);
+    el.value = value;
+    return el;
+  };
+
+  const title = element('strong', (row.title || '项目') + (row.targetMachine ? ' · ' + row.targetMachine : ''));
+
+  const direction = element('select');
+  direction.id = 'sync-direction';
+  direction.append(
+    option('增量传输（推送更新：本机 → 目标电脑）', 'push'),
+    option('增量回传（拉回更新：目标电脑 → 本机）', 'pull')
+  );
+
+  const localInput = element('input');
+  localInput.id = 'sync-local-dir';
+  localInput.required = true;
+  localInput.value = localDirDefault;
+  localInput.placeholder = '本机项目目录路径';
+
+  const remoteInput = element('input');
+  remoteInput.id = 'sync-remote-dir';
+  remoteInput.required = true;
+  remoteInput.value = remoteDirDefault;
+  remoteInput.placeholder = '目标电脑项目目录路径';
+
+  const transport = element('select');
+  transport.id = 'sync-transport';
+  transport.append(
+    option('自动（优先局域网加密直传，不通走公网）', 'auto'),
+    option('仅局域网直传（大项目推荐，不走公网流量）', 'lan'),
+    option('公网中继 / P2P 加密通道', 'relay')
+  );
+  if (['auto', 'lan', 'relay'].includes(baseSpec.transport)) transport.value = baseSpec.transport;
+
+  const lanInput = element('input');
+  lanInput.id = 'sync-lan-address';
+  lanInput.value = baseSpec.manualAddress || '';
+  lanInput.placeholder = '留空自动发现，或手动填写如 192.168.1.20';
+  const lanField = field('目标局域网地址（可选）', lanInput);
+
+  const includeBuild = element('input');
+  includeBuild.type = 'checkbox';
+  includeBuild.checked = Boolean(baseSpec.includeBuild);
+  const buildRow = element('label', '', 'config-check');
+  buildRow.append(includeBuild, element('span', '包含构建与依赖目录（.git、node_modules、.venv、缓存等）'));
+
+  const includeSecrets = element('input');
+  includeSecrets.type = 'checkbox';
+  includeSecrets.checked = Boolean(baseSpec.includeSecrets);
+  const secretRow = element('label', '', 'config-check');
+  secretRow.append(includeSecrets, element('span', '包含环境与密钥文件（.env、.pem、.key 等敏感信息）'));
+
+  const hint = element('p', '仅传输新增或修改过的文件，保留两边原有未变动文件，不会删除目标目录里的其他文件。', 'subtext');
+  const status = element('p', '', 'subtext');
+  status.setAttribute('role', 'status');
+  status.style.whiteSpace = 'pre-wrap';
+
+  const submit = element('button', '比对差异', 'action-button primary');
+  submit.type = 'submit';
+  const cancelBtn = element('button', '返回消息中心', 'action-button');
+  cancelBtn.type = 'button';
+
+  for (const sel of [direction, transport]) {
+    sel.style.cssText = 'width:100%;min-width:0;min-height:42px;background:var(--surface);color:inherit;border:1px solid var(--thin-line);border-radius:10px;padding:6px';
+  }
+
+  const fields = element('fieldset', '', 'create-form');
+  fields.style.cssText = 'border:0;padding:0;margin:0;min-width:0';
+  fields.append(
+    title,
+    field('同步方向', direction),
+    field('本机项目目录', localInput),
+    field('目标电脑项目目录', remoteInput),
+    field('传输通道', transport),
+    lanField,
+    buildRow,
+    secretRow,
+    hint
+  );
+  form.append(fields, status, submit, cancelBtn);
+  content.append(form);
+
+  let diffState = null; // { sender, receiver, meta, targetConn, localPinned, pull, localDir, remoteDir }
+  let closed = false;
+
+  function syncUi() {
+    lanField.hidden = transport.value === 'relay';
+  }
+  syncUi();
+
+  function clearDiff() {
+    if (!diffState) return;
+    const old = diffState;
+    diffState = null;
+    void old.sender?.call('cancel', { id: old.meta.id }).catch(() => {});
+    try { old.targetConn?.close?.(); } catch { /* ignore */ }
+    old.localPinned?.close?.();
+    submit.textContent = '比对差异';
+  }
+
+  transport.addEventListener('change', () => { syncUi(); clearDiff(); });
+  fields.addEventListener('input', clearDiff);
+  cancelBtn.onclick = () => onBackground?.();
+
+  onDismiss?.(() => {
+    closed = true;
+    clearDiff();
+  });
+
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (closed) return;
+    fields.disabled = submit.disabled = true;
+    try {
+      const pull = direction.value === 'pull';
+      const localDir = localInput.value.trim();
+      const remoteDir = remoteInput.value.trim();
+
+      if (!diffState) {
+        status.textContent = '正在连接两台电脑并扫描目录差异…';
+        const sourceHostId = baseSpec.sourceHostId || (relay?.active ? (relay.getStatus?.().hostId || '') : '');
+        const localPinned = createPinnedSource(api, relay, sourceHostId);
+        let targetConn = null;
+        try {
+          targetConn = await openTargetFromSpec(baseSpec, { api, relay });
+          if (closed) { targetConn.close(); localPinned.close(); return; }
+          const sender = pull ? targetConn : localPinned;
+          const receiver = pull ? localPinned : targetConn;
+          const senderDir = pull ? remoteDir : localDir;
+          const receiverDir = pull ? localDir : remoteDir;
+
+          const scanned = await receiver.call('scan-dir', {
+            directory: receiverDir,
+            includeBuild: includeBuild.checked,
+            includeSecrets: includeSecrets.checked
+          });
+          if (closed) { targetConn.close(); localPinned.close(); return; }
+          const meta = await sender.call('prepare', {
+            sync: true,
+            sourceDir: senderDir,
+            targetEntries: scanned.entries,
+            includeBuild: includeBuild.checked,
+            includeSecrets: includeSecrets.checked
+          });
+          if (closed) {
+            void sender.call('cancel', { id: meta.id }).catch(() => {});
+            targetConn.close();
+            localPinned.close();
+            return;
+          }
+
+          if (!meta.files) {
+            void sender.call('cancel', { id: meta.id }).catch(() => {});
+            targetConn.close();
+            localPinned.close();
+            status.textContent = `两边项目文件完全一致（共核对 ${meta.unchangedFiles || 0} 个文件，无需传输）。`;
+            return;
+          }
+
+          diffState = { sender, receiver, meta, targetConn, localPinned, pull, localDir, remoteDir };
+          const dirLabel = pull ? '增量回传（目标电脑 → 本机）' : '增量传输（本机 → 目标电脑）';
+          const lines = [
+            dirLabel,
+            `新增 ${meta.addedFiles || 0} 个文件 · 更新 ${meta.updatedFiles || 0} 个文件 · 实际需传输 ${formatSize(meta.bytes)}`,
+            `未变更跳过 ${meta.unchangedFiles || 0} 个文件（省去 ${formatSize(meta.unchangedBytes || 0)}）`
+          ];
+          if (meta.skipped > 0) {
+            lines.push(`规则过滤跳过 ${meta.skipped} 项` + (meta.skippedBytes > 0 ? `（${formatSize(meta.skippedBytes)}）` : ''));
+          }
+          status.textContent = lines.join('\n');
+          submit.textContent = pull ? '确认增量回传' : '确认增量推送';
+          return;
+        } catch (error) {
+          try { targetConn?.close?.(); } catch { /* ignore */ }
+          localPinned.close();
+          throw error;
+        }
+      }
+
+      // Hand off to background task manager and close sheet into message center
+      const current = diffState;
+      diffState = null;
+      const syncRetrySpec = {
+        ...baseSpec,
+        kind: 'sync',
+        title: row.title,
+        syncDirection: current.pull ? 'pull' : 'push',
+        localDir: current.localDir,
+        remoteDir: current.remoteDir,
+        includeBuild: includeBuild.checked,
+        includeSecrets: includeSecrets.checked,
+        transport: transport.value,
+        manualAddress: lanInput.value.trim()
+      };
+      const receiverDir = current.pull ? current.localDir : current.remoteDir;
+      const handle = copyTasks.startTask({
+        title: row.title,
+        targetMachine: row.targetMachine || baseSpec.destLabel || '',
+        sourceClient: baseSpec.sourceClient || '',
+        targetClient: baseSpec.targetClient || '',
+        sourceRoot: current.localDir,
+        withFiles: true,
+        syncDirection: current.pull ? 'pull' : 'push',
+        unchangedFiles: current.meta.unchangedFiles || 0,
+        unchangedBytes: current.meta.unchangedBytes || 0,
+        totalBytes: current.meta.bytes || 0,
+        totalFiles: current.meta.files || 0,
+        totalThreads: 0,
+        initialTransport: transport.value === 'relay' ? 'relay' : 'lan',
+        retrySpec: syncRetrySpec,
+        connection: current.targetConn,
+        extraClose: current.localPinned.close,
+        run: (onProgress, signal) => transferParts(current.sender.call, current.receiver, current.meta, {
+          directory: receiverDir,
+          syncMode: 'incremental',
+          transport: transport.value,
+          manualAddress: lanInput.value.trim(),
+          compress: true
+        }, onProgress, signal)
+      });
+      void handle.promise.catch(() => {});
+      onBackground?.();
+    } catch (error) {
+      status.textContent = error?.message || '同步准备失败。';
+      submit.textContent = '比对差异';
+    } finally {
+      fields.disabled = submit.disabled = false;
     }
   };
 }

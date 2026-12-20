@@ -2537,13 +2537,14 @@ async function configure(request, response, endpoint, pathname, searchParams) {
   const hasAccess = () => hasManagementAccess(cookies, endpoint, request);
   const locked = () => json(response, 401, { error: '请打开启动窗口中的管理链接，或输入当前启用的长效配对码。' });
   if (!hasAccess()) return locked();
-  const copyRoute = post && pathname.match(/^\/api\/configuration\/copy\/(prepare|read|targets|folders|begin|write|cancel|push|status)$/);
+  const copyRoute = post && pathname.match(/^\/api\/configuration\/copy\/(prepare|read|targets|folders|begin|write|cancel|push|status|scan-dir)$/);
   if (copyRoute) {
-    const maxBody = copyRoute[1] === 'write' ? 6 * 1024 * 1024 : 65536;
+    const maxBody = ['write', 'prepare'].includes(copyRoute[1]) ? 12 * 1024 * 1024 : 65536;
     const body = await readJson(request, maxBody);
     if (!hasAccess()) return locked();
     const result = await workspaceCopy.request(copyRoute[1], body);
-    if (result.ids) logEvent(endpoint, '收到会话/项目副本 · ' + result.ids.length + ' 条会话');
+    if (result.ids?.length) logEvent(endpoint, '收到会话/项目副本 · ' + result.ids.length + ' 条会话');
+    else if (result.syncMode === 'incremental') logEvent(endpoint, '收到增量同步 · ' + (result.files || 0) + ' 个文件');
     return json(response, 200, result);
   }
   if (post && pathname === backupPath) return handleConfigurationBackup(request, response, endpoint, hasAccess, fromStartup);
