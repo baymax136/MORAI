@@ -19,18 +19,22 @@ if (!opener || !/^https?:\/\//.test(source) || new URL(source).origin !== source
     port.onmessage = async ({ data: { id, action, body } }) => {
       if (action === 'close') { port.close(); window.close(); return; }
       try {
-        if (!['targets', 'folders', 'begin', 'write', 'cancel'].includes(action) ||
-            (['write', 'cancel'].includes(action) && (!job || job !== body.id)) ||
+        if (!['targets', 'folders', 'begin', 'write', 'cancel', 'status'].includes(action) ||
+            (['write', 'cancel', 'status'].includes(action) && (!job || job !== body.id)) ||
             (action === 'begin' && job)) throw new Error('无效的接收操作。');
         const response = await fetch('/api/configuration/copy/' + action, {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
         });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || '请先配对目标电脑。');
-        if (action === 'begin') job = result.id;
+        if (action === 'begin') {
+          job = result.id;
+          if (result.lan?.urls?.length) status.textContent = '已就绪，支持局域网高速直传…';
+        }
         if (action === 'write') status.textContent = result.dest ? '已保存到 ' + result.dest : '正在接收项目…';
+        if (action === 'status' && result.result?.dest) status.textContent = '已保存到 ' + result.result.dest;
         port.postMessage({ id, result });
-        if (result.dest && action === 'write' || action === 'cancel') port.close();
+        if ((result.dest && action === 'write') || action === 'cancel') port.close();
       } catch (error) {
         status.textContent = error.message;
         port.postMessage({ id, error: error.message });

@@ -109,7 +109,7 @@ function grouped(hosts, acknowledged) {
 }
 
 export function installConversationActivity({ trigger, homeTrigger, api, machines, relay, currentMachine, acknowledged,
-  openPanel, jumpLocal, relativeTime, report, notificationsEnabled, setSystemNotifications }) {
+  openPanel, jumpLocal, relativeTime, report, notificationsEnabled, setSystemNotifications, copyTasks, downloadsHub }) {
   const badge = element('span', '', 'activity-count');
   badge.hidden = true;
   badge.setAttribute('aria-hidden', 'true');
@@ -118,6 +118,7 @@ export function installConversationActivity({ trigger, homeTrigger, api, machine
   let panel, running, directoryTimer, wakeTimer, directoryRequest, popup, connectedMachine;
   let relayState = relay.active && relay.getStatus().state;
   let filter = 'all';
+  let activeTab = 'messages';
   let directory, directoryAt = 0;
   const bridge = globalThis.moraiTaskNotifications;
   const watching = () => Boolean(running && bridge && notificationsEnabled());
@@ -221,23 +222,128 @@ export function installConversationActivity({ trigger, homeTrigger, api, machine
       counts.all++;
       counts[row.kind]++;
     }
-    badge.hidden = !counts.all;
-    badge.textContent = counts.all > 99 ? '99+' : String(counts.all);
+    const copyActive = copyTasks?.activeCount?.() || 0;
+    const downloadActive = downloadsHub?.activeCount?.() || 0;
+    const totalBadge = counts.all + copyActive + downloadActive;
+    badge.hidden = !totalBadge;
+    badge.textContent = totalBadge > 99 ? '99+' : String(totalBadge);
     badge.dataset.pending = String(counts.pending > 0);
-    trigger.title = [t('消息中心'), ...Object.keys(priority).map(key => t(filters[key]) + ' ' + counts[key])].join(' · ');
+    const titleParts = [t('消息中心'), ...Object.keys(priority).map(key => t(filters[key]) + ' ' + counts[key])];
+    if (copyActive) titleParts.push('转移中 ' + copyActive);
+    if (downloadActive) titleParts.push('下载中 ' + downloadActive);
+    trigger.title = titleParts.join(' · ');
     if (!panel) return;
     const request = directoryRequest || [...hosts.values()].some(host => host.request);
     panel.refresh.disabled = Boolean(request) && !groups.some(group => group.data);
+
+    if (panel.tabs) {
+      const copyTotal = copyTasks?.getRows?.().length || 0;
+      const dlTotal = downloadsHub?.getRows?.().length || 0;
+      const tabCounts = {
+        messages: counts.all,
+        transfers: copyActive || copyTotal,
+        downloads: downloadActive || dlTotal
+      };
+      const tabActiveFlags = {
+        messages: counts.pending > 0,
+        transfers: copyActive > 0,
+        downloads: downloadActive > 0
+      };
+      for (const [tabKey, btn] of panel.tabs) {
+        btn.setAttribute('aria-pressed', String(activeTab === tabKey));
+        const pill = btn.querySelector('span');
+        if (pill) {
+          const val = tabCounts[tabKey];
+          pill.hidden = !val;
+          pill.textContent = val > 99 ? '99+' : String(val);
+          pill.dataset.live = String(Boolean(tabActiveFlags[tabKey]));
+        }
+      }
+    }
+
+    if (panel.filterBar) panel.filterBar.hidden = activeTab !== 'messages';
+
+    if (activeTab === 'transfers' && copyTasks) {
+      panel.downloadCtrl?.stop?.();
+      panel.downloadCtrl = null;
+      const copySig = 'transfers:' + JSON.stringify(copyTasks.getRows().map(r => [r.id, r.status, r.bytes, r.files, r.speedBps, r.currentFile, r.error, r.dest]));
+      if (panel.signature !== copySig) {
+        panel.signature = copySig;
+        copyTasks.renderPanel(panel.list);
+      }
+      return;
+    }
+
+    if (activeTab === 'downloads' && downloadsHub) {
+      const dlSig = 'downloads';
+      if (panel.signature !== dlSig) {
+        panel.signature = dlSig;
+        panel.downloadCtrl?.stop?.();
+        panel.downloadCtrl = downloadsHub.renderPanel(panel.list);
+      } else {
+        panel.downloadCtrl?.refresh?.();
+      }
+      return;
+    }
+
+    panel.downloadCtrl?.stop?.();
+    panel.downloadCtrl = null;
+
     for (const [key, button] of panel.buttons) {
       button.setAttribute('aria-pressed', String(filter === key));
       button.lastChild.textContent = counts[key];
     }
-    const signature = JSON.stringify([filter, !counts[filter] && Boolean(request), groups.map(({ key, state, name, rows, recent, unavailable }) =>
-      [key, state, name, rows, recent, unavailable]), Math.floor(Date.now() / 60000)]);
+    const activeCopyRows = copyTasks?.getRows?.().filter(r => r.status === 'running') || [];
+    const activeDlRows = downloadsHub?.getRows?.().filter(r => r.status === '下载中') || [];
+    const signature = JSON.stringify([
+      'messages',
+      filter,
+      !counts[filter] && Boolean(request),
+      activeCopyRows.map(r => [r.id, r.bytes, r.totalBytes, r.speedBps, r.currentFile]),
+      activeDlRows.map(r => [r.name, r.loaded, r.total]),
+      groups.map(({ key, state, name, rows, recent, unavailable }) => [key, state, name, rows, recent, unavailable]),
+      Math.floor(Date.now() / 60000)
+    ]);
     if (panel.signature === signature) return;
     panel.signature = signature;
     const focused = document.activeElement?.dataset?.key;
     const cards = [];
+    if (filter === 'all' || filter === 'running') {
+      if (activeCopyRows.length) {
+        const box = element('section', '', 'activity-host activity-live-section');
+        const head = element('div', '', 'activity-head');
+        head.append(icon('computer'), element('strong', '进行中的转移'));
+        const viewAll = element('button', '查看全部', 'action-button');
+        viewAll.type = 'button';
+        viewAll.onclick = () => switchTab('transfers');
+        head.append(viewAll);
+        box.append(head, ...activeCopyRows.map(r => copyTasks.renderTaskCard(r, { compact: true })));
+        cards.push(box);
+      }
+      if (activeDlRows.length) {
+        const box = element('section', '', 'activity-host activity-live-section');
+        const head = element('div', '', 'activity-head');
+        head.append(icon('folder'), element('strong', '进行中的下载'));
+        const viewAll = element('button', '查看全部', 'action-button');
+        viewAll.type = 'button';
+        viewAll.onclick = () => switchTab('downloads');
+        head.append(viewAll);
+        for (const r of activeDlRows) {
+          const pct = r.total > 0 ? Math.min(100, Math.floor((r.loaded || 0) * 100 / r.total)) : null;
+          const rowEl = element('div', '', 'copy-task-card');
+          const rowHead = element('div', '', 'copy-task-head');
+          rowHead.append(element('strong', r.name), element('span', pct === null ? '下载中' : pct + '%', 'activity-status'));
+          const track = element('div', '', 'copy-task-track');
+          const fill = element('div', '', 'copy-task-fill');
+          if (pct === null) { track.dataset.indeterminate = 'true'; fill.style.width = '35%'; }
+          else fill.style.width = pct + '%';
+          track.append(fill);
+          rowEl.append(rowHead, track);
+          box.append(rowEl);
+        }
+        cards.push(box);
+      }
+    }
     for (const host of groups) {
       const rows = host.rows.filter(row => filter === 'all' || row.kind === filter);
       if (filter !== 'all' && !rows.length) continue;
@@ -442,13 +548,53 @@ export function installConversationActivity({ trigger, homeTrigger, api, machine
     }
   }
 
-  trigger.addEventListener('click', () => {
+  function switchTab(nextTab) {
+    if (!panel) return;
+    if (activeTab !== nextTab) {
+      activeTab = nextTab;
+      panel.signature = '';
+      panel.list.scrollTop = 0;
+    }
+    render();
+  }
+
+  function openCenter(initialTab = 'messages') {
     filter = 'all';
-    const content = openPanel(() => { panel = null; });
+    activeTab = (initialTab === 'transfers' && copyTasks) || (initialTab === 'downloads' && downloadsHub)
+      ? initialTab
+      : 'messages';
+    const content = openPanel(() => {
+      panel?.downloadCtrl?.stop?.();
+      panel = null;
+    });
+    let tabs = null;
+    let tabBar = null;
+    if (copyTasks || downloadsHub) {
+      tabBar = element('div', '', 'activity-tabs');
+      tabBar.setAttribute('role', 'tablist');
+      tabs = new Map();
+      const defs = [
+        ['messages', '消息'],
+        ...(copyTasks ? [['transfers', '转移']] : []),
+        ...(downloadsHub ? [['downloads', '下载']] : [])
+      ];
+      for (const [key, label] of defs) {
+        const btn = element('button', label);
+        btn.type = 'button';
+        btn.dataset.tab = key;
+        const pill = element('span', '', 'activity-tab-pill');
+        pill.hidden = true;
+        btn.append(pill);
+        btn.onclick = () => switchTab(key);
+        tabs.set(key, btn);
+        tabBar.append(btn);
+      }
+    }
     const bar = element('div', '', 'activity-filters');
     const buttons = new Map();
     for (const [key, label] of Object.entries(filters)) {
       const button = element('button', label);
+      button.type = 'button';
       button.append(element('b'));
       button.onclick = () => {
         if (filter !== key) panel.list.scrollTop = 0;
@@ -462,7 +608,7 @@ export function installConversationActivity({ trigger, homeTrigger, api, machine
     reload.onclick = () => void refresh(true);
     bar.append(reload);
     const list = element('div', '', 'activity-list');
-    panel = { buttons, refresh: reload, list, expanded: new Set() };
+    panel = { tabs, filterBar: bar, buttons, refresh: reload, list, expanded: new Set(), downloadCtrl: null };
     if (bridge) {
       const settings = element('div', '', 'activity-notifications');
       const toggle = panel.toggle = element('button', watching() ? '关闭系统通知' : '开启系统通知', 'action-button');
@@ -474,11 +620,16 @@ export function installConversationActivity({ trigger, homeTrigger, api, machine
       settings.append(element('small', '接收各电脑的待处理和完成提醒，后台运行时会显示常驻通知。'), toggle);
       content.append(settings);
     }
+    if (tabBar) content.append(tabBar);
     content.append(bar, list);
     render();
     void refresh(true);
-  });
-  homeTrigger?.addEventListener('click', () => trigger.click());
+  }
+
+  trigger.addEventListener('click', () => openCenter('messages'));
+  homeTrigger?.addEventListener('click', () => openCenter('messages'));
+  copyTasks?.onChange?.(() => render());
+  downloadsHub?.onChange?.(() => render());
 
   function pause() {
     clearTimeout(wakeTimer);
@@ -514,6 +665,7 @@ export function installConversationActivity({ trigger, homeTrigger, api, machine
     relayState = next;
   });
   return {
+    open: openCenter,
     render,
     handlesNativeAlerts: () => watching() && hosts.get('current')?.state === 'ready',
     check() {

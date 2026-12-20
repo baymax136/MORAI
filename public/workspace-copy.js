@@ -1,3 +1,51 @@
+const CLIENT_LABELS = { codex: 'Codex', kimi: 'Kimi Code', antigravity: 'Antigravity' };
+
+function formatSize(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
+  if (bytes < 1073741824) return (bytes / 1048576).toFixed(2) + ' MB';
+  return (bytes / 1073741824).toFixed(2) + ' GB';
+}
+
+function formatDuration(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) return '';
+  if (seconds < 60) return Math.max(1, Math.round(seconds)) + ' 秒';
+  const m = Math.floor(seconds / 60);
+  const s = Math.round(seconds % 60);
+  if (m < 60) return `${m} 分 ${s} 秒`;
+  return `${Math.floor(m / 60)} 小时 ${m % 60} 分`;
+}
+
+function transportLabel(detail) {
+  if (!detail) return '';
+  if (detail.transport === 'local') return '本机跨客户端转移';
+  if (detail.transport === 'lan') {
+    let host = '';
+    try { host = detail.endpoint ? ' · ' + new URL(detail.endpoint).hostname : ''; } catch { /* ignore */ }
+    return '局域网加密直传' + host;
+  }
+  if (detail.transport === 'p2p') return '公网 WebRTC P2P';
+  if (detail.transport === 'turn') return '公网 TURN 加速';
+  if (detail.transport === 'relay') return '公网加密中继';
+  return '直连加密传输';
+}
+
+function sleep(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason || new DOMException('Aborted', 'AbortError'));
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason || new DOMException('Aborted', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 function directConnection(origin) {
   const url = new URL('/copy-receiver.html', origin);
   const token = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
@@ -26,13 +74,14 @@ function directConnection(origin) {
         else row.resolve(data.result);
       };
       resolve({
+        transportKind: () => 'direct',
         call(action, body) {
           return new Promise((resolve, reject) => {
             const id = ++sequence;
             const timer = setTimeout(() => {
               pending.delete(id);
               reject(new Error('目标电脑响应超时。'));
-            }, 90000);
+            }, 120000);
             pending.set(id, { resolve, reject, timer });
             port.postMessage({ action, body, id });
           });
@@ -53,21 +102,108 @@ function directConnection(origin) {
 export async function transferParts(source, target, meta, options, progress, signal) {
   let receiver;
   let completed = false;
+  let nextRead = null;
   try {
     receiver = await target.call('begin', { meta, ...options });
+    const allowLan = Boolean(receiver?.lan?.urls?.length || (receiver?.lan && options.manualAddress))
+      && options.transport !== 'relay'
+      && options.sameMachine !== true;
+
+    if (allowLan) {
+      progress?.(0, {
+        phase: 'probing',
+        transport: 'lan',
+        bytes: 0,
+        totalBytes: meta.bytes || 0,
+        files: 0,
+        totalFiles: meta.files || 0,
+        currentFile: '正在探测局域网加密直连…'
+      });
+      signal.throwIfAborted();
+      const pushed = await source('push', {
+        id: meta.id,
+        lan: receiver.lan,
+        transport: options.transport || 'auto',
+        manualAddress: options.manualAddress || ''
+      }).catch(error => {
+        if (options.transport === 'lan') throw error;
+        return { ok: false, fallback: 'relay', reason: error.message };
+      });
+
+      if (pushed?.ok) {
+        while (true) {
+          signal.throwIfAborted();
+          const st = await source('status', { id: meta.id });
+          if (st.progress) progress?.(st.progress.bytes || 0, st.progress);
+          if (st.phase === 'done') {
+            if (!st.result?.ok || !st.result?.dest) throw new Error('未确认目标电脑已保存。');
+            completed = true;
+            return st.result;
+          }
+          if (st.phase === 'error') {
+            throw new Error(st.error || '局域网直传失败。');
+          }
+          await sleep(300, signal);
+        }
+      }
+
+      if (options.transport === 'lan') {
+        throw new Error(pushed?.reason || '无法建立局域网直连。');
+      }
+      progress?.(0, {
+        phase: 'fallback',
+        transport: target.transportKind?.() || 'relay',
+        bytes: 0,
+        totalBytes: meta.bytes || 0,
+        files: 0,
+        totalFiles: meta.files || 0,
+        currentFile: '局域网不可达，已自动切换为加密通道传输…',
+        fallbackReason: pushed?.reason || ''
+      });
+    }
+
+    const startedAt = Date.now();
+    const useCompress = options.compress === true;
+    const channelKind = options.sameMachine ? 'local' : (target.transportKind?.() || 'direct');
+    nextRead = source('read', { id: meta.id, seq: 0, ...(useCompress ? { compress: true } : {}) });
+
     for (let seq = 0; ; seq++) {
       signal.throwIfAborted();
-      const batch = await source('read', { id: meta.id, seq });
+      const batch = await nextRead;
+      nextRead = null;
       signal.throwIfAborted();
+
+      // Overlap reading the next batch while writing the current batch (2-stage pipeline)
+      if (!batch.done) {
+        nextRead = source('read', { id: meta.id, seq: seq + 1 });
+        nextRead.catch(() => {});
+      }
+
       const result = await target.call('write', { id: receiver.id, seq, ...batch });
       if (batch.done) {
         if (!result.ok || !result.dest) throw new Error('未确认目标电脑已保存。');
         completed = true;
-        return result;
+        return { ...result, transport: channelKind };
       }
-      progress(result.bytes);
+
+      const elapsedSec = Math.max(0.05, (Date.now() - startedAt) / 1000);
+      const bytes = result.bytes || 0;
+      const speedBps = Math.round(bytes / elapsedSec);
+      const remaining = Math.max(0, (meta.bytes || 0) - bytes);
+      const etaSeconds = speedBps > 0 ? Math.ceil(remaining / speedBps) : null;
+      progress?.(bytes, {
+        phase: 'transferring',
+        transport: options.sameMachine ? 'local' : (target.transportKind?.() || channelKind),
+        bytes,
+        totalBytes: meta.bytes || 0,
+        files: result.files ?? 0,
+        totalFiles: meta.files || 0,
+        speedBps,
+        etaSeconds
+      });
     }
   } finally {
+    nextRead?.catch(() => {});
     if (!completed) {
       void source('cancel', { id: meta.id }).catch(() => {});
       if (receiver) await target.call('cancel', { id: receiver.id }).catch(() => {});
@@ -75,7 +211,7 @@ export async function transferParts(source, target, meta, options, progress, sig
   }
 }
 
-export function openWorkspaceCopy({ content, element, api, agent, client, machine, spec, destinations, picker, onDismiss }) {
+export function openWorkspaceCopy({ content, element, api, agent, client, machine, spec, destinations, picker, onDismiss, copyTasks, onBackground }) {
   const source = (action, body) => api('/api/configuration/copy/' + action, body);
   const form = element('form', '', 'create-form');
   const field = (label, node) => {
@@ -88,106 +224,307 @@ export function openWorkspaceCopy({ content, element, api, agent, client, machin
     el.value = value;
     return el;
   };
+
   const status = element('p', '', 'subtext');
   status.setAttribute('role', 'status');
+  status.style.whiteSpace = 'pre-wrap';
+
+  const progressBox = element('div', '', 'copy-progress-box');
+  progressBox.hidden = true;
+  progressBox.style.cssText = 'display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:10px;border:1px solid var(--thin-line);background:var(--surface)';
+  const progressHead = element('div', '');
+  progressHead.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;font-weight:600';
+  const progressBadge = element('span', '');
+  const progressPct = element('span', '');
+  progressHead.append(progressBadge, progressPct);
+  const progressTrack = element('div', '');
+  progressTrack.style.cssText = 'height:8px;border-radius:999px;background:var(--thin-line);overflow:hidden';
+  const progressFill = element('div', '');
+  progressFill.style.cssText = 'height:100%;width:0%;border-radius:999px;background:var(--accent, #2166db);transition:width .2s ease';
+  progressTrack.append(progressFill);
+  const progressMeta = element('div', '', 'subtext');
+  progressMeta.style.cssText = 'font-size:12px;margin:0;white-space:pre-wrap;word-break:break-all';
+  progressBox.append(progressHead, progressTrack, progressMeta);
+
   const title = element('strong', spec.title);
   const select = element('select');
   select.id = 'copy-machine';
   for (const dest of destinations) select.append(option(dest.label, dest.id));
   const connect = element('button', '连接目标电脑', 'action-button');
   connect.type = 'button';
+
   const account = element('select');
   account.id = 'copy-account';
+  const crossClientNote = element('p', '', 'subtext');
+  crossClientNote.hidden = true;
+  crossClientNote.style.margin = '0';
+
   const mode = element('select');
   mode.id = 'copy-mode';
-  mode.append(option(spec.threadId ? '仅复制这条会话' : '仅复制工作区全部会话', 'sessions'), option('会话和项目文件', 'project'));
+  mode.append(
+    option(spec.threadId ? '仅复制这条会话' : '仅复制工作区全部会话', 'sessions'),
+    option('会话和项目文件', 'project')
+  );
+
+  const transport = element('select');
+  transport.id = 'copy-transport';
+  transport.append(
+    option('自动（优先局域网加密直传，不通走公网）', 'auto'),
+    option('仅局域网直传（大项目推荐，不走公网流量）', 'lan'),
+    option('公网中继 / P2P 加密通道', 'relay')
+  );
+  const transportField = field('传输通道', transport);
+
+  const lanInput = element('input');
+  lanInput.id = 'copy-lan-address';
+  lanInput.placeholder = '留空自动发现，或手动填写如 192.168.1.20';
+  const lanAddressField = field('目标局域网地址（可选）', lanInput);
+  lanAddressField.hidden = true;
+
   const directory = element('input');
   directory.id = 'copy-directory';
   directory.required = true;
   directory.placeholder = '输入或选择目标电脑上的目录';
+
   const name = element('input');
   name.id = 'copy-folder-name';
   name.placeholder = '新建文件夹名称';
   name.maxLength = 200;
   const folder = field('项目文件夹名', name);
-  const extra = element('input');
-  extra.type = 'checkbox';
-  const extras = element('label', '', 'config-check');
-  extras.append(extra, element('span', '同时复制 .git、依赖、.env 和密钥文件，可能包含敏感信息'));
+
+  const includeBuild = element('input');
+  includeBuild.id = 'copy-include-build';
+  includeBuild.type = 'checkbox';
+  const includeBuildRow = element('label', '', 'config-check');
+  includeBuildRow.append(includeBuild, element('span', '包含构建与依赖目录（.git、node_modules、.venv、缓存等）'));
+
+  const includeSecrets = element('input');
+  includeSecrets.id = 'copy-include-secrets';
+  includeSecrets.type = 'checkbox';
+  const includeSecretsRow = element('label', '', 'config-check');
+  includeSecretsRow.append(includeSecrets, element('span', '包含环境与密钥文件（.env、.pem、.key 等敏感信息）'));
+
   const info = element('p', '', 'subtext');
   const start = element('button', '检查复制内容', 'action-button primary');
   start.type = 'submit';
   const cancel = element('button', '取消传输', 'action-button');
   cancel.type = 'button';
   cancel.hidden = true;
-  let connection, preview, abort, closed = false;
+  const runBg = element('button', '后台运行（消息中心查看）', 'action-button primary');
+  runBg.type = 'button';
+  runBg.hidden = true;
+
+  let connection, preview, abort, activeHandle, closed = false;
+  let currentDest = null;
+  let availableTargets = [];
+
   const fields = element('fieldset', '', 'create-form');
   fields.style.cssText = 'border:0;padding:0;margin:0;min-width:0';
   const details = element('div', '', 'create-form');
   details.hidden = true;
-  details.append(field('接手账号', account), field('复制范围', mode), field('目标目录', directory),
-    ...picker(directory, null, path => connection.call('folders', { path })), folder, extras, info);
-  for (const input of [account, mode, select]) input.style.cssText = 'width:100%;min-width:0;min-height:42px;background:var(--surface);color:inherit;border:1px solid var(--thin-line);border-radius:10px;padding:6px';
+  details.append(
+    field('接手客户端 / 账号', account),
+    crossClientNote,
+    field('复制范围', mode),
+    transportField,
+    lanAddressField,
+    field('目标目录', directory),
+    ...picker(directory, null, path => connection.call('folders', { path })),
+    folder,
+    includeBuildRow,
+    includeSecretsRow,
+    info
+  );
+  for (const input of [account, mode, select, transport]) {
+    input.style.cssText = 'width:100%;min-width:0;min-height:42px;background:var(--surface);color:inherit;border:1px solid var(--thin-line);border-radius:10px;padding:6px';
+  }
   fields.append(title, field('复制到', select), connect, details);
   start.hidden = true;
-  form.append(fields, status, start, cancel);
+  form.append(fields, progressBox, status, start, runBg, cancel);
   content.append(form);
+
   if (!destinations.length) {
     connect.disabled = true;
-    status.textContent = '请先在电脑列表配对另一台电脑。两台电脑都需要升级到支持复制的版本。';
+    status.textContent = '请先在电脑列表配对另一台电脑，或在本机接入其他客户端。';
   }
+
+  function selectedTarget() {
+    return availableTargets.find(item => item.id === account.value) || null;
+  }
+
+  function updateCrossClientHint() {
+    const targetInfo = selectedTarget();
+    const targetClient = targetInfo?.client || client;
+    if (targetClient && targetClient !== client) {
+      crossClientNote.hidden = false;
+      crossClientNote.textContent = `跨客户端转移：将把 ${CLIENT_LABELS[client] || client} 会话转换为通用历史，交给 ${CLIENT_LABELS[targetClient] || targetClient} 接手继续对话。`;
+    } else {
+      crossClientNote.hidden = true;
+      crossClientNote.textContent = '';
+    }
+  }
+
   function clearPreview() {
     if (preview) void source('cancel', { id: preview.id }).catch(() => {});
     preview = undefined;
     start.textContent = '检查复制内容';
     if (connection) status.textContent = '';
   }
+
   function sync() {
-    const project = mode.value === 'project';
-    folder.hidden = extras.hidden = !project;
+    const isLocal = currentDest?.local === true;
+    if (isLocal) {
+      mode.value = 'sessions';
+      mode.disabled = true;
+    } else {
+      mode.disabled = false;
+    }
+    const project = mode.value === 'project' && !isLocal;
+    folder.hidden = includeBuildRow.hidden = includeSecretsRow.hidden = !project;
     name.required = project;
-    info.textContent = project ? '项目将写入新文件夹，不覆盖现有文件。默认跳过依赖、版本历史和环境文件。始终跳过登录目录与符号链接。'
-      : '会话副本保存在所选目录的新子文件夹内，后续对话使用所选目录。仅复制已保存的文字和工具记录，不含原始附件。';
+    transportField.hidden = isLocal;
+    lanAddressField.hidden = isLocal || transport.value === 'relay';
+    info.textContent = isLocal
+      ? '本机跨客户端转移无需复制项目文件，将直接把会话导入目标客户端并指向所选目录。超长会话上下文会自动折叠以保证可继续对话。'
+      : project
+        ? '项目将写入新文件夹，不覆盖现有文件。默认跳过依赖、构建缓存、.git 和环境密钥文件；大项目将优先通过局域网加密二进制流直传并支持断点续传。'
+        : '会话副本保存在所选目录的新子文件夹内，后续对话使用所选目录。支持跨客户端转移（如 Codex ↔ Kimi ↔ Antigravity）。';
+    updateCrossClientHint();
   }
+
+  function updateProgressView(bytes, detail) {
+    progressBox.hidden = false;
+    const total = detail?.totalBytes ?? preview?.bytes ?? 0;
+    const pct = total > 0 ? Math.min(100, Math.round((bytes / total) * 100)) : (detail?.phase === 'done' ? 100 : 15);
+    progressBadge.textContent = transportLabel(detail) || '正在传输';
+    progressPct.textContent = total > 0 ? pct + '%' : '';
+    progressFill.style.width = pct + '%';
+
+    const lines = [];
+    if (total > 0) {
+      const parts = [`${formatSize(bytes)} / ${formatSize(total)}`];
+      if (detail?.totalFiles) parts.push(`${detail.files ?? 0} / ${detail.totalFiles} 个文件`);
+      if (detail?.speedBps > 0) parts.push(formatSize(detail.speedBps) + '/s');
+      if (detail?.etaSeconds != null && detail.etaSeconds > 0) parts.push('约剩 ' + formatDuration(detail.etaSeconds));
+      lines.push(parts.join(' · '));
+    }
+    if (detail?.wireBytes > 0 && bytes > 1024 * 64 && detail.wireBytes < bytes * 0.92) {
+      const saved = Math.round((1 - detail.wireBytes / bytes) * 100);
+      lines.push(`已启用流式压缩：实际传输 ${formatSize(detail.wireBytes)}（节省 ${saved}% 流量）`);
+    }
+    if (detail?.resumedFiles > 0) {
+      lines.push(`已断点续传：跳过目标端已校验的 ${detail.resumedFiles} 个文件`);
+    }
+    if (detail?.currentFile) {
+      lines.push(detail.currentFile);
+    }
+    progressMeta.textContent = lines.join('\n');
+  }
+
   sync();
   mode.addEventListener('change', sync);
+  transport.addEventListener('change', sync);
+  account.addEventListener('change', () => { updateCrossClientHint(); clearPreview(); });
   fields.addEventListener('input', clearPreview);
+
   select.onchange = () => {
     connection?.close();
     connection = null;
-    directory.value = name.value = '';
-    details.hidden = start.hidden = true;
+    currentDest = null;
+    availableTargets = [];
+    directory.value = name.value = lanInput.value = '';
+    details.hidden = start.hidden = progressBox.hidden = true;
     connect.hidden = false;
+    const chosen = destinations.find(d => d.id === select.value);
+    connect.textContent = chosen?.local ? '在本机选择目标客户端' : '连接目标电脑';
+    status.textContent = '';
   };
+
+  if (destinations.length) {
+    const initial = destinations.find(d => d.id === select.value);
+    connect.textContent = initial?.local ? '在本机选择目标客户端' : '连接目标电脑';
+  }
+
   connect.onclick = async () => {
     const dest = destinations.find(d => d.id === select.value);
     if (!dest) return;
     connect.disabled = select.disabled = true;
-    status.textContent = dest.origin ? '请在接收窗口确认来源，然后回到这里。' : '正在连接目标电脑…';
+    status.textContent = dest.local
+      ? '正在加载本机可用客户端…'
+      : dest.origin
+        ? '请在接收窗口确认来源，然后回到这里。'
+        : '正在连接目标电脑…';
     try {
-      connection = dest.origin ? await directConnection(dest.origin) : dest.open();
+      if (dest.local) {
+        connection = {
+          transportKind: () => 'local',
+          call: (action, body) => source(action, body),
+          close() {}
+        };
+      } else {
+        connection = dest.origin ? await directConnection(dest.origin) : dest.open();
+      }
       if (closed) { connection.close(); return; }
-      const data = await connection.call('targets', { client });
-      if (data.machineId === machine.id) throw new Error('请选择另一台电脑。');
+      const data = await connection.call('targets', { all: true, client });
+      if (!dest.local && data.machineId === machine.id) throw new Error('请选择另一台电脑，或选择「本机（转到其他客户端）」。');
       if (dest.machineId && dest.machineId !== data.machineId) throw new Error('目标电脑身份已变化，请重新配对。');
-      if (!data.agents?.length) throw new Error('目标电脑尚未接入同类客户端。');
-      account.replaceChildren(...data.agents.map(a => option(a.label, a.id)));
+      let agents = Array.isArray(data.agents) ? data.agents : [];
+      if (dest.local) {
+        agents = agents.filter(a => a.id !== agent);
+      }
+      if (!agents.length) {
+        throw new Error(dest.local ? '本机暂无其他已接入的客户端或账号可接收。' : '目标电脑尚未接入支持的客户端（Codex / Kimi / Antigravity）。');
+      }
+      // Put same client first for remote machine; put other clients first for local machine
+      agents.sort((a, b) => {
+        const aSame = (a.client || client) === client;
+        const bSame = (b.client || client) === client;
+        if (aSame !== bSame) return dest.local ? (aSame ? 1 : -1) : (aSame ? -1 : 1);
+        return String(a.label || a.id).localeCompare(String(b.label || b.id));
+      });
+      availableTargets = agents;
+      currentDest = dest;
+      account.replaceChildren(...agents.map(a => {
+        const badge = a.client && a.client !== client ? ` [跨客户端 · ${CLIENT_LABELS[a.client] || a.client}]` : '';
+        return option((a.label || a.id) + badge, a.id);
+      }));
       connect.hidden = true;
       details.hidden = start.hidden = false;
+      if (dest.local && spec.root && !directory.value) {
+        directory.value = spec.root;
+      }
+      sync();
       status.textContent = '';
     } catch (error) {
       connection?.close();
       connection = null;
+      currentDest = null;
       status.textContent = error.message;
-    } finally { connect.disabled = select.disabled = false; }
+    } finally {
+      connect.disabled = select.disabled = false;
+    }
   };
-  cancel.onclick = () => abort?.abort();
+
+  cancel.onclick = () => {
+    if (activeHandle) activeHandle.cancel();
+    else abort?.abort();
+  };
+  runBg.onclick = () => {
+    activeHandle?.detachUi();
+    onBackground?.();
+  };
   onDismiss(() => {
     closed = true;
-    abort?.abort();
     clearPreview();
+    if (activeHandle) {
+      // Keep the transfer running in background when user closes the modal!
+      activeHandle.detachUi();
+      return;
+    }
+    abort?.abort();
     if (!abort) connection?.close();
   });
+
   form.onsubmit = async event => {
     event.preventDefault();
     if (!connection || abort || closed) return;
@@ -195,38 +532,155 @@ export function openWorkspaceCopy({ content, element, api, agent, client, machin
     try {
       if (!preview) {
         status.textContent = '正在清点会话和项目文件…';
-        const meta = await source('prepare', { agent, threadId: spec.threadId, workspaceId: spec.workspaceId,
-          withFiles: mode.value === 'project', includeExtra: extra.checked });
+        progressBox.hidden = true;
+        const isLocal = currentDest?.local === true;
+        const meta = await source('prepare', {
+          agent,
+          threadId: spec.threadId,
+          workspaceId: spec.workspaceId,
+          withFiles: !isLocal && mode.value === 'project',
+          includeBuild: includeBuild.checked,
+          includeSecrets: includeSecrets.checked
+        });
         if (closed) { void source('cancel', { id: meta.id }).catch(() => {}); return; }
         preview = meta;
-        status.textContent = [meta.root, meta.threads + ' 条会话 · ' + meta.files + ' 个文件 · ' +
-          (meta.bytes / 1048576).toFixed(2) + ' MB · 跳过 ' + meta.skipped + ' 项',
-          '请确认允许目标账号查看以上对话与文件。复制完成后请在目标电脑的「管理客户端」勾选对应的「已接收」入口。'].filter(Boolean).join('\n');
-        status.style.whiteSpace = 'pre-wrap';
+        if (isLocal && !directory.value.trim() && meta.root) {
+          directory.value = meta.root;
+        }
+        if (!isLocal && mode.value === 'project' && !name.value.trim() && meta.name) {
+          name.value = meta.name;
+        }
+
+        const lines = [];
+        if (meta.root) lines.push(meta.root);
+        const summary = [
+          meta.threads + ' 条会话',
+          meta.files + ' 个文件',
+          formatSize(meta.bytes),
+          '跳过 ' + meta.skipped + ' 项' + (meta.skippedBytes > 0 ? '（省去 ' + formatSize(meta.skippedBytes) + '）' : '')
+        ].join(' · ');
+        lines.push(summary);
+        if (meta.largestFiles?.length) {
+          const top = meta.largestFiles.slice(0, 3).map(f => `${f.name} (${formatSize(f.size)})`).join('、');
+          lines.push('较大文件：' + top);
+        }
+        if (meta.bytes >= 50 * 1048576 && currentDest?.isRelay && transport.value !== 'lan') {
+          lines.push('提示：项目超过 50 MB。如果两台电脑在同一局域网内，将自动启用局域网加密直传以获得最高速度。');
+        }
+        const targetInfo = selectedTarget();
+        const targetClient = targetInfo?.client || client;
+        if (targetClient !== client) {
+          lines.push(`跨客户端导入：${CLIENT_LABELS[client] || client} → ${CLIENT_LABELS[targetClient] || targetClient}`);
+        }
+        lines.push('请确认允许目标账号查看以上对话与文件。完成后可在目标电脑的「管理客户端」勾选对应的「已接收」入口。');
+        status.textContent = lines.join('\n');
         start.textContent = '确认复制';
         return;
       }
+
       const meta = preview;
       preview = null;
-      abort = new AbortController();
+      const transferOptions = {
+        agent: account.value,
+        directory: directory.value.trim(),
+        name: name.value.trim(),
+        sameMachine: currentDest?.local === true,
+        transport: currentDest?.local ? 'relay' : transport.value,
+        manualAddress: lanInput.value.trim(),
+        compress: true
+      };
+      const targetInfo = selectedTarget();
+      const targetClient = targetInfo?.client || client;
+      const ownedConnection = connection;
+
       start.hidden = true;
       cancel.hidden = false;
-      status.textContent = '正在复制，请保持此页打开…';
-      const res = await transferParts(source, connection, meta, { agent: account.value,
-        directory: directory.value.trim(), name: name.value.trim() }, bytes => {
-          status.textContent = '正在复制 ' + (bytes / 1048576).toFixed(2) + ' / ' + (meta.bytes / 1048576).toFixed(2) + ' MB';
-        }, abort.signal);
-      status.textContent = '复制完成 · ' + res.ids.length + ' 条会话\n' + res.dest + '\n在目标电脑的「管理客户端」选择「' + res.label + '」。';
+      runBg.hidden = !copyTasks;
+      status.textContent = copyTasks
+        ? '正在后台传输，你可以关闭此窗口，进度将显示在顶部导航栏和消息中心…'
+        : '正在准备传输，请保持此页打开…';
+      progressBox.hidden = false;
+      updateProgressView(0, {
+        phase: 'starting',
+        transport: currentDest?.local ? 'local' : transport.value === 'relay' ? 'relay' : 'lan',
+        totalBytes: meta.bytes,
+        totalFiles: meta.files,
+        currentFile: '正在与目标电脑协商传输通道…'
+      });
+
+      const handleProgress = (bytes, detail) => {
+        if (closed) return;
+        updateProgressView(bytes, detail);
+        status.textContent = detail?.fallbackReason
+          ? '局域网不可达（' + detail.fallbackReason + '），已自动切换加密通道传输…'
+          : '正在复制 ' + formatSize(bytes) + (meta.bytes > 0 ? ' / ' + formatSize(meta.bytes) : '');
+      };
+
+      let res;
+      if (copyTasks) {
+        // Hand connection ownership to the background task manager so closing this modal never kills it.
+        connection = null;
+        activeHandle = copyTasks.startTask({
+          title: spec.title || meta.name || '项目与会话',
+          targetMachine: currentDest?.label || '',
+          sourceClient: client,
+          targetClient,
+          withFiles: meta.withFiles,
+          totalBytes: meta.bytes || 0,
+          totalFiles: meta.files || 0,
+          totalThreads: meta.threads || 0,
+          initialTransport: currentDest?.local ? 'local' : transport.value === 'relay' ? 'relay' : 'lan',
+          connection: ownedConnection,
+          run: (onProgress, signal) => transferParts(source, ownedConnection, meta, transferOptions, (bytes, detail) => {
+            onProgress(bytes, detail);
+            handleProgress(bytes, detail);
+          }, signal)
+        });
+        res = await activeHandle.promise;
+        activeHandle = null;
+      } else {
+        abort = new AbortController();
+        res = await transferParts(source, ownedConnection, meta, transferOptions, handleProgress, abort.signal);
+        ownedConnection.close();
+        connection = null;
+      }
+
+      if (closed) return;
+      updateProgressView(meta.bytes || 0, {
+        phase: 'done',
+        transport: res.transport || (currentDest?.local ? 'local' : 'direct'),
+        endpoint: res.endpoint,
+        totalBytes: meta.bytes || 0,
+        files: meta.files || 0,
+        totalFiles: meta.files || 0,
+        wireBytes: res.wireBytes,
+        currentFile: '校验通过，已保存'
+      });
+      const doneLines = [
+        '复制完成 · ' + res.ids.length + ' 条会话' + (res.transport ? ' · ' + transportLabel(res) : ''),
+        res.dest,
+        '在目标电脑的「管理客户端」选择「' + res.label + '」。'
+      ];
+      status.textContent = doneLines.join('\n');
       fields.hidden = true;
-      connection.close();
     } catch (error) {
-      status.textContent = abort?.signal.aborted ? '复制已取消。' : error.message;
+      if (closed) return;
+      const cancelled = abort?.signal.aborted || error?.name === 'AbortError' || /已取消/.test(error?.message || '');
+      status.textContent = cancelled ? '复制已取消。' : error.message;
+      progressBox.hidden = true;
       start.textContent = '检查复制内容';
       start.hidden = false;
+      // Connection was closed by failed background task; prompt reconnect if needed
+      if (!connection) {
+        details.hidden = start.hidden = true;
+        connect.hidden = false;
+      }
     } finally {
-      if (closed) connection?.close();
+      activeHandle = null;
+      if (closed && !copyTasks) connection?.close();
       abort = null;
       cancel.hidden = true;
+      runBg.hidden = true;
       fields.disabled = start.disabled = false;
     }
   };

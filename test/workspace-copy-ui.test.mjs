@@ -120,6 +120,14 @@ test('两台 MORAI 直连，手机配置 Kimi 聚合并复制项目到指定目�
   await page.getByRole('button', { name: '确认复制' }).click();
   await page.getByText(/复制完成 · 1 条会话/).waitFor();
   assert.equal(await readFile(join(target.dir, 'Copied', 'hello.txt'), 'utf8'), 'source');
+  // 转移完成后顶部进度圆环自动隐藏，页面弹出完成提示，且可在消息中心「转移」和「下载」标签页查看
+  assert.equal(await page.locator('#copy-activity').isHidden(), true);
+  await page.locator('.app-toast').filter({ hasText: /转移完成/ }).waitFor();
+  await page.locator('.app-toast .app-toast-btn').click();
+  await page.locator('.activity-tabs button[data-tab="transfers"][aria-pressed="true"]').waitFor();
+  await page.locator('.copy-task-card[data-status="done"]').filter({ hasText: /项目会话/ }).waitFor();
+  await page.locator('.activity-tabs button[data-tab="downloads"]').click();
+  await page.locator('.activity-tabs button[data-tab="downloads"][aria-pressed="true"]').waitFor();
   const result = await page.request.get(target.origin + '/api/agents/kimi-inbox/threads');
   const list = await result.json();
   assert.equal(list.threads.length, 1);

@@ -3,7 +3,8 @@ import { installQuickSettings } from './quick-settings.js';
 import { bindPetSize, isSettingLocked, lockControls } from './setting-controls.js';
 import { initRelayTransport } from './relay-transport.js?v=workspace-copy-1';
 import { openWorkspaceCopy } from './workspace-copy.js';
-import { installConversationActivity } from './conversation-activity.js?v=activity-events-1';
+import { createCopyTaskManager } from './copy-tasks.js';
+import { installConversationActivity } from './conversation-activity.js?v=activity-hub-1';
 import { copyText, element, formatTime, transcriptSearchContent } from './message.js';
 import { installPairing } from './pairing.js?v=pwa-colors-1';
 import { installSpeechTools, writeSpeechRange } from './speech-tools.js';
@@ -27,7 +28,15 @@ import { dismissibleError, localizeError, localizeErrorMessage } from './error-t
 import { createUsageCircle, exhaustedQuotaInfo, formatQuotaCountdown } from './usage-circles.js';
 import { createTaskAlertMonitor, notificationSound, saveNotificationSound, playNotificationTone, requestTaskNotificationPermission } from './notifications.js?v=activity-1';
 import * as workspaceDownloads from './workspace-download.js';
-import { downloadWorkspaceLink, openWorkspaceFilesSheet, setDownloadMachine, showDownloads } from './workspace-files.js?v=resume-1';
+import {
+  downloadWorkspaceLink,
+  getDownloadsSnapshot,
+  onDownloadChange,
+  openWorkspaceFilesSheet,
+  renderDownloadsPanel,
+  setDownloadMachine,
+  showDownloads
+} from './workspace-files.js?v=activity-hub-1';
 import { openWebTerminalSheet } from './web-terminal.js';
 import { buildThreadMarkdown, downloadMarkdownFile, openShareCardSheet, openSubagentsSheet } from './share-export.js';
 import { openHandoffSheet } from './thread-handoff.js';
@@ -577,9 +586,84 @@ function itemUrl(threadId, id, query, base = agentBase()) {
 }
 const readItem = (threadId, id, query) => request(itemUrl(threadId, id, query));
 readItem.url = itemUrl;
+const toastStack = byId('app-toast-stack');
+function syncToastHost() {
+  if (!toastStack) return;
+  const openDialogs = [...document.querySelectorAll('dialog[open]')];
+  const host = openDialogs.at(-1) || document.body;
+  if (toastStack.parentElement !== host) host.append(toastStack);
+}
+sheet?.addEventListener('close', () => {
+  if (toastStack && toastStack.parentElement !== document.body) document.body.append(toastStack);
+});
+function showAppToast({ title, detail = '', kind = 'info', actionLabel = '', onAction, duration = 6000 } = {}) {
+  if (!toastStack || !title) return;
+  if (preference('notify-sound', 'true') === 'true' && (kind === 'success' || kind === 'error')) {
+    try { playNotificationTone(kind === 'error' ? 'error' : 'complete'); } catch { /* ignore */ }
+  }
+  syncToastHost();
+  const card = element('div', '', 'app-toast');
+  card.dataset.kind = kind;
+  const body = element('div', '', 'app-toast-body');
+  body.append(element('strong', title));
+  if (detail) body.append(element('small', detail));
+  const actions = element('div', '', 'app-toast-actions');
+  const dismiss = () => {
+    clearTimeout(timer);
+    card.remove();
+  };
+  if (actionLabel && onAction) {
+    const btn = element('button', actionLabel, 'action-button app-toast-btn');
+    btn.type = 'button';
+    btn.onclick = () => { dismiss(); onAction(); };
+    actions.append(btn);
+  }
+  const closeBtn = element('button', '×', 'icon-button app-toast-close');
+  closeBtn.type = 'button';
+  closeBtn.setAttribute('aria-label', '关闭提示');
+  closeBtn.onclick = dismiss;
+  actions.append(closeBtn);
+  card.append(body, actions);
+  toastStack.append(card);
+  while (toastStack.children.length > 3) toastStack.firstElementChild?.remove();
+  const timer = setTimeout(dismiss, duration);
+}
+
 const downloadActivity = byId('download-activity');
+const copyActivity = byId('copy-activity');
 const refreshDownloads = setDownloadMachine(() => machine?.id || '', downloadActivity);
-downloadActivity?.addEventListener('click', () => showDownloads({ showSheet, api }));
+const openDownloadsCenter = () => {
+  if (conversationActivity?.open) conversationActivity.open('downloads');
+  else showDownloads({ showSheet, api });
+};
+downloadActivity?.addEventListener('click', openDownloadsCenter);
+const copyTasks = createCopyTaskManager({
+  getMachineId: () => machine?.id || '',
+  indicator: copyActivity,
+  onToast: showAppToast,
+  onOpenCenter: tab => conversationActivity?.open?.(tab || 'transfers')
+});
+onDownloadChange(event => {
+  const detail = event?.detail;
+  if (!detail?.row) return;
+  if (detail.type === 'done') {
+    showAppToast({
+      kind: 'success',
+      title: `下载完成 · ${detail.row.name}`,
+      detail: '可在消息中心查看或打开已下载文件',
+      actionLabel: '消息中心',
+      onAction: () => openDownloadsCenter()
+    });
+  } else if (detail.type === 'error') {
+    showAppToast({
+      kind: 'error',
+      title: `下载失败 · ${detail.row.name}`,
+      detail: detail.error?.message || '请检查网络连接后重试',
+      actionLabel: '查看详情',
+      onAction: () => openDownloadsCenter()
+    });
+  }
+});
 function browseWorkspace(defaultTab, initialPath, initialDirectory) {
   if (!selected) return;
   const threadId = selected;
@@ -2844,10 +2928,12 @@ function pickerMenu(title, glyph, label, value, back, { pinAction, deleteAction,
         ...machines.savedMachines().filter(m => m.origin !== location.origin && m.id !== machine.id)
           .map(m => ({ id: m.origin, origin: m.origin, label: m.name + '（直连）', machineId: m.id })),
         ...(relay?.savedMachines?.() ?? []).filter(m => m.hostId !== relay.getStatus?.().hostId)
-          .map(m => ({ id: m.hostId, label: (m.machineName || 'MORAI') + '（公网中继）', open: () => relay.openCopy(m.hostId) }))
+          .map(m => ({ id: m.hostId, label: (m.machineName || 'MORAI') + '（公网中继）', isRelay: true, open: () => relay.openCopy(m.hostId) })),
+        { id: '__local__', local: true, label: (machine.name || '本机') + '（转到其他客户端）', machineId: machine.id }
       ];
       openWorkspaceCopy({ content: showSheet(caption, false, back), client, machine, destinations,
         agent: activeAgent, api, element, picker: computerFolderPicker, spec: { title, ...copy },
+        copyTasks, onBackground: () => { if (sheet.open) sheet.close(); },
         onDismiss: handler => { dismissSheetContent = handler; } });
     }));
   }
@@ -3037,7 +3123,7 @@ function threadRow(row, onSelect, back, pinnedShortcut = false) {
     pickerMenu(row.title, 'link', '复制会话链接', location.origin + (activeAgent === 'codex' ? '/?thread=' : '/?agent=' + activeAgent + '&thread=') + row.id, back, {
       rename: desktopOnly ? undefined : () => renameThreadFromList(row, back, openOptions),
       handoff: () => void openThreadMenuHandoff(row, back, openOptions),
-      copy: { threadId: row.id },
+      copy: { threadId: row.id, root: workspaces.find(w => w.id === row.workspaceId || w.aliases?.includes(row.workspaceId))?.path || '' },
       subagents: desktopOnly ? undefined : () => openSubagentsSheet({
         showSheet: title => showSheet(title, false, openOptions), api, agentBase, threadId: row.id
       }),
@@ -3218,7 +3304,7 @@ function mountThreadBrowser(content, { inSidebar = false, preferredWorkspace } =
     header.append(toggle);
     if (workspace.path) {
       header.append(pickerIcon('more', workspace.name + ' 的选项', () =>
-        pickerMenu(workspace.name, 'folder', '复制文件夹路径', workspace.path, back, { copy: { workspaceId: workspace.id } })));
+        pickerMenu(workspace.name, 'folder', '复制文件夹路径', workspace.path, back, { copy: { workspaceId: workspace.id, root: workspace.path } })));
     }
     if (agentCapabilities().createThread !== false) {
       header.append(pickerIcon('chat-plus', '在 ' + workspace.name + ' 新建会话', () => createThread(workspace.id)));
@@ -4155,6 +4241,7 @@ function syncModeButtons() {
   byId('choose-clients').hidden = !paired || Boolean(activeAgent);
   byId('manage-clients').hidden = !paired;
   refreshDownloads?.();
+  copyTasks?.refresh?.();
   const isChatgpt = conversationMode === 'chatgpt';
   const modeSwitchEl = byId('mode-switch');
   if (modeSwitchEl) modeSwitchEl.hidden = threadTrigger.disabled;
@@ -4726,7 +4813,7 @@ byId('settings-trigger').addEventListener('click', event => {
 byId('settings-open-full')?.addEventListener('click', openFullConfiguration);
 byId('quick-downloads')?.addEventListener('click', () => {
   closeSettingsMenu();
-  showDownloads({ showSheet, api });
+  openDownloadsCenter();
 });
 byId('quick-remote')?.addEventListener('click', () => {
   closeSettingsMenu();
@@ -7173,6 +7260,7 @@ async function switchAndroidHost(hostId, previousId) {
   floatingPet.setCustomPets(customPets);
   machine = cached?.machine;
   refreshDownloads?.();
+  copyTasks?.refresh?.();
   threads = cached?.threads || [];
   workspaces = cached?.workspaces || [];
   threadsReadAt = 0;
@@ -7370,6 +7458,13 @@ conversationActivity = installConversationActivity({
   trigger: byId('activity-trigger'), homeTrigger: homeActivity, api, machines, relay,
   currentMachine: () => paired ? machine : undefined, acknowledged, relativeTime,
   notificationsEnabled, setSystemNotifications,
+  copyTasks,
+  downloadsHub: {
+    activeCount: () => getDownloadsSnapshot().activeCount,
+    getRows: () => getDownloadsSnapshot().rows,
+    renderPanel: container => renderDownloadsPanel(container, { api }),
+    onChange: listener => onDownloadChange(listener)
+  },
   openPanel(dismiss) {
     const content = showSheet('消息中心');
     dismissSheetContent = dismiss;

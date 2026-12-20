@@ -494,14 +494,18 @@ const workspaceCopy = createWorkspaceCopy({
       }
     };
   },
-  targets: client => providerRegistry.summaries().filter(a => a.client === client && !a.id.endsWith('-inbox'))
-    .map(({ id, label }) => ({ id, label })),
+  targets: client => providerRegistry.summaries()
+    .filter(a => ['codex', 'kimi', 'antigravity'].includes(a.client)
+      && (!client || a.client === client)
+      && !a.id.endsWith('-inbox')
+      && !a.id.endsWith('-pool'))
+    .map(({ id, label, client: itemClient }) => ({ id, label, client: itemClient })),
   async register(client, account, conversations, cwd) {
     const dest = inbox(client);
     const ids = dest.importConversations(conversations, account);
     if (!ids.length) await dest.createWorkspace({ path: cwd, name: basename(cwd) || '接收的项目' });
     currentMachine();
-    return { agent: dest.id, label: dest.label, ids };
+    return { agent: dest.id, label: dest.label, client, ids };
   }
 });
 machine.defaultAgent = providerRegistry.defaultId();
@@ -736,6 +740,7 @@ const staticFiles = new Map([
   ['/configuration-mcp.js', './public/configuration-mcp.js', 'text/javascript'],
   ['/configuration-transfer.js', './public/configuration-transfer.js', 'text/javascript'],
   ['/workspace-copy.js', './public/workspace-copy.js', 'text/javascript'],
+  ['/copy-tasks.js', './public/copy-tasks.js', 'text/javascript'],
   ['/copy-receiver.html', './public/copy-receiver.html', 'text/html'],
   ['/copy-receiver.js', './public/copy-receiver.js', 'text/javascript'],
   ['/configuration.css', './public/configuration.css', 'text/css'],
@@ -2532,12 +2537,13 @@ async function configure(request, response, endpoint, pathname, searchParams) {
   const hasAccess = () => hasManagementAccess(cookies, endpoint, request);
   const locked = () => json(response, 401, { error: '请打开启动窗口中的管理链接，或输入当前启用的长效配对码。' });
   if (!hasAccess()) return locked();
-  const copyRoute = post && pathname.match(/^\/api\/configuration\/copy\/(prepare|read|targets|folders|begin|write|cancel)$/);
+  const copyRoute = post && pathname.match(/^\/api\/configuration\/copy\/(prepare|read|targets|folders|begin|write|cancel|push|status)$/);
   if (copyRoute) {
-    const body = await readJson(request, copyRoute[1] === 'write' ? 2 * 1024 * 1024 : 32768);
+    const maxBody = copyRoute[1] === 'write' ? 6 * 1024 * 1024 : 65536;
+    const body = await readJson(request, maxBody);
     if (!hasAccess()) return locked();
     const result = await workspaceCopy.request(copyRoute[1], body);
-    if (result.ids) logEvent(endpoint, '收到跨电脑副本 · ' + result.ids.length + ' 条会话');
+    if (result.ids) logEvent(endpoint, '收到会话/项目副本 · ' + result.ids.length + ' 条会话');
     return json(response, 200, result);
   }
   if (post && pathname === backupPath) return handleConfigurationBackup(request, response, endpoint, hasAccess, fromStartup);

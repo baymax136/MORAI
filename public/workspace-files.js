@@ -215,7 +215,8 @@ export function setDownloadMachine(getId, button) {
   indicator = button;
   return refreshDownloads;
 }
-function refreshDownloads() {
+function refreshDownloads(eventDetail = null) {
+  downloadChanges.dispatchEvent(new CustomEvent('change', { detail: eventDetail }));
   if (!indicator) return;
   const active = downloads().rows.filter(item => item.status === '下载中');
   indicator.hidden = !active.length;
@@ -233,6 +234,16 @@ function refreshDownloads() {
 }
 const transfersByMachine = new Map();
 const downloadChanges = new EventTarget();
+
+export function getDownloadsSnapshot() {
+  const { rows } = downloads();
+  return { rows, activeCount: rows.filter(item => item.status === '下载中').length };
+}
+
+export function onDownloadChange(listener) {
+  downloadChanges.addEventListener('change', listener);
+  return () => downloadChanges.removeEventListener('change', listener);
+}
 
 function fileDownloadUrl(base, path) {
   return base + '/file?' + new URLSearchParams({ path, download: '1' });
@@ -289,9 +300,13 @@ async function trackDownload(name, url, run, progress) {
     if (row.status === '已完成' && row.url && downloads().key === key) {
       downloadChanges.dispatchEvent(new CustomEvent('saved', { detail: row }));
     }
+    if (row.status === '已完成') {
+      downloadChanges.dispatchEvent(new CustomEvent('change', { detail: { type: 'done', row } }));
+    }
     return saved;
   } catch (error) {
     row.status = '下载失败';
+    downloadChanges.dispatchEvent(new CustomEvent('change', { detail: { type: 'error', row, error } }));
     throw error;
   } finally { persistDownloads(key, rows); refreshDownloads(); }
 }
@@ -352,9 +367,8 @@ async function openWithApp(row, { status, current, cached, mime, signal }) {
   status.append(choose);
 }
 
-export function showDownloads({ showSheet, api }) {
+export function renderDownloadsPanel(content, { api }) {
   const { key, rows } = downloads();
-  const content = showSheet('下载记录与进度');
   const list = element('div');
   const status = element('p', '', 'subtext');
   status.role = 'status';
@@ -364,7 +378,7 @@ export function showDownloads({ showSheet, api }) {
   clear.type = 'button';
   clear.onclick = () => remove();
   header.append(count, clear);
-  content.append(header, status, list);
+  content.replaceChildren(header, status, list);
   function remove(target) {
     if (!list.isConnected || downloads().key !== key) return;
     const removed = rows.filter(row => row.status !== '下载中' && (!target || row === target));
@@ -383,6 +397,7 @@ export function showDownloads({ showSheet, api }) {
     status.replaceChildren();
     forgetDownloads(removed);
     refresh();
+    refreshDownloads();
   }
   async function open(row, external = false) {
     const current = () => downloads().key === key && list.isConnected;
@@ -438,6 +453,11 @@ export function showDownloads({ showSheet, api }) {
     if (rows.some(row => row.status === '下载中')) timer = setTimeout(refresh, 350);
   }
   refresh();
+  return { refresh, stop: () => clearTimeout(timer) };
+}
+
+export function showDownloads({ showSheet, api }) {
+  return renderDownloadsPanel(showSheet('下载记录与进度'), { api });
 }
 
 export function downloadWorkspaceFile(url, name, report = () => {}, cached, progress) {

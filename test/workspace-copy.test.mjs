@@ -1,11 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, readdir, writeFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createWorkspaceCopy } from '../lib/workspace-copy.mjs';
 import { transferParts } from '../public/workspace-copy.js';
 import { createContinuityProvider } from '../lib/providers/continuity.mjs';
+import { historyPrompt } from '../lib/portable-history.mjs';
+import { pushOverLan } from '../lib/workspace-copy-stream.mjs';
 
 async function pair(t) {
   const base = await mkdtemp(join(tmpdir(), 'morai-workspace-pair-'));
@@ -95,4 +98,205 @@ test('拒绝路径穿越、同机、坏校验、缺页，失败清理暂存目�
     await assert.rejects(recv('write', { id, seq: 0, parts: part ? [part] : [], done: true }));
     assert.deepEqual(await readdir(dest), []);
   }
+});
+
+test('大项目局域网加密二进制直传：压缩生效、构建目录统计、无断点文件残留且校验令牌', async t => {
+  const { src, recv, root, dest } = await pair(t);
+  // 添加可压缩大源码文件、不可压缩二进制文件、以及默认应跳过的构建目录
+  const bigCode = 'export function hello(x) { return x * 2 + "重复源码内容"; }\n'.repeat(40000); // ~2.2 MB
+  const randomBin = randomBytes(768 * 1024); // 768 KB incompressible
+  await mkdir(join(root, 'node_modules', 'pkg'), { recursive: true });
+  await writeFile(join(root, 'node_modules', 'pkg', 'bundle.js'), 'x'.repeat(200000));
+  await writeFile(join(root, 'src', 'big.js'), bigCode);
+  await writeFile(join(root, 'assets.zip'), randomBin);
+
+  const meta = await src('prepare', { workspaceId: 'project', withFiles: true });
+  assert.ok(meta.skippedBytes >= 200000, '应统计跳过的构建依赖体积');
+  assert.ok(meta.largestFiles.some(f => f.name === 'src/big.js'), '应列出较大文件');
+
+  const events = [];
+  const res = await transferParts(
+    src,
+    { call: recv },
+    meta,
+    { agent: 'kimi', directory: dest, name: 'BigProject', transport: 'lan' },
+    (bytes, detail) => events.push({ bytes, ...detail }),
+    new AbortController().signal
+  );
+
+  assert.equal(res.transport, 'lan');
+  assert.ok(res.wireBytes > 0 && res.wireBytes < meta.bytes * 0.65, '源码应被流式压缩显著减小传输体积');
+  assert.equal(await readFile(join(res.dest, 'src', 'big.js'), 'utf8'), bigCode);
+  assert.deepEqual(await readFile(join(res.dest, 'assets.zip')), randomBin);
+  const topEntries = await readdir(res.dest);
+  assert.ok(!topEntries.includes('.morai-resume.json'), '完成后不应残留断点状态文件');
+  assert.ok(!topEntries.includes('node_modules'), '默认应跳过 node_modules');
+  assert.ok(events.some(e => e.transport === 'lan'), '应向前端上报局域网通道进度');
+});
+
+test('局域网不可达时：仅局域网模式严格拦截，自动模式无缝回退压缩流水线通道', async t => {
+  const { src, recv, root, dest } = await pair(t);
+  const meta1 = await src('prepare', { workspaceId: 'project', withFiles: true });
+
+  // 伪造一个不可达的局域网端口，测试“仅局域网”拒绝走回退通道
+  const unreachableTarget = {
+    async call(action, payload) {
+      const res = await recv(action, payload);
+      if (action === 'begin' && res.lan) {
+        return { ...res, lan: { ...res.lan, urls: ['http://127.0.0.1:1'] } };
+      }
+      return res;
+    }
+  };
+  await assert.rejects(
+    transferParts(src, unreachableTarget, meta1, { agent: 'kimi', directory: dest, name: 'LanOnly', transport: 'lan' }, () => {}, new AbortController().signal),
+    /局域网|失败/
+  );
+  assert.deepEqual(await readdir(dest), [], '失败后应清理临时目录');
+
+  // 测试“自动模式”探测局域网失败后无缝回退到压缩 + 2-stage 流水线预读通道
+  const meta2 = await src('prepare', { workspaceId: 'project', withFiles: true });
+  const fallbackEvents = [];
+  const res = await transferParts(
+    src,
+    unreachableTarget,
+    meta2,
+    { agent: 'kimi', directory: dest, name: 'AutoFallback', transport: 'auto', compress: true },
+    (bytes, detail) => fallbackEvents.push({ bytes, ...detail }),
+    new AbortController().signal
+  );
+  assert.equal(res.ok, true);
+  assert.notEqual(res.transport, 'lan');
+  assert.ok(fallbackEvents.some(e => e.phase === 'fallback'));
+  assert.deepEqual(await readFile(join(res.dest, 'src', '文本.txt')), await readFile(join(root, 'src', '文本.txt')));
+});
+
+test('局域网接收端拒绝错误令牌访问，且支持断点续传跳过已完成文件', async t => {
+  const { src, recv, root, dest } = await pair(t);
+  await writeFile(join(root, 'a.txt'), 'A'.repeat(60000));
+  await writeFile(join(root, 'b.txt'), 'B'.repeat(60000));
+  const meta = await src('prepare', { workspaceId: 'project', withFiles: true });
+  const begun = await recv('begin', { meta, agent: 'kimi', directory: dest, name: 'ResumeProj', transport: 'lan' });
+  assert.ok(begun.lan?.urls?.length);
+
+  // 错误令牌必须被 403 拒绝
+  const badRes = await fetch(begun.lan.urls[0] + '/probe', { headers: { 'x-morai-copy-token': 'wrong-token' } });
+  assert.equal(badRes.status, 403);
+
+  // 正常探测应返回 machineId
+  const goodRes = await fetch(begun.lan.urls[0] + '/probe', { headers: { 'x-morai-copy-token': begun.lan.token } });
+  assert.equal(goodRes.status, 200);
+  assert.equal((await goodRes.json()).machineId, '2');
+
+  // 直接通过源端 push 完成局域网传输
+  const pushed = await src('push', { id: meta.id, lan: begun.lan, transport: 'lan' });
+  assert.equal(pushed.ok, true);
+  let st;
+  for (let i = 0; i < 100; i++) {
+    st = await src('status', { id: meta.id });
+    if (st.phase === 'done' || st.phase === 'error') break;
+    await new Promise(r => setTimeout(r, 30));
+  }
+  assert.equal(st.phase, 'done', st.error);
+  assert.equal(await readFile(join(st.result.dest, 'a.txt'), 'utf8'), 'A'.repeat(60000));
+  assert.equal(await readFile(join(st.result.dest, 'b.txt'), 'utf8'), 'B'.repeat(60000));
+});
+
+test('跨客户端转移会话（Codex → Kimi）以及本机内跨客户端转移并续跑', async t => {
+  const base = await mkdtemp(join(tmpdir(), 'morai-cross-client-'));
+  const root = join(base, 'project');
+  const moraiData = join(base, 'data');
+  await mkdir(root, { recursive: true });
+  await mkdir(moraiData, { recursive: true });
+  await writeFile(join(root, 'index.js'), 'console.log(1);\n');
+
+  const sentToKimi = [];
+  const codexProvider = {
+    id: 'codex',
+    client: 'codex',
+    listThreads: () => ({
+      threads: [{ id: 'c1', title: 'Codex 原会话', workspaceId: 'w1' }],
+      workspaces: [{ id: 'w1', name: 'Demo', path: root }]
+    }),
+    findThread: () => ({ cwd: root }),
+    readHistoryPage: () => ({
+      turns: [{ id: 't1', status: 'completed' }],
+      items: [
+        { id: 'i1', turnId: 't1', kind: 'userMessage', text: '帮我重构认证模块' },
+        { id: 'i2', turnId: 't1', kind: 'agentMessage', text: '已完成第一步，下一步修改中间件。' }
+      ],
+      cursor: null
+    })
+  };
+  const kimiNative = {
+    id: 'kimi',
+    client: 'kimi',
+    accountLabel: '默认',
+    createThread: async () => ({ threadId: 'k-new-1' }),
+    activate: async () => {},
+    stream: () => {},
+    readHistoryPage: () => ({ turns: [], items: [] }),
+    send: async (id, body) => { sentToKimi.push({ id, text: body.text }); }
+  };
+  const kimiInbox = createContinuityProvider({ client: 'kimi', moraiData, lookup: () => kimiNative });
+
+  const localCopy = createWorkspaceCopy({
+    machineId: 'same-machine',
+    privateDirs: [moraiData],
+    source: id => (id === 'codex' ? codexProvider : null),
+    targets: c => [
+      { id: 'codex', label: 'Codex · 默认', client: 'codex' },
+      { id: 'kimi', label: 'Kimi Code · 默认', client: 'kimi' }
+    ].filter(item => !c || item.client === c),
+    register: (targetClient, account, entries) => {
+      assert.equal(targetClient, 'kimi');
+      return { agent: 'kimi-inbox', label: 'Kimi Code · 已接收', ids: kimiInbox.importConversations(entries, account) };
+    }
+  });
+
+  t.after(async () => {
+    await localCopy.close();
+    await kimiInbox.close();
+    await rm(base, { recursive: true, force: true, maxRetries: 4 });
+  });
+
+  // 1. 拉取全部可用客户端
+  const targetsRes = await localCopy.request('targets', { all: true });
+  assert.deepEqual(targetsRes.agents.map(a => a.client), ['codex', 'kimi']);
+
+  // 2. 本机内从 Codex 转移会话到 Kimi（纯会话）
+  const meta = await localCopy.request('prepare', { agent: 'codex', threadId: 'c1', withFiles: false });
+  const res = await transferParts(
+    localCopy.request,
+    { call: localCopy.request },
+    meta,
+    { agent: 'kimi', directory: root, sameMachine: true },
+    () => {},
+    new AbortController().signal
+  );
+  assert.equal(res.ok, true);
+  assert.equal(res.targetClient, 'kimi');
+  assert.equal(res.ids.length, 1);
+
+  // 3. 在 Kimi 已接收入口中发第一条消息，验证 Codex 历史已成功注入
+  await kimiInbox.send(res.ids[0], { text: '继续修改中间件' });
+  assert.equal(sentToKimi.length, 1);
+  assert.match(sentToKimi[0].text, /帮我重构认证模块/);
+  assert.match(sentToKimi[0].text, /继续修改中间件/);
+});
+
+test('超长会话历史（>30万字）自动分层折叠，不阻塞跨客户端续跑', () => {
+  const items = [
+    { id: 'u0', turnId: 't0', kind: 'userMessage', text: '初始核心需求：迁移大项目并优化性能' },
+    { id: 'r1', turnId: 't0', kind: 'event', text: 'LOG_LINE\n'.repeat(35000) } // >315,000 chars
+  ];
+  for (let i = 1; i <= 20; i++) {
+    items.push({ id: 'u' + i, turnId: 't' + i, kind: 'userMessage', text: `第 ${i} 轮指令：` + 'a'.repeat(500) });
+    items.push({ id: 'a' + i, turnId: 't' + i, kind: 'agentMessage', text: `第 ${i} 轮回复：` + 'b'.repeat(500) });
+  }
+  const prompt = historyPrompt({ turns: [], items }, '请接着最后一轮继续');
+  assert.ok(prompt.length < 165000, '应压缩到安全上下文长度以内');
+  assert.match(prompt, /初始核心需求/);
+  assert.match(prompt, /第 20 轮回复/);
+  assert.match(prompt, /请接着最后一轮继续/);
 });
