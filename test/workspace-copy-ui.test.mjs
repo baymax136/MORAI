@@ -134,9 +134,46 @@ test('两台 MORAI 直连，手机配置 Kimi 聚合并复制项目到指定目�
   await page.getByRole('button', { name: '返回消息中心', exact: true }).click();
   await page.locator('.activity-tabs button[data-tab="downloads"]').click();
   await page.locator('.activity-tabs button[data-tab="downloads"][aria-pressed="true"]').waitFor();
+  // 在消息中心注入一条失败转移记录，点击「重试」应立即出现新进行中卡片并顺利完成
+  await page.locator('.activity-tabs button[data-tab="transfers"]').click();
+  await page.evaluate(({ machineId, targetDir, targetOrigin, targetMachineId }) => {
+    const key = 'morai:copy-tasks:' + machineId;
+    const rows = JSON.parse(localStorage.getItem(key) || '[]');
+    const sample = rows.find(r => r.retrySpec);
+    if (!sample) throw new Error('missing sample retrySpec');
+    rows.unshift({
+      ...sample,
+      id: 'failed-retry-test',
+      status: 'error',
+      phase: 'error',
+      error: '模拟网络中断',
+      retrySpec: {
+        ...sample.retrySpec,
+        destOrigin: targetOrigin,
+        destMachineId: targetMachineId,
+        directory: targetDir,
+        name: 'CopiedRetry'
+      },
+      time: Date.now()
+    });
+    localStorage.setItem(key, JSON.stringify(rows));
+  }, { machineId: source.machineId, targetDir: target.dir, targetOrigin: target.origin, targetMachineId: target.machineId });
+  await page.reload();
+  await page.locator('#activity-trigger').click();
+  await page.locator('.activity-tabs button[data-tab="transfers"]').click();
+  const failedCard = page.locator('.copy-task-card[data-status="error"]').filter({ hasText: /模拟网络中断/ });
+  await failedCard.waitFor();
+  const retryPopup = page.waitForEvent('popup');
+  await failedCard.getByRole('button', { name: '重试' }).click();
+  // 应立即出现「转移中」卡片（不等接收窗口确认完成）
+  await page.locator('.copy-task-card[data-status="running"]').waitFor();
+  const retryReceiver = await retryPopup;
+  await retryReceiver.locator('#allow').click();
+  await page.locator('.copy-task-card[data-status="done"]').filter({ hasText: /CopiedRetry/ }).waitFor();
+  assert.equal(await readFile(join(target.dir, 'CopiedRetry', 'hello.txt'), 'utf8'), 'source');
   const result = await page.request.get(target.origin + '/api/agents/kimi-inbox/threads');
   const list = await result.json();
-  assert.equal(list.threads.length, 1);
+  assert.equal(list.threads.length, 2);
   const history = await page.request.get(target.origin + '/api/agents/kimi-inbox/threads/' + list.threads[0].id + '/history');
   assert.match(await history.text(), /跨电脑示例/);
   assert.deepEqual(errors, []);

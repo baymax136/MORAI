@@ -559,10 +559,16 @@ export function installConversationActivity({ trigger, homeTrigger, api, machine
   }
 
   function openCenter(initialTab = 'messages') {
-    filter = 'all';
-    activeTab = (initialTab === 'transfers' && copyTasks) || (initialTab === 'downloads' && downloadsHub)
+    const nextTab = (initialTab === 'transfers' && copyTasks) || (initialTab === 'downloads' && downloadsHub)
       ? initialTab
       : 'messages';
+    if (panel) {
+      switchTab(nextTab);
+      if (panel?.list) panel.list.scrollTop = 0;
+      return;
+    }
+    filter = 'all';
+    activeTab = nextTab;
     const content = openPanel(() => {
       panel?.downloadCtrl?.stop?.();
       panel = null;
@@ -628,7 +634,12 @@ export function installConversationActivity({ trigger, homeTrigger, api, machine
 
   trigger.addEventListener('click', () => openCenter('messages'));
   homeTrigger?.addEventListener('click', () => openCenter('messages'));
-  copyTasks?.onChange?.(() => render());
+  copyTasks?.onChange?.(event => {
+    render();
+    if (event?.detail?.type === 'start' && panel && activeTab === 'transfers') {
+      panel.list.scrollTop = 0;
+    }
+  });
   downloadsHub?.onChange?.(() => render());
 
   function pause() {

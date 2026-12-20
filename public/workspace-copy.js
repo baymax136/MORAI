@@ -279,7 +279,28 @@ function createPinnedSource(api, relay, sourceHostId) {
   return { call, close, transportKind: () => (dedicated ? dedicated.transportKind?.() : (relay?.active ? relay.getStatus?.().transport || 'relay' : 'direct')) };
 }
 
-async function openTargetFromSpec(spec, { api, relay }) {
+async function refreshRelayAccountForHost(relay, hostId, fallbackAccount, signal) {
+  if (!hostId || !relay?.active || typeof relay.fetchOnlineHosts !== 'function') return fallbackAccount || null;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 4000);
+  const onAbort = () => ctrl.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    const data = await relay.fetchOnlineHosts(ctrl.signal);
+    const host = (data?.hosts || []).find(h => h?.hostId === hostId);
+    if (host) {
+      return { ...host, relays: data.relays, sessionToken: data.relaySessionToken };
+    }
+  } catch {
+    // Fall back to saved profile or cached account
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  }
+  return fallbackAccount || null;
+}
+
+async function openTargetFromSpec(spec, { api, relay, signal, pendingDirect = null }) {
   if (spec.destLocal) {
     return {
       transportKind: () => 'local',
@@ -288,10 +309,14 @@ async function openTargetFromSpec(spec, { api, relay }) {
     };
   }
   if (spec.destOrigin) {
-    return await directConnection(spec.destOrigin);
+    return await (pendingDirect || directConnection(spec.destOrigin));
   }
-  if (spec.destHostId && relay?.openCopy) {
-    return relay.openCopy(spec.destHostId, { allowCurrent: true, account: spec.destAccount || null });
+  if (spec.destHostId) {
+    if (!relay?.active || !relay?.openCopy) {
+      throw new Error('当前为本地直连模式，无法重试公网中继任务；请通过公网入口重试，或重新选择目标电脑发起复制。');
+    }
+    const freshAccount = await refreshRelayAccountForHost(relay, spec.destHostId, spec.destAccount, signal);
+    return relay.openCopy(spec.destHostId, { allowCurrent: true, account: freshAccount || null });
   }
   throw new Error('缺少目标电脑连接信息，请重新发起复制。');
 }
@@ -389,7 +414,8 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
   mode.id = 'copy-mode';
   mode.append(
     option(spec.threadId ? '仅复制这条会话' : '仅复制工作区全部会话', 'sessions'),
-    option('会话和项目文件', 'project')
+    option('会话和项目文件', 'project'),
+    option('仅复制项目文件（不含历史会话）', 'filesOnly')
   );
 
   const transport = element('select');
@@ -530,16 +556,18 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
     } else {
       mode.disabled = false;
     }
-    const project = mode.value === 'project' && !isLocal;
+    const project = (mode.value === 'project' || mode.value === 'filesOnly') && !isLocal;
     folder.hidden = includeBuildRow.hidden = includeSecretsRow.hidden = !project;
     name.required = project;
     transportField.hidden = isLocal;
     lanAddressField.hidden = isLocal || transport.value === 'relay';
     info.textContent = isLocal
       ? '本机跨客户端转移无需复制项目文件，将直接把会话导入目标客户端并指向所选目录。超长会话上下文会自动折叠以保证可继续对话。'
-      : project
-        ? '项目将写入新文件夹，不覆盖现有文件。默认跳过依赖、构建缓存、.git 和环境密钥文件；大项目将优先通过局域网加密二进制流直传并支持断点续传。'
-        : '会话副本保存在所选目录的新子文件夹内，后续对话使用所选目录。支持跨客户端转移（如 Codex ↔ Kimi ↔ Antigravity）。';
+      : mode.value === 'filesOnly'
+        ? '仅复制项目文件到目标新文件夹（不读取历史会话），并在目标电脑绑定为工作区；优先走局域网加密二进制直传。'
+        : project
+          ? '项目将写入新文件夹，不覆盖现有文件。默认跳过依赖、构建缓存、.git 和环境密钥文件；大项目将优先通过局域网加密二进制流直传并支持断点续传。'
+          : '会话副本保存在所选目录的新子文件夹内，后续对话使用所选目录。支持跨客户端转移（如 Codex ↔ Kimi ↔ Antigravity）。';
     updateCrossClientHint();
   }
 
@@ -682,11 +710,14 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
         status.textContent = '正在清点会话和项目文件…';
         progressBox.hidden = true;
         const isLocal = currentDest?.local === true;
+        const withFiles = !isLocal && (mode.value === 'project' || mode.value === 'filesOnly');
+        const withThreads = isLocal || mode.value !== 'filesOnly';
         const meta = await source('prepare', {
           agent,
           threadId: spec.threadId,
           workspaceId: spec.workspaceId,
-          withFiles: !isLocal && mode.value === 'project',
+          withFiles,
+          withThreads,
           includeBuild: includeBuild.checked,
           includeSecrets: includeSecrets.checked
         });
@@ -695,7 +726,7 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
         if (isLocal && !directory.value.trim() && meta.root) {
           directory.value = meta.root;
         }
-        if (!isLocal && mode.value === 'project' && !name.value.trim() && meta.name) {
+        if (withFiles && !name.value.trim() && meta.name) {
           name.value = meta.name;
         }
 
@@ -790,6 +821,7 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
           directory: directory.value.trim(),
           name: name.value.trim(),
           withFiles: meta.withFiles,
+          withThreads: currentDest?.local === true || mode.value !== 'filesOnly',
           includeBuild: includeBuild.checked,
           includeSecrets: includeSecrets.checked,
           transport: currentDest?.local ? 'relay' : transport.value,
@@ -867,118 +899,162 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
 
 export async function retryWorkspaceCopy({ row, api, relay, copyTasks, onToast, onOpenCenter }) {
   const spec = row?.retrySpec;
-  if (!spec || !copyTasks) throw new Error('该记录缺少重试所需信息，请重新发起。');
+  if (!spec || !copyTasks) {
+    onToast?.({
+      kind: 'error',
+      title: `无法重试 · ${row?.title || '项目与会话'}`,
+      detail: '该记录缺少重试所需信息，请重新发起复制。'
+    });
+    return;
+  }
 
+  // Direct cross-origin popup must be triggered synchronously inside the click gesture
+  let pendingDirect = null;
+  if (!spec.destLocal && spec.destOrigin) {
+    try {
+      pendingDirect = directConnection(spec.destOrigin);
+      pendingDirect.catch(() => {});
+    } catch (error) {
+      onToast?.({
+        kind: 'error',
+        title: `重试失败 · ${row.title}`,
+        detail: error?.message || '请允许打开目标电脑的接收窗口。'
+      });
+      return;
+    }
+  }
+
+  const isSync = spec.kind === 'sync';
+  const pull = isSync && spec.syncDirection === 'pull';
   const sourceHostId = spec.sourceHostId || (relay?.active ? (relay.getStatus?.().hostId || '') : '');
   const localPinned = createPinnedSource(api, relay, sourceHostId);
   let targetConn = null;
 
-  try {
-    targetConn = await openTargetFromSpec(spec, { api, relay });
-
-    if (spec.kind === 'sync') {
-      const pull = spec.syncDirection === 'pull';
-      const sender = pull ? targetConn : localPinned;
-      const receiver = pull ? localPinned : targetConn;
-      const senderDir = pull ? spec.remoteDir : spec.localDir;
-      const receiverDir = pull ? spec.localDir : spec.remoteDir;
-
-      const scanned = await receiver.call('scan-dir', {
-        directory: receiverDir,
-        includeBuild: Boolean(spec.includeBuild),
-        includeSecrets: Boolean(spec.includeSecrets)
-      });
-      const meta = await sender.call('prepare', {
-        sync: true,
-        sourceDir: senderDir,
-        targetEntries: scanned.entries,
-        includeBuild: Boolean(spec.includeBuild),
-        includeSecrets: Boolean(spec.includeSecrets)
-      });
-      if (!meta.files) {
-        void sender.call('cancel', { id: meta.id }).catch(() => {});
-        targetConn.close();
-        localPinned.close();
-        onToast?.({
-          kind: 'info',
-          title: `${pull ? '增量回传' : '增量同步'} · ${row.title}`,
-          detail: '两边项目文件完全一致，无需传输。'
+  const handle = copyTasks.startTask({
+    title: spec.title || row.title || '项目与会话',
+    targetMachine: spec.destLabel || row.targetMachine || '',
+    sourceClient: spec.sourceClient || row.sourceClient || '',
+    targetClient: spec.targetClient || row.targetClient || '',
+    sourceRoot: isSync ? (spec.localDir || row.sourceRoot || '') : (spec.sourceRoot || row.sourceRoot || ''),
+    withFiles: isSync ? true : Boolean(spec.withFiles),
+    syncDirection: isSync ? (spec.syncDirection || '') : '',
+    totalBytes: 0,
+    totalFiles: 0,
+    totalThreads: 0,
+    initialTransport: spec.destLocal ? 'local' : spec.transport === 'relay' ? 'relay' : 'lan',
+    retrySpec: spec,
+    connection: null,
+    extraClose: () => {
+      try { targetConn?.close?.(); } catch { /* ignore */ }
+      targetConn = null;
+      localPinned.close();
+    },
+    run: async (onProgress, signal) => {
+      let preparedMeta = null;
+      let preparedSender = null;
+      try {
+        onProgress(0, {
+          phase: 'connecting',
+          currentFile: pendingDirect ? '请在接收窗口确认来源…' : '正在连接目标电脑…'
         });
-        return;
-      }
-      const handle = copyTasks.startTask({
-        title: spec.title || row.title,
-        targetMachine: spec.destLabel || row.targetMachine,
-        sourceClient: spec.sourceClient,
-        targetClient: spec.targetClient,
-        sourceRoot: spec.localDir,
-        withFiles: true,
-        syncDirection: spec.syncDirection,
-        unchangedFiles: meta.unchangedFiles || 0,
-        unchangedBytes: meta.unchangedBytes || 0,
-        totalBytes: meta.bytes || 0,
-        totalFiles: meta.files || 0,
-        totalThreads: 0,
-        initialTransport: spec.transport === 'relay' ? 'relay' : 'lan',
-        retrySpec: spec,
-        connection: targetConn,
-        extraClose: localPinned.close,
-        run: (onProgress, signal) => transferParts(sender.call, receiver, meta, {
-          directory: receiverDir,
-          syncMode: 'incremental',
-          transport: spec.transport || 'auto',
+        signal.throwIfAborted();
+        targetConn = await openTargetFromSpec(spec, { api, relay, signal, pendingDirect });
+        signal.throwIfAborted();
+
+        if (isSync) {
+          const sender = pull ? targetConn : localPinned;
+          const receiver = pull ? localPinned : targetConn;
+          const senderDir = pull ? spec.remoteDir : spec.localDir;
+          const receiverDir = pull ? spec.localDir : spec.remoteDir;
+
+          onProgress(0, { phase: 'preparing', currentFile: '正在扫描两边目录差异…' });
+          const scanned = await receiver.call('scan-dir', {
+            directory: receiverDir,
+            includeBuild: Boolean(spec.includeBuild),
+            includeSecrets: Boolean(spec.includeSecrets)
+          });
+          signal.throwIfAborted();
+
+          const meta = await sender.call('prepare', {
+            sync: true,
+            sourceDir: senderDir,
+            targetEntries: scanned.entries,
+            includeBuild: Boolean(spec.includeBuild),
+            includeSecrets: Boolean(spec.includeSecrets)
+          });
+          preparedMeta = meta;
+          preparedSender = sender;
+          signal.throwIfAborted();
+
+          if (!meta.files) {
+            void sender.call('cancel', { id: meta.id }).catch(() => {});
+            preparedMeta = null;
+            return { ok: true, dest: receiverDir, ids: [], noChanges: true };
+          }
+          onProgress(0, {
+            phase: 'starting',
+            totalBytes: meta.bytes || 0,
+            totalFiles: meta.files || 0,
+            unchangedFiles: meta.unchangedFiles || 0,
+            unchangedBytes: meta.unchangedBytes || 0,
+            currentFile: '正在与目标电脑协商传输通道…'
+          });
+          preparedMeta = null;
+          return await transferParts(sender.call, receiver, meta, {
+            directory: receiverDir,
+            syncMode: 'incremental',
+            transport: spec.transport || 'auto',
+            manualAddress: spec.manualAddress || '',
+            compress: true
+          }, onProgress, signal);
+        }
+
+        onProgress(0, { phase: 'preparing', currentFile: '正在清点会话与项目文件…' });
+        const meta = await localPinned.call('prepare', {
+          agent: spec.sourceAgent,
+          threadId: spec.threadId || undefined,
+          workspaceId: spec.workspaceId || undefined,
+          withFiles: Boolean(spec.withFiles),
+          withThreads: spec.withThreads !== false,
+          includeBuild: Boolean(spec.includeBuild),
+          includeSecrets: Boolean(spec.includeSecrets)
+        });
+        preparedMeta = meta;
+        preparedSender = localPinned;
+        signal.throwIfAborted();
+
+        onProgress(0, {
+          phase: 'starting',
+          totalBytes: meta.bytes || 0,
+          totalFiles: meta.files || 0,
+          totalThreads: meta.threads || 0,
+          sourceRoot: meta.root || spec.sourceRoot || '',
+          withFiles: meta.withFiles,
+          currentFile: '正在与目标电脑协商传输通道…'
+        });
+        preparedMeta = null;
+        return await transferParts(localPinned.call, targetConn, meta, {
+          agent: spec.targetAgent,
+          directory: spec.directory,
+          name: spec.name,
+          sameMachine: Boolean(spec.destLocal),
+          transport: spec.destLocal ? 'relay' : (spec.transport || 'auto'),
           manualAddress: spec.manualAddress || '',
           compress: true
-        }, onProgress, signal)
-      });
-      onOpenCenter?.('transfers');
-      void handle.promise.catch(() => {});
-      return;
+        }, onProgress, signal);
+      } finally {
+        if (preparedMeta && preparedSender) {
+          void preparedSender.call('cancel', { id: preparedMeta.id }).catch(() => {});
+        }
+        try { targetConn?.close?.(); } catch { /* ignore */ }
+        targetConn = null;
+        localPinned.close();
+      }
     }
+  });
 
-    const meta = await localPinned.call('prepare', {
-      agent: spec.sourceAgent,
-      threadId: spec.threadId || undefined,
-      workspaceId: spec.workspaceId || undefined,
-      withFiles: Boolean(spec.withFiles),
-      includeBuild: Boolean(spec.includeBuild),
-      includeSecrets: Boolean(spec.includeSecrets)
-    });
-    const handle = copyTasks.startTask({
-      title: spec.title || row.title || meta.name,
-      targetMachine: spec.destLabel || row.targetMachine,
-      sourceClient: spec.sourceClient,
-      targetClient: spec.targetClient,
-      sourceRoot: meta.root || spec.sourceRoot || '',
-      withFiles: meta.withFiles,
-      totalBytes: meta.bytes || 0,
-      totalFiles: meta.files || 0,
-      totalThreads: meta.threads || 0,
-      initialTransport: spec.destLocal ? 'local' : spec.transport === 'relay' ? 'relay' : 'lan',
-      retrySpec: spec,
-      connection: targetConn,
-      extraClose: localPinned.close,
-      run: (onProgress, signal) => transferParts(localPinned.call, targetConn, meta, {
-        agent: spec.targetAgent,
-        directory: spec.directory,
-        name: spec.name,
-        sameMachine: Boolean(spec.destLocal),
-        transport: spec.destLocal ? 'relay' : (spec.transport || 'auto'),
-        manualAddress: spec.manualAddress || '',
-        compress: true
-      }, onProgress, signal)
-    });
-    onOpenCenter?.('transfers');
-    void handle.promise.catch(() => {});
-  } catch (error) {
-    try { targetConn?.close?.(); } catch { /* ignore */ }
-    localPinned.close();
-    onToast?.({
-      kind: 'error',
-      title: `重试失败 · ${row.title}`,
-      detail: error?.message || '请检查目标电脑连接后重试。'
-    });
-  }
+  onOpenCenter?.('transfers');
+  void handle.promise.catch(() => {});
 }
 
 export function openWorkspaceSync({ row, content, element, api, relay, copyTasks, onBackground, onDismiss }) {

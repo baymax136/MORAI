@@ -33,7 +33,7 @@ import { buildThreadIndex, desktopSidebar, mergeThreadIndex, pathKey, resolveWor
 import { applyThreadPins, setPinnedThread, setThreadPinOverride } from './lib/thread-pins.mjs';
 import { codexPlaceholderName, codexThreadTitle, createCodexThreadNaming, createThreadAutoNamer } from './lib/thread-titles.mjs';
 import { threadActivity } from './lib/thread-activity.mjs';
-import { openDesktopChat, readCodexTurnPage, readCodexTurns, sharedCodexEndpoint, usingCodexServer, usingSharedCodexServer, workspaceDirectory, workspaceFolders } from './lib/create-native.mjs';
+import { openDesktopChat, readAllCodexTurns, readCodexTurnPage, readCodexTurns, sharedCodexEndpoint, usingCodexServer, usingSharedCodexServer, workspaceDirectory, workspaceFolders } from './lib/create-native.mjs';
 import { loadCustomWorkspaces, saveCustomWorkspace } from './lib/custom-workspaces.mjs';
 import { createManagedThreads } from './lib/managed-threads.mjs';
 import { cdpDesktopEndpoint, createCdpDesktop } from './lib/cdp-desktop.mjs';
@@ -479,6 +479,26 @@ const workspaceCopy = createWorkspaceCopy({
     const pages = new Map();
     return {
       client: 'codex', listThreads: () => availableThreads({ overview: true }), findThread: key => findThread(key),
+      withHistorySession: fn => appServer(request => fn(request)),
+      async readFullHistory(key, sessionRequest, onPage) {
+        const row = findThread(key);
+        if (!row) return;
+        const loadTurns = async request => {
+          try {
+            return await readAllCodexTurns(request, key, { pageSize: 50, onPage });
+          } catch (error) {
+            if (!shared || error.code !== 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH') throw error;
+            return await readAllCodexTurns(request, key, { pageSize: 8, itemsView: 'summary', onPage });
+          }
+        };
+        const turns = sessionRequest ? await loadTurns(sessionRequest) : await appServer(loadTurns);
+        for (const turn of turns) for (const item of turn.items ?? []) pages.set(item.id, item);
+        const view = projectTurns(turns, content => uploads.publicUserInput(key, content));
+        const activity = threadActivity(row.rollout_path);
+        view.turns = recordedTurnStatuses(view.turns, activity);
+        for (const turn of view.turns) turn.saved = true;
+        return view;
+      },
       async readHistoryPage(key, cursor) {
         const page = await savedPage({ id: key }, cursor);
         if (!page) return;

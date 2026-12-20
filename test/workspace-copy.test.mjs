@@ -388,3 +388,72 @@ test('双向增量同步：增量推送（本机 → 目标）与增量回传（
   assert.equal(await readFile(join(root, 'new-from-target.txt'), 'utf8'), 'hello-back-from-target');
   assert.equal(await readFile(join(root, 'unchanged.txt'), 'utf8'), 'same-content-forever');
 });
+
+test('多条会话复用单个历史会话进程极速导出，且支持仅复制项目文件（跳过会话）', async t => {
+  const { root, dest } = await pair(t);
+  let sessionOpens = 0;
+  let fullReads = 0;
+  let pageReads = 0;
+  const fastProvider = {
+    client: 'codex',
+    listThreads: () => ({
+      threads: [
+        { id: 't1', title: '长会话 1', workspaceId: 'w1' },
+        { id: 't2', title: '长会话 2', workspaceId: 'w1' },
+        { id: 't3', title: '长会话 3', workspaceId: 'w1' }
+      ],
+      workspaces: [{ id: 'w1', name: 'ERP', path: root }]
+    }),
+    findThread: () => ({ cwd: root }),
+    async withHistorySession(fn) {
+      sessionOpens++;
+      return await fn({ token: 'shared-app-server' });
+    },
+    async readFullHistory(id, session) {
+      assert.equal(session?.token, 'shared-app-server');
+      fullReads++;
+      return {
+        turns: [{ id: id + '-turn', status: 'completed', saved: true }],
+        items: [{ id: id + '-u', turnId: id + '-turn', kind: 'userMessage', text: '内容 ' + id }]
+      };
+    },
+    async readHistoryPage() {
+      pageReads++;
+      throw new Error('不应回退到慢速逐页冷启动读取');
+    }
+  };
+
+  let registeredThreads = 0;
+  const src = createWorkspaceCopy({ machineId: 'fast-1', source: () => fastProvider });
+  const recv = createWorkspaceCopy({
+    machineId: 'fast-2',
+    targets: () => [{ id: 'codex', label: 'Codex', client: 'codex' }],
+    register: (client, account, entries) => {
+      registeredThreads = entries.length;
+      return { agent: 'codex-inbox', label: 'Codex · 已接收', ids: entries.map((_, i) => 'id-' + i) };
+    }
+  });
+  t.after(async () => { await src.close(); await recv.close(); });
+
+  // 1. 导出全部 3 条会话 + 项目文件，应仅打开 1 次共享进程
+  const meta1 = await src.request('prepare', { workspaceId: 'w1', withFiles: true });
+  assert.equal(meta1.threads, 3);
+  const res1 = await transferParts(src.request, { call: recv.request }, meta1, {
+    agent: 'codex', directory: dest, name: 'FastERP', transport: 'lan'
+  }, () => {}, new AbortController().signal);
+  assert.equal(res1.ok, true);
+  assert.equal(sessionOpens, 1, '全部会话应共享同一次 app-server 启动');
+  assert.equal(fullReads, 3);
+  assert.equal(pageReads, 0);
+  assert.equal(registeredThreads, 3);
+
+  // 2. 仅复制项目文件（withThreads: false），完全跳过会话读取
+  const meta2 = await src.request('prepare', { workspaceId: 'w1', withFiles: true, withThreads: false });
+  assert.equal(meta2.threads, 0);
+  const res2 = await transferParts(src.request, { call: recv.request }, meta2, {
+    agent: 'codex', directory: dest, name: 'FilesOnlyERP', transport: 'lan'
+  }, () => {}, new AbortController().signal);
+  assert.equal(res2.ok, true);
+  assert.equal(sessionOpens, 1, '仅复制文件不应启动会话读取进程');
+  assert.equal(registeredThreads, 0);
+});

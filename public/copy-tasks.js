@@ -200,6 +200,11 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
           if (detail.totalBytes != null) row.totalBytes = detail.totalBytes;
           if (detail.files != null) row.files = detail.files;
           if (detail.totalFiles != null) row.totalFiles = detail.totalFiles;
+          if (detail.totalThreads != null) row.totalThreads = detail.totalThreads;
+          if (detail.sourceRoot) row.sourceRoot = detail.sourceRoot;
+          if (detail.withFiles != null) row.withFiles = Boolean(detail.withFiles);
+          if (detail.unchangedFiles != null) row.unchangedFiles = detail.unchangedFiles;
+          if (detail.unchangedBytes != null) row.unchangedBytes = detail.unchangedBytes;
           if (detail.speedBps != null) row.speedBps = detail.speedBps;
           if (detail.etaSeconds !== undefined) row.etaSeconds = detail.etaSeconds;
           if (detail.transport) row.transport = detail.transport;
@@ -225,7 +230,7 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
         if (result.transport) row.transport = result.transport;
         if (result.endpoint) row.endpoint = result.endpoint;
         if (result.wireBytes != null) row.wireBytes = result.wireBytes;
-        row.currentFile = '校验通过，已保存';
+        row.currentFile = result?.noChanges ? '两边文件完全一致，无需传输' : '校验通过，已保存';
         row.updatedAt = Date.now();
         persist(key, rows);
         row._onUpdate?.(row, result);
@@ -357,7 +362,21 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
       if (row.status !== 'done' && row.retrySpec && onRetry) {
         const retryBtn = element('button', '重试', 'action-button copy-task-action');
         retryBtn.type = 'button';
-        retryBtn.onclick = () => void onRetry(row);
+        retryBtn.onclick = () => {
+          if (retryBtn.disabled) return;
+          retryBtn.disabled = true;
+          retryBtn.textContent = '启动中…';
+          Promise.resolve(onRetry(row)).catch(err => {
+            onToast?.({
+              kind: 'error',
+              title: `重试失败 · ${row.title}`,
+              detail: err?.message || '无法发起重试，请重新发起复制。'
+            });
+          }).finally(() => {
+            retryBtn.disabled = false;
+            retryBtn.textContent = '重试';
+          });
+        };
         head.append(retryBtn);
       }
       if (canSyncRow(row) && onSync) {
