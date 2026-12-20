@@ -300,3 +300,36 @@ test('超长会话历史（>30万字）自动分层折叠，不阻塞跨客户�
   assert.match(prompt, /第 20 轮回复/);
   assert.match(prompt, /请接着最后一轮继续/);
 });
+
+test('局域网直传期间控制面轮询多次 502/断网波动时，不误杀后台传输且自动恢复完成', async t => {
+  const { src, recv, root, dest } = await pair(t);
+  await writeFile(join(root, 'big.txt'), 'line-data\n'.repeat(120000));
+  const meta = await src('prepare', { workspaceId: 'project', withFiles: true });
+
+  let statusCalls = 0;
+  let cancelCalled = false;
+  const flakySource = async (action, payload) => {
+    if (action === 'cancel') cancelCalled = true;
+    if (action === 'status') {
+      statusCalls++;
+      if (statusCalls <= 2) {
+        throw Object.assign(new Error('本机 MORAI 服务暂不可达：socket hang up'), { status: 502 });
+      }
+    }
+    return src(action, payload);
+  };
+
+  const res = await transferParts(
+    flakySource,
+    { call: recv },
+    meta,
+    { agent: 'kimi', directory: dest, name: 'FlakyPoll', transport: 'lan' },
+    () => {},
+    new AbortController().signal
+  );
+
+  assert.equal(res.ok, true);
+  assert.equal(res.transport, 'lan');
+  assert.equal(cancelCalled, false, '轮询瞬时报错绝不能误发 cancel 终止局域网传输');
+  assert.equal(await readFile(join(res.dest, 'big.txt'), 'utf8'), 'line-data\n'.repeat(120000));
+});

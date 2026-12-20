@@ -102,6 +102,7 @@ function directConnection(origin) {
 export async function transferParts(source, target, meta, options, progress, signal) {
   let receiver;
   let completed = false;
+  let lanPushed = false;
   let nextRead = null;
   try {
     receiver = await target.call('begin', { meta, ...options });
@@ -131,19 +132,68 @@ export async function transferParts(source, target, meta, options, progress, sig
       });
 
       if (pushed?.ok) {
+        lanPushed = true;
+        let lastProgress = {
+          phase: 'transferring',
+          transport: 'lan',
+          endpoint: pushed.endpoint || '',
+          bytes: 0,
+          totalBytes: meta.bytes || 0,
+          files: 0,
+          totalFiles: meta.files || 0
+        };
+        let pollErrors = 0;
+        const maxPollErrors = 20;
         while (true) {
           signal.throwIfAborted();
-          const st = await source('status', { id: meta.id });
-          if (st.progress) progress?.(st.progress.bytes || 0, st.progress);
+          let st = null;
+          try {
+            st = await source('status', { id: meta.id });
+            pollErrors = 0;
+          } catch (pollErr) {
+            if (signal.aborted) throw pollErr;
+            // Fatal business errors (404/409: job no longer exists on source) -> check target before failing
+            const terminal = pollErr?.status === 404 || pollErr?.status === 409;
+            pollErrors++;
+            // Check target receiver status in case transfer already completed or is still actively receiving
+            const targetSt = await target.call('status', { id: receiver.id }).catch(() => null);
+            if (targetSt?.phase === 'done' && targetSt.result?.ok && targetSt.result?.dest) {
+              completed = true;
+              return { ...targetSt.result, transport: 'lan', endpoint: pushed.endpoint || lastProgress.endpoint };
+            }
+            if (targetSt?.progress) {
+              lastProgress = {
+                ...lastProgress,
+                bytes: targetSt.progress.bytes ?? lastProgress.bytes,
+                files: targetSt.progress.fileCount ?? lastProgress.files,
+                currentFile: targetSt.progress.currentFile || lastProgress.currentFile
+              };
+            }
+            if (terminal || pollErrors > maxPollErrors) {
+              throw pollErr;
+            }
+            progress?.(lastProgress.bytes || 0, {
+              ...lastProgress,
+              phase: 'reconnecting',
+              currentFile: `控制通道波动，正在重连进度（局域网传输仍在后台继续，第 ${pollErrors} 次重试）…`
+            });
+            await sleep(Math.min(3000, 700 * pollErrors), signal);
+            continue;
+          }
+          if (st.progress) {
+            lastProgress = { ...lastProgress, ...st.progress };
+            progress?.(st.progress.bytes || 0, lastProgress);
+          }
           if (st.phase === 'done') {
             if (!st.result?.ok || !st.result?.dest) throw new Error('未确认目标电脑已保存。');
             completed = true;
             return st.result;
           }
           if (st.phase === 'error') {
+            lanPushed = false;
             throw new Error(st.error || '局域网直传失败。');
           }
-          await sleep(300, signal);
+          await sleep(800, signal);
         }
       }
 
@@ -204,7 +254,9 @@ export async function transferParts(source, target, meta, options, progress, sig
     }
   } finally {
     nextRead?.catch(() => {});
-    if (!completed) {
+    // When LAN push is already running between hosts, only cancel on explicit user abort or confirmed backend error,
+    // not when the browser's own status polling temporarily loses connectivity.
+    if (!completed && (!lanPushed || signal?.aborted)) {
       void source('cancel', { id: meta.id }).catch(() => {});
       if (receiver) await target.call('cancel', { id: receiver.id }).catch(() => {});
     }
