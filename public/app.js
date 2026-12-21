@@ -9,7 +9,7 @@ import { copyText, element, formatTime, transcriptSearchContent } from './messag
 import { installPairing } from './pairing.js?v=pwa-colors-1';
 import { installSpeechTools, writeSpeechRange } from './speech-tools.js';
 import { installPhoneSpeech } from './phone-speech.js?v=voice-center-4';
-import { installVoice } from './voice.js?v=voice-center-4';
+import { installVoice } from './voice.js?v=voice-preview-5';
 import { installOfflineDictation } from './offline-dictation.js';
 import { createAutoSpeakTracker, createTtsPlayer, markSpokenRows, selectAutoSpeakReplies, speechFingerprint } from './tts-player.js';
 import { installTtsControls } from './tts-controls.js';
@@ -20,7 +20,7 @@ import { filterReferences, installReferenceSuggestions } from './reference-sugge
 import { installQuestions, numberedOption, optionNumber } from './questions.js?v=collapse-1';
 import { installConfiguration } from './configuration.js?v=voice-center-4';
 import { installMachines } from './machines.js?v=activity-1';
-import { installChatgpt } from './chatgpt.js?v=dictation-1';
+import { installChatgpt } from './chatgpt.js?v=voice-preview-5';
 import { defaultConversationId } from './conversation-selection.js';
 import { showRemoteControl } from './remote-control.js';
 import { createSendQueue, reconcileOptimisticRows } from './send-queue.js';

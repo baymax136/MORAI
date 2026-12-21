@@ -10,10 +10,10 @@ const settings = { enabled: true, paired: true, shortcut: 'Ctrl+Alt+Space', sile
   mic: 'default', resident: false, mode: 'auto' };
 const ready = { event: 'ready', version: '3.0', asr: 'Vulkan0', vad: true, llm: true };
 
-function fixture(t, idleMs = 0) {
+function fixture(t, idleMs = 0, preview) {
   const runs = [];
   const engine = createVoiceEngine({
-    idleMs,
+    idleMs, preview,
     launch(program, emit, lost) {
       const worker = { ops: [], closed: false, emit, lost,
         send(op) { this.ops.push(op); }, close() { this.closed = true; } };
@@ -67,6 +67,86 @@ test('冷启动期间整段录音按原顺序送入同一进程，包含结束�
 });
 
 const streaming = { event: 'loading', streaming: true, version: '3.0', asr: 'Vulkan0', vad: true };
+
+test('冷启动 CPU 只提供预览，主识别追上后接管整段原声，热启动不重复开进程', t => {
+  let emit, starts = 0, stops = 0;
+  const audio = [];
+  const { engine, runs } = fixture(t, 0, callback => {
+    starts++;
+    emit = callback;
+    return { push(data) { audio.push(data); }, close() { stops++; } };
+  });
+  const events = [];
+  const turn = engine.open(settings, msg => events.push(msg));
+  const frames = [Buffer.alloc(32000, 7), Buffer.alloc(32000, 8), Buffer.alloc(180, 9)];
+  for (const frame of frames) turn.push(frame);
+  emit('超过已录制的时长', 3000);
+  emit('下周一上午', 1850);
+  emit('旧结果', 1200);
+  assert.equal(events.length, 1);
+  assert(events[0].provisional);
+  const [worker] = runs;
+  worker.emit(streaming);
+  worker.emit({ event: 'draft', id: 1, live: '下周', audioMs: 750 });
+  assert.equal(events.length, 1);
+  worker.emit({ event: 'draft', id: 1, live: '下周三上午', audioMs: 1900 });
+  emit('迟到', 1980);
+  assert.equal(stops, 1);
+  turn.finish();
+  worker.emit(ready);
+  worker.emit({ event: 'done', id: 1, text: '下周三上午。', draft: '下周三上午', mode: 'edited' });
+  assert.deepEqual(events.map(x => x.text || x.live), ['下周一上午', '下周三上午', '下周三上午。']);
+  assert.deepEqual(Buffer.concat(audio), Buffer.concat(frames));
+  assert.deepEqual(Buffer.concat(worker.ops.filter(m => m.op === 'pcm').map(m => Buffer.from(m.data, 'base64'))), Buffer.concat(frames));
+  assert.equal(worker.ops.filter(m => m.op === 'finish').length, 1);
+  engine.open(settings, assert.fail).close();
+  assert.equal(starts, 1);
+});
+
+test('冷启动预览取消、读取失败或识别进程退出时隔离旧录音并释放临时识别', t => {
+  let closed = 0, late;
+  const { engine, runs } = fixture(t, 0, callback => {
+    late = callback;
+    return { push() { if (closed) throw Error('preview lost'); }, close() { closed++; } };
+  });
+  const out = [];
+  const begin = () => engine.open(settings, msg => out.push(msg));
+  const first = begin();
+  first.push(Buffer.alloc(32000));
+  first.close();
+  const stale = late;
+  const second = begin();
+  second.push(Buffer.alloc(32000));
+  stale('前一次录音', 700);
+  late('本次失效的预览', 710);
+  assert.equal(out.length, 0);
+  assert.equal(closed, 2);
+  runs[0].emit(ready);
+  second.finish();
+  runs[0].emit({ id: 2, event: 'done', text: '仍然成稿' });
+  assert.equal(out.at(-1).text, '仍然成稿');
+  engine.close();
+  begin();
+  runs[1].lost();
+  assert.equal(out.at(-1).reason, 'engine');
+  assert.equal(closed, 3);
+});
+
+test('临时预览使用单独消息类型，整段上屏及旧版客户端仅用主模型', () => {
+  for (const [modern, delivery, preview] of [[true,'hybrid',true],[true,'whole',false],[false,'stream',false]]) {
+    const ws = new Socket();
+    let output;
+    serveVoice3(ws, { open(opts, emit) {
+      assert.equal(opts.preview !== false, preview);
+      output = emit;
+      return { close() {} };
+    } }, { modern, delivery });
+    output({ event: 'accepted', warm: false, auto: true });
+    output({ event: 'draft', live: '初步', provisional: true });
+    assert.deepEqual(ws.sent.map(v => v.type), preview ? ['ready','preview'] : ['ready']);
+    ws.emit('close');
+  }
+});
 
 test('冷启动收到带版本的流式识别信号即可出字，编辑就绪前不重复提交也不误报降级', t => {
   const { engine, runs } = fixture(t);

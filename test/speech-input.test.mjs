@@ -625,7 +625,7 @@ test('跨页面学习同一项目的多处纠正，确认前只保留短词摘�
   assert.equal(data.has('morai:speech-edit-digests-v1'), false);
 });
 
-function mockVoice(t, opts = {}, cold = false) {
+function mockVoice(t, opts = {}, cold = false, prepareInput) {
   let ws, worklet, Processor, fallback;
   let micRequests = 0;
   const feedback = [];
@@ -675,10 +675,12 @@ function mockVoice(t, opts = {}, cold = false) {
   setGlobal(t, 'WebSocket', Socket);
   setGlobal(t, 'AudioWorkletNode', Worklet);
   const button = control(), input = control();
+  input.form = new EventTarget();
   const voice = installVoice(button, input, text => feedback.push(text), assert.fail, {
     canStream: () => true, getDeliveryMode: () => 'hybrid', ...opts
   });
   t.after(() => voice.cancel({ releaseMic: true }));
+  prepareInput?.(input);
   button.click();
   return { button, input, voice, socket: () => ws, processor: () => worklet, fallback: () => fallback,
     micRequests: () => micRequests, feedback };
@@ -800,11 +802,72 @@ test('Voice 3 重连后更新原有预览，手动修改后阻止迟来的成稿
   assert.equal(ui.input.value, '我自己改成线上评审。');
 });
 
+test('Voice 3 临时预览期间提交不能发送未核实文字，失败后恢复原选区', async t => {
+  const ui = mockVoice(t, { useVoice3: () => true }, false, input => {
+    input.value = '请确认旧时间再通知';
+    document.activeElement = input;
+    input.selectionStart = 3;
+    input.selectionEnd = 6;
+    input.setSelectionRange = (a,b) => { input.selectionStart = a; input.selectionEnd = b; };
+  });
+  let sent = 0;
+  ui.input.form.addEventListener('submit', () => sent++);
+  await delay(10);
+  const ws = ui.socket();
+  ws.emit('ready', '', { voice3: true, warming: true });
+  ws.emit('preview', '周六');
+  ws.emit('preview', '周六上午');
+  assert.equal(ui.input.value, '请确认周六上午再通知');
+  const submit = new Event('submit', { cancelable: true });
+  ui.input.form.dispatchEvent(submit);
+  assert.equal(submit.defaultPrevented, true);
+  assert.equal(sent, 0);
+  ws.emit('error', '', { error: '断开连接' });
+  assert.equal(ui.input.value, '请确认旧时间再通知');
+  assert.deepEqual([ui.input.selectionStart, ui.input.selectionEnd], [3, 6]);
+  assert.equal(sent, 0);
+});
+
+test('Voice 3 快速预览覆盖同一位置，迟到的临时结果不能替换主模型', async t => {
+  const ui = mockVoice(t, { useVoice3: () => true });
+  await delay(10);
+  const ws = ui.socket();
+  ws.emit('ready', '', { voice3: true, warming: true });
+  ws.emit('preview', '下周一上午九点');
+  assert.equal(ui.input.value, '下周一上午九点');
+  ws.emit('partial', '周三下午两点');
+  ws.emit('preview', '下周一上午九点半');
+  assert.equal(ui.input.value, '周三下午两点');
+  ws.emit('final', '周三下午 2:00。');
+  ws.emit('done', '', { original: '周三下午两点' });
+  assert.equal(ui.input.value, '周三下午 2:00。');
+});
+
+for (const action of ['cancel', 'error', 'empty', 'manual']) {
+  test('Voice 3 临时预览不作为成稿保留，并尊重手动输入 ' + action, async t => {
+    const ui = mockVoice(t, { useVoice3: () => true });
+    await delay(10);
+    const ws = ui.socket();
+    ws.emit('ready', '', { voice3: true, warming: true });
+    ws.emit('preview', '临时预览');
+    assert.equal(ui.input.value, '临时预览');
+    if (action === 'manual') {
+      ui.input.value = '手动修改';
+      ui.input.dispatchEvent(new Event('input'));
+    }
+    if (action === 'cancel') ui.voice.cancel();
+    else if (action === 'empty') ws.emit('done', '', { original: '' });
+    else ws.emit('error', '', { error: '录音失败' });
+    assert.equal(ui.input.value, action === 'manual' ? '手动修改' : '');
+  });
+}
+
 test('Voice 3 整段上屏模式隐藏中间预览，仅在最后写入一次', async t => {
   const ui = mockVoice(t, { useVoice3: () => true, getDeliveryMode: () => 'whole' });
   await delay(10);
   const ws = ui.socket();
   ws.emit('ready', '', { voice3: true });
+  ws.emit('preview', '说把');
   ws.emit('partial', '说把四B');
   assert.equal(ui.input.value, '');
   ws.emit('final', '说吧 4B');

@@ -449,6 +449,15 @@ export function installVoice(button, input, feedback, transcribe, {
     pendingRevision?.controller.abort();
     pendingRevision = undefined;
   }
+  input.form?.addEventListener('submit', event => {
+    // A send during the brief CPU preview must neither submit unverified
+    // words nor send only the text that preceded the recording.
+    if (!active?.undoPreview || active.manualEdited) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (active.started && !active.stopping) stopGracefully(active);
+    feedback('正在核对原声，成稿后请再点发送。', false, true);
+  }, true);
   input.addEventListener('compositionstart', () => {
     composing = true;
     discardRevision();
@@ -595,6 +604,7 @@ export function installVoice(button, input, feedback, transcribe, {
       const label = delivery === 'whole' ? '整段录音' : '实时初稿';
       const cue = session.autoStop && !isHold ? '停顿自动完成，也可再点结束' : endCue;
       const hint = session.stopping ? '正在整理成稿…' :
+        session.undoPreview ? '本地快速预览，正在核对原声' :
         session.warming ? '模型加载中，已保留开头的录音' : label + ' · ' + cue;
       feedback('MORAI Voice 3.0 · ' + hint, false, true);
       return;
@@ -1039,6 +1049,7 @@ export function installVoice(button, input, feedback, transcribe, {
 
   function finishSession(session, { clearFeedback = false, message = '', error = false, outcome } = {}) {
     if (active !== session) return;
+    session.undoPreview?.();
     active = undefined;
     clearCheckpoint(session);
     if (session.dictation || session.voice3) onLocalEnd?.();
@@ -1092,6 +1103,7 @@ export function installVoice(button, input, feedback, transcribe, {
     if (releaseMic) releaseWarmStream();
     if (!active) return;
     const session = active;
+    session.undoPreview?.();
     if (interrupted) checkpoint(session);
     else clearCheckpoint(session);
     active = undefined;
@@ -1133,12 +1145,24 @@ export function installVoice(button, input, feedback, transcribe, {
     const stable = stableSpeechPreview();
     // Voice 3 sends complete, revisable hypotheses. Keep a single owned span
     // and never run the old cloud recorder, pause polisher or rewriter on it.
-    let expected, from, to;
+    let expected, from, to, selectedText;
     if (session.voice3) {
       expected = input.value;
       const focused = document.activeElement === input || session.hadFocus;
       from = focused ? input.selectionStart ?? expected.length : expected.length;
       to = focused ? input.selectionEnd ?? from : from;
+      selectedText = expected.slice(from, to);
+    }
+    function undoPreview() {
+      session.undoPreview = undefined;
+      if (session.manualEdited || input.value !== expected || composing) return;
+      programmatic = true;
+      try {
+        writeSpeechRange(input, selectedText, from, to);
+        input.setSelectionRange?.(from, from + selectedText.length);
+      } finally { programmatic = false; }
+      session.insertedCount = 0;
+      session.spanStart = session.spanEnd = null;
     }
     function voice3Message(msg) {
       if (!sameVoiceTarget(session)) return cancel({ releaseMic: true });
@@ -1173,12 +1197,14 @@ export function installVoice(button, input, feedback, transcribe, {
         return finishSession(session, { message: hint, error: !ok, outcome: ok ? 'done' : 'empty' });
       }
       const final = msg.type === 'final';
-      if ((!final && (msg.type !== 'partial' || delivery === 'whole')) || !msg.text) return;
+      const preview = msg.type === 'preview';
+      if ((!final && ((!preview && msg.type !== 'partial') || delivery === 'whole')) || !msg.text) return;
+      if (preview && (session.primaryDraft || session.committed)) return;
       if (session.manualEdited || composing || input.disabled || input.value !== expected) {
         session.manualEdited = true;
         return;
       }
-      if (!final && stable(msg.text) === null) return;
+      if (!final && !preview && stable(msg.text) === null) return;
       const text = msg.text.trim();
       if (!text) return;
       const left = /[A-Za-z0-9]$/.test(expected.slice(0, from)) && /^[A-Za-z0-9]/.test(text) ? ' ' : '';
@@ -1199,6 +1225,10 @@ export function installVoice(button, input, feedback, transcribe, {
       session.insertedCount = 1;
       session.overflow = false;
       session.committed = final;
+      const wasPreview = !!session.undoPreview;
+      if (!preview) session.primaryDraft = true;
+      session.undoPreview = preview ? undoPreview : undefined;
+      if (preview !== wasPreview && !final) updateLiveHint(session);
       session.timing.first ??= Math.round(performance.now() - session.timing.start);
       if (!final) input.setAttribute?.('data-voice-draft', '');
     }

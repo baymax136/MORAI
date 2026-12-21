@@ -9,6 +9,7 @@ import { portableHistory, readConversation } from '../lib/portable-history.mjs';
 import { createProviderRegistry } from '../lib/providers/registry.mjs';
 import { createKimiAcpClient } from '../lib/providers/kimi/acp-client.mjs';
 import { createKimiIndexStore } from '../lib/providers/kimi/index-store.mjs';
+import { createKimiScanner } from '../lib/providers/kimi/index-scan.mjs';
 import { parseKimiConfigToml } from '../lib/providers/kimi/platform.mjs';
 import { createKimiQuotaReader, parseKimiQuotaPayload } from '../lib/providers/kimi/quota.mjs';
 import { createKimiReferenceCatalog } from '../lib/providers/kimi/references.mjs';
@@ -240,6 +241,25 @@ test('parseKimiConfigToml reads models and ignores secrets', () => {
   assert.equal(cfg.models['kimi-k2.5'].maxContextSize, 262144);
   assert.deepEqual(cfg.models['kimi-k2.5'].efforts, ['low', 'high', 'max']);
   assert.equal('api_key' in cfg, false);
+});
+
+test('Kimi 后台扫描与单会话查找保持一致，共用工作区同时刷新也不互相改写状态', async t => {
+  const { root, sessionId, sessionDir } = makeTempKimiHome();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const scan = createKimiScanner(root);
+  const index = createKimiIndexStore(root);
+  const [a, b] = await Promise.all([scan(true), scan(true)]);
+  assert.deepEqual(a, index.list());
+  assert.deepEqual(a, b);
+  a.threads[0].title = '不应传播';
+  assert.notEqual(a.threads[0].title, b.threads[0].title);
+  assert.deepEqual(index.find(sessionId), b.threads[0]);
+  assert.equal(index.find('../' + sessionId), null);
+  writeFileSync(join(sessionDir, 'state.json'), JSON.stringify({ title: '新标题' }));
+  assert.equal((await scan()).threads[0].title, '新标题');
+  writeFileSync(join(sessionDir, 'state.json'), JSON.stringify({ archived: true }));
+  assert.equal(index.find(sessionId), null);
+  assert.deepEqual((await scan(true)).threads, []);
 });
 
 test('Kimi index store, transcript store, and references parse shared ~/.kimi-code data', async () => {
