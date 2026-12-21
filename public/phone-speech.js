@@ -134,7 +134,7 @@ export function installPhoneSpeech({ android, preference, savePreference, getMac
       }
     }
     let note = lite ? '仅在本机识别和纠错。使用规则标点，停用云端、配对复核、录音留样和声纹模型。请核对英文及数字。' : hints[mode.value];
-    if (mode.value === 'host' && voice3) note = '录音通过当前连接传回配对电脑。Qwen3-ASR 1.7B 实时出初稿，Qwen3.5 9B 整理成文，无需下载手机模型。';
+    if (mode.value === 'host' && voice3) note = '配对电脑用 Qwen3-ASR 1.7B 出初稿，用 Qwen3.5 9B 整理。手机无需下载模型。联网查词限制见语音中心。';
     if (mode.value === 'host' && route?.engine === 'cloud') note = '录音经配对电脑发送至已配置的云端语音服务。';
     if (mode.value === 'host' && route?.engine === 'unavailable') note = '电脑选定的语音引擎不可用，请更换方案或使用仅手机识别。';
     if (mode.value === 'paired' && !phoneStream()) note += ' 当前电脑未准备好本地流式复核，将保留手机结果。';

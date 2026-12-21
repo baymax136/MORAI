@@ -4,6 +4,14 @@ const field = key => document.getElementById('config-speech-' + key);
 const routeLabels = { host: '配对电脑', system: '系统离线', fast: '手机实时', balanced: '手机精修',
   paired: '手机初稿 + 电脑复核', enhanced: '手机初稿 + 云端复核' };
 
+// A paired client can explain the host policy, but it cannot opt into lookups.
+// On older hosts the client may know only the route, not the privacy settings.
+export function pairedVoiceNotice({ localOnly, voice3Mode } = {}) {
+  return localOnly === true || voice3Mode === 'exact'
+    ? '录音和成稿仅在配对电脑处理，不联网查词。'
+    : '配对电脑在本地识别和整理。若电脑允许联网查词，可能向百度和必应发送疑难词的拼音、类别、品牌或型号。';
+}
+
 export function buildTierButtons(group, choose) {
   if (!group) return [];
   return tiers.map(({ id, title }) => {
@@ -37,7 +45,7 @@ export function installVoicePlanner({ sync, download, readRoute, readPhone, refr
     const label = phone === 'host' ? hostLabel(route) : routeLabels[phone];
     document.getElementById('config-voice-current').textContent = label || '本机输入';
     const guide = phone === 'host'
-      ? route?.engine === 'voice3' ? '语音经当前连接到达电脑，实时显示初稿，停顿后由本地模型成稿。'
+      ? route?.engine === 'voice3' ? pairedVoiceNotice(speech)
       : route?.engine === 'unavailable' ? '所选引擎暂不可用。请在电脑识别中更换方案或启用组件。'
       : route?.engine === 'disabled' ? '电脑识别已关闭。可在电脑识别中启用，安卓也可选择仅手机识别。'
       : route?.engine === 'cloud' ? '录音将经配对电脑发送至已配置的云端语音服务。'
@@ -152,7 +160,7 @@ export function installVoicePlanner({ sync, download, readRoute, readPhone, refr
       : problem ? '这台电脑缺少所选组件，请切换可用方案。'
       : status.installing ? '正在下载并校验模型，进度 ' + (status.installing.percent || 0) + '%'
       : needed ? '还需要' + missing + '。安装后再保存，当前听写不受影响。'
-      : voice ? '仅在配对电脑处理录音和草稿。'
+      : voice ? pairedVoiceNotice({ localOnly: field('private').checked, voice3Mode: style.value })
       : (gpu || refine.value === 'qwen-gpu') && routeFallback() ? 'GPU 暂不可用，当前保留 CPU 初稿，已安装的 0.6B 可继续本地复核。'
       : field('policy').textContent;
     field('requirements').textContent = note;

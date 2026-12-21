@@ -180,11 +180,12 @@ test('安卓默认跟随配对电脑的 Voice 3.0 能力，切换电脑不改写
   assert.equal(result.host.mode, 'host');
   assert.match(result.host.label, /配对电脑.*MORAI Voice 3\.0/);
   assert.match(result.host.hint, /Qwen3-ASR 1\.7B.*Qwen3\.5 9B/);
+  assert.match(result.host.hint, /联网查词/);
   assert.equal(result.original, result.restored);
   assert.doesNotMatch(result.restored, /Voice 3/);
   assert.equal(result.system, 'system');
   assert.equal(result.offline, 'fast');
-  assert.doesNotMatch(result.note, /Qwen3/);
+  assert.doesNotMatch(result.note, /Qwen3|联网查词/);
   assert.deepEqual(result.changes, []);
 });
 
@@ -748,7 +749,7 @@ test('电脑识别可组合 CPU、GPU 与成稿设置，切换个人账号时登
     document.getElementById('configuration').hidden = false;
     const accounts = Array.from({ length: 6 }, (_, i) => ({ client: 'kimi', id: 'kimi-' + i,
       label: '工作账号 ' + (i+1), displayLabel: '账号 ' + (i+1), auth: { loggedIn: false } }));
-    const speech = { mode: 'local-stream', localEngine: 'auto', localModel: 'paraformer-zh-en', localOnly: true,
+    const speech = { mode: 'local-stream', localEngine: 'auto', localModel: 'paraformer-zh-en', localOnly: false,
       route: { system: 'Windows', platform: 'win32', voice3: true, installed: true, gpu: true, engine: 'voice3' },
       refineMode: 'off', presets: [], polishPresets: [], windowsOfflineAvailable: true,
       local: { ready: true, installedExtras: ['qwen3', 'silero', 'sensevoice'], gpu: { installed: true },
@@ -777,7 +778,16 @@ test('电脑识别可组合 CPU、GPU 与成稿设置，切换个人账号时登
     await page.click('#config-nav a[href="#config-' + key + '"]');
   };
   await section('voice');
+  assert.match(await page.textContent('#config-voice-path'), /若电脑允许联网查词.*百度和必应/);
   await page.click('#config-voice-tabs a[href="#config-speech"]');
+  const notice = page.locator('#config-speech-requirements');
+  assert.match(await notice.innerText(), /若电脑允许联网查词.*拼音/);
+  await page.selectOption('#config-speech-style', 'exact');
+  assert.match(await notice.innerText(), /不联网查词/);
+  assert.match(await page.textContent('#config-voice-path'), /若电脑允许联网查词/);
+  await page.selectOption('#config-speech-style', 'edit');
+  assert.match(await notice.innerText(), /若电脑允许联网查词/);
+  assert.equal(await page.evaluate(() => window.savedSpeech), undefined);
   await page.click('#config-speech-tiers [data-tier="low"]');
   await page.click('#config-speech-save');
   await page.waitForFunction(() => window.savedSpeech?.localEngine === 'cpu');
@@ -791,6 +801,8 @@ test('电脑识别可组合 CPU、GPU 与成稿设置，切换个人账号时登
   await page.selectOption('#config-speech-pause', '1200');
   await page.click('#config-speech-save');
   await page.waitForFunction(() => window.savedSpeech?.localEngine === 'voice3');
+  assert.match(await notice.innerText(), /不联网查词/);
+  assert.match(await page.textContent('#config-voice-path'), /不联网查词/);
   assert.deepEqual(await page.evaluate(() => [window.savedSpeech.voice3Mode, window.savedSpeech.voice3SilenceMs,
     window.savedSpeech.localOnly]), ['edit', 1200, true]);
   await section('accounts');

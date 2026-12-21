@@ -2,7 +2,7 @@ import { installMcpConfiguration } from './configuration-mcp.js?v=1';
 import { installConfigurationTransfer } from './configuration-transfer.js?v=backup-download-1';
 import { dismissibleError, localizeError } from './error-text.js';
 import { icon } from './icons.js';
-import { installVoicePlanner } from './voice-settings.js';
+import { installVoicePlanner, pairedVoiceNotice } from './voice-settings.js';
 import { hostLabel } from './speech-strategy.js';
 import { copyText, element } from './message.js';
 import { clearClientTranslationCache } from './translator.js';
@@ -564,7 +564,7 @@ export function installConfiguration(api, { getMachineId, useVoice3 = () => fals
     const cloudRefine = local && speechRefine.value === 'cloud';
     if (speechCloudBox) speechCloudBox.hidden = modeValue !== 'cloud' && !cloudRefine;
     byId('config-speech-policy').textContent = voice || modeValue === 'local-stream' && !view?.speech?.route && useVoice3()
-      ? '配对电脑听写由 MORAI Voice 3.0 接管。Qwen3-ASR 1.7B 与 Qwen3.5 9B 在电脑上处理，停顿时长和成稿方式请在桌面「设置 → 语音输入」调整。下方原流式模型仍用于手机分段复核。'
+      ? pairedVoiceNotice({ localOnly: offline, voice3Mode: planner.payload().voice3Mode })
       : lite
       ? 'MORAI Lite 仅使用本机小模型、内置纠错和规则标点。英文术语与数字需要核对。'
       : offline
