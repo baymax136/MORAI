@@ -189,9 +189,154 @@ for (const section of ['files', 'network']) {
   $('mac-access-' + section).onclick = () => void run(() => window.morai.openMacSettings(section));
 }
 
+let plansVersion = 0;
+let pendingTier;
+function renderPlans(result) {
+  const area = $('host-profile-tiers');
+  area.replaceChildren();
+  pendingTier = undefined;
+  $('host-profile-current').textContent = result.label;
+  $('host-profile-save').disabled = true;
+  $('host-profile-hint').textContent = result.installing ? '正在准备语音模型，下载完成后请刷新。'
+    : '各档位在这台电脑上本地识别。应用后，使用配对电脑识别的手机和网页同步切换。';
+  for (const plan of result.plans) {
+    const option = document.createElement('button');
+    option.type = 'button';
+    option.setAttribute('aria-pressed', String(plan.active));
+    const name = document.createElement('strong');
+    name.textContent = plan.title;
+    const model = document.createElement('small');
+    model.textContent = plan.label;
+    option.append(name, model);
+    option.disabled = result.installing;
+    option.addEventListener('click', () => {
+      for (const item of area.children) item.setAttribute('aria-pressed', String(item === option));
+      pendingTier = { id: plan.id, revision: result.revision };
+      $('host-profile-save').disabled = Boolean(plan.missing.length);
+      $('host-profile-hint').textContent = plan.missing.length
+        ? '请先在「自定义与模型下载」中' + plan.missing.join('、') + '。'
+        : '将使用 ' + plan.label + '，关闭云端识别与外部文字纠错。';
+    });
+    area.append(option);
+  }
+}
+
+async function refreshPlans(apply = false) {
+  const current = ++plansVersion;
+  const selection = apply && pendingTier;
+  const hint = $('host-profile-hint');
+  $('host-profile-save').disabled = true;
+  $('host-profile-refresh').disabled = true;
+  $('host-profile-tiers').replaceChildren();
+  $('host-profile-current').textContent = '';
+  hint.textContent = selection ? '正在切换本机识别方案…' : '正在检查本机模型…';
+  try {
+    if (!state?.managementUrl || !window.morai.speechPlans) {
+      hint.textContent = '请先启动 MORAI 服务，再为手机和网页选择识别方案。';
+      return;
+    }
+    const data = selection ? await window.morai.applySpeechPlan(selection.id, selection.revision)
+      : await window.morai.speechPlans();
+    if (current !== plansVersion) return;
+    renderPlans(data);
+    if (selection) hint.textContent = '已应用。已连接的设备可重新打开会话以刷新。';
+  } catch (error) {
+    if (current === plansVersion) hint.textContent = errorText(error);
+  } finally {
+    if (current === plansVersion) $('host-profile-refresh').disabled = false;
+  }
+}
+
+$('host-profile-save').addEventListener('click', () => void refreshPlans(true));
+$('host-profile-refresh').addEventListener('click', () => void refreshPlans());
+for (const [id, section] of [['host-profile-open', 'speech'], ['host-tts-open', 'tts']]) {
+  $(id).addEventListener('click', async () => {
+    try { await window.morai.openLink(section); }
+    catch (error) { $('host-profile-hint').textContent = errorText(error); }
+  });
+}
+
+let savedVoice, savedDevices;
+function renderVoice(data, reset = false) {
+  $('voice-global').hidden = !data;
+  $('host-profile-open').disabled = $('host-tts-open').disabled = !state?.managementUrl;
+  if (!data) {
+    $('voice-label').textContent = '语音中心';
+    $('voice-open').title = '手机与网页语音设置';
+    return;
+  }
+  const { enabled, paired, mode, mic, shortcut, silenceMs, resident, activity, registered, worker, issue } = data;
+  const signature = JSON.stringify([enabled, paired, mode, mic, shortcut, silenceMs, resident]);
+  const changed = savedVoice !== signature || reset;
+  if (changed) {
+    savedVoice = signature;
+    $('voice-enabled').checked = enabled;
+    $('voice-paired').checked = paired;
+    $('voice-resident').checked = resident;
+    $('voice-mode').value = mode;
+    $('voice-shortcut').value = shortcut;
+    $('voice-silence').value = String(silenceMs);
+  }
+  const devices = JSON.stringify(data.devices);
+  if (changed || savedDevices !== devices) {
+    savedDevices = devices;
+    const previous = changed ? mic : $('voice-mic').value || mic;
+    const choices = data.devices.map(item => new Option(item.name, item.id));
+    if (!choices.some(option => option.value === previous)) {
+      choices.push(new Option(previous === 'default' ? '系统默认麦克风' : '麦克风已断开，请重新选择', previous));
+    }
+    $('voice-mic').replaceChildren(...choices);
+    $('voice-mic').value = previous;
+  }
+  const live = { checking: '确认位置', listening: '听写中', finishing: '整理中', delivering: '正在写入', pending: '等待写入' }[activity];
+  const health = live || (issue ? '需要检查' : !registered && !paired ? '已关闭' : {
+    warming: '正在预热', sleep: '待唤醒', ready: worker.llm ? '模型就绪' : '仅识别',
+    failed: '模型加载失败', occupied: '独立版占用'
+  }[worker.status] || '准备中');
+  const kind = issue || ['failed', 'occupied'].includes(worker.status) ? 'error' : live ? 'live' :
+    worker.status === 'ready' && (registered || paired) ? 'ready' : 'idle';
+  $('voice-health').dataset.kind = $('voice-open').dataset.kind = kind;
+  $('voice-health').textContent = health;
+  $('voice-label').textContent = live || (kind === 'error' ? '语音异常' : registered ? shortcut.replace('Space', '空格') : '语音输入');
+  $('voice-open').title = '语音输入设置 · ' + (issue || health);
+  $('voice-models').textContent = issue || (worker.status === 'occupied' ? '请关闭独立版后重新保存设置。' :
+    worker.status === 'failed' ? '请检查模型和可用显存后重新保存。' :
+    'Qwen3-ASR 1.7B · ' + (worker.status === 'ready' && !worker.llm ? '整理模型不可用' : 'Qwen3.5 9B') +
+    (worker.status === 'ready' && !worker.vad ? ' · 需手动结束' : ''));
+  $('voice-apply').disabled = Boolean(live) || voiceSaving;
+}
+
+let voiceSaving = false;
+$('voice-apply').addEventListener('click', async () => {
+  if (voiceSaving) return;
+  const hint = $('voice-result');
+  const paired = $('voice-paired').checked;
+  const reload = paired !== state?.voiceInput?.paired;
+  voiceSaving = $('voice-apply').disabled = true;
+  hint.textContent = '正在应用设置…';
+  try {
+    const data = await window.morai.saveVoiceInput({
+      paired, enabled: $('voice-enabled').checked, resident: $('voice-resident').checked,
+      mode: $('voice-mode').value, shortcut: $('voice-shortcut').value, mic: $('voice-mic').value,
+      silenceMs: Number($('voice-silence').value)
+    });
+    renderVoice(data, true);
+    hint.dataset.kind = 'ok';
+    hint.textContent = reload ? '配对权限已更新。请确认上方的电脑识别方案。' : '已保存，下一次听写时生效。';
+    if (reload) setTimeout(() => void refreshPlans(), 550);
+  } catch (error) {
+    hint.dataset.kind = 'error';
+    hint.textContent = String(error?.message || '保存失败，请重试。').split('Error: ').at(-1);
+  } finally {
+    voiceSaving = false;
+    $('voice-apply').disabled = state?.voiceInput?.activity !== 'idle';
+  }
+});
+
 function render(next) {
   const previousMode = state?.mode;
   state = next;
+  renderVoice(next.voiceInput);
   if (selectedMode === undefined || next.mode !== previousMode) selectedMode = next.mode;
   setText(elements.platform, next.platformLabel);
   setText(elements.version, `版本 ${next.version}`);
@@ -540,6 +685,14 @@ async function loadConfiguration() {
 }
 
 function activateSettingsTab(name = 'general') {
+  document.querySelector('.settings-body').scrollTop = 0;
+  if (name === 'voice') {
+    renderVoice(state?.voiceInput, true);
+    void refreshPlans();
+    $('voice-result').dataset.kind = '';
+    $('voice-result').textContent = '只写入文字，不自动发送。切换输入框后需再次按快捷键确认。';
+    if (state?.voiceInput) void window.morai.refreshVoiceDevices?.();
+  }
   for (const tab of document.querySelectorAll('.settings-tab')) {
     const active = tab.dataset.settingsTab === name;
     tab.classList.toggle('is-active', active);
@@ -552,24 +705,34 @@ function activateSettingsTab(name = 'general') {
   }
 }
 
+let deferredConfiguration = false;
 function openSettings(tab = 'general') {
   for (const input of document.querySelectorAll('[name="close-action"]')) input.checked = input.value === state.closeAction;
   $('settings-status').textContent = '';
   activateSettingsTab(tab);
-  $('settings-dialog').showModal();
+  if (!$('settings-dialog').open) $('settings-dialog').showModal();
   const activeTab = document.querySelector(`.settings-tab[data-settings-tab="${tab}"]`);
   activeTab?.focus({ preventScroll: true });
   activeTab?.blur();
-  void loadConfiguration();
+  deferredConfiguration = tab === 'voice';
+  if (!deferredConfiguration) void loadConfiguration();
 }
 
 for (const tab of document.querySelectorAll('.settings-tab')) {
-  tab.addEventListener('click', () => activateSettingsTab(tab.dataset.settingsTab));
+  tab.addEventListener('click', () => {
+    activateSettingsTab(tab.dataset.settingsTab);
+    if (deferredConfiguration && !['voice', 'general'].includes(tab.dataset.settingsTab)) {
+      deferredConfiguration = false;
+      void loadConfiguration();
+    }
+  });
 }
 
 elements.manage.addEventListener('click', () => openSettings('network'));
 elements['pairing-relay-settings'].addEventListener('click', () => openSettings('relay'));
 $('settings-open').addEventListener('click', () => openSettings('general'));
+$('voice-open').addEventListener('click', () => openSettings('voice'));
+window.morai.onVoiceSettings?.(() => openSettings('voice'));
 $('settings-close').addEventListener('click', () => $('settings-dialog').close());
 $('settings-dialog').addEventListener('click', event => {
   if (event.target === $('settings-dialog')) $('settings-dialog').close();

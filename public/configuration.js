@@ -2,6 +2,8 @@ import { installMcpConfiguration } from './configuration-mcp.js?v=1';
 import { installConfigurationTransfer } from './configuration-transfer.js?v=backup-download-1';
 import { dismissibleError, localizeError } from './error-text.js';
 import { icon } from './icons.js';
+import { installVoicePlanner } from './voice-settings.js';
+import { hostLabel } from './speech-strategy.js';
 import { copyText, element } from './message.js';
 import { clearClientTranslationCache } from './translator.js';
 import { deviceVoice, directSpeech, voiceProfile } from './tts-player.js';
@@ -10,7 +12,7 @@ const byId = id => document.getElementById(id);
 const modes = { auto: '自动检测', manual: '指定地址', off: '关闭附加监听' };
 const clientTitles = { codex: 'Codex', kimi: 'Kimi Code', antigravity: 'Antigravity' };
 
-export function installConfiguration(api, { getMachineId, onAgentsChanged, onAccountLogin, transferDestinations = () => [], flushPreferences, onTransferApplied } = {}) {
+export function installConfiguration(api, { getMachineId, useVoice3 = () => false, readRoute, readPhone, refreshPhone, onAgentsChanged, onAccountLogin, transferDestinations = () => [], flushPreferences, onTransferApplied } = {}) {
   const page = byId('configuration');
   const configSide = byId('config-side');
   const configNav = byId('config-nav');
@@ -121,6 +123,10 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
   const poolPanels = [installPool('kimi', 'Kimi Code'), installPool('antigravity', 'Antigravity'),
     installPool('codex', 'Codex')].filter(Boolean);
   let activeLoginAccountId = '';
+  let loginAttempt = 0;
+  const loginBox = byId('config-account-login-box');
+  const loginHome = byId('config-account-login-home');
+  const accountCards = new Map();
   let previewAudio;
   let sequence = 0;
   let revealSequence = 0;
@@ -134,54 +140,72 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
     configNavToggle.setAttribute('aria-label', next ? '收起配置导航菜单' : '展开配置导航菜单');
   }
 
+  const planner = installVoicePlanner({ readRoute, readPhone, refreshPhone, download: downloadPlanModel,
+    sync() {
+      syncPolishPanel();
+      syncSpeechModePanels();
+      if (view?.speech) renderLocalSpeechDetails(view.speech);
+    }
+  });
+  const voiceTabs = byId('config-voice-tabs');
+  const voicePages = new Set(['config-voice', 'config-speech', 'config-tts']);
+  const preferencePages = new Set(['config-preferences', 'config-more-quick']);
+  let activePanel = 'config-preferences';
+  let afterUnlock = '';
+
   function setActiveNav(targetId) {
     if (!configNav) return;
-    const links = [...configNav.querySelectorAll('a[href^="#"]')].filter(link => !link.hidden);
-    const matched = links.find(link => link.getAttribute('href') === '#' + targetId) || links[0];
-    for (const link of configNav.querySelectorAll('a[href^="#"]')) {
-      if (link === matched) link.setAttribute('aria-current', 'location');
-      else link.removeAttribute('aria-current');
+    // Keep one settings area in view. CSS controls navigation visibility;
+    // permission and feature flags are still owned by their original panels.
+    let target = byId(targetId || 'config-preferences');
+    if (!target || !target.matches('.config-sections > .config-panel')) target = byId('config-preferences');
+    if (target.hidden) target = target.hasAttribute('data-admin') && !view ? login : byId('config-preferences');
+    activePanel = target.id;
+    for (const panel of page.querySelectorAll('.config-sections > .config-panel')) {
+      const show = panel === target || preferencePages.has(target.id) && preferencePages.has(panel.id);
+      panel.classList.toggle('config-inactive', !show);
     }
-    if (matched && configNavCurrent) {
-      configNavCurrent.textContent = matched.textContent.trim();
+    const voice = voicePages.has(activePanel);
+    if (voice) planner.device();
+    byId('config-voice-bar').hidden = !voice;
+    byId('config-voice-unlock').hidden = Boolean(view);
+    const section = voice ? 'config-voice' : activePanel;
+    for (const link of configNav.querySelectorAll('a[href^="#"]')) {
+      if (link.hash === '#' + section) {
+        link.setAttribute('aria-current', 'location');
+        if (configNavCurrent) configNavCurrent.textContent = link.textContent.trim();
+      } else link.removeAttribute('aria-current');
+    }
+    for (const link of voiceTabs.querySelectorAll('a')) {
+      if (link.hash === '#' + activePanel) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
     }
   }
 
-  let navScrollRaf = 0;
-  function syncActiveNavFromScroll() {
-    if (page.hidden || !configNav) return;
-    const links = [...configNav.querySelectorAll('a[href^="#"]')].filter(link => !link.hidden);
-    if (!links.length) return;
-    // Only the compact navigation covers the top of the settings column.
-    const threshold = configNavToggle?.getClientRects().length ? configSide.getBoundingClientRect().bottom + 28 : 28;
-    let currentId = links[0].getAttribute('href').slice(1);
-    for (const link of links) {
-      const id = link.getAttribute('href').slice(1);
-      const panel = byId(id);
-      if (!panel || panel.hidden) continue;
-      if (panel.getBoundingClientRect().top <= threshold) currentId = id;
+  function navigateTo(targetId) {
+    setActiveNav(targetId);
+    setNavOpen(false);
+    history.replaceState(history.state, '', location.pathname + location.search + '#' + activePanel);
+    const body = byId(activePanel);
+    const anchor = voicePages.has(activePanel) ? byId('config-voice-bar') : body;
+    anchor.scrollIntoView({ block: 'start' });
+    const heading = body.querySelector('h2');
+    if (heading) {
+      heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
     }
-    setActiveNav(currentId);
   }
 
   configNavToggle?.addEventListener('click', event => {
     event.stopPropagation();
     setNavOpen(!configSide?.classList.contains('is-open'));
   });
-  configNav?.addEventListener('click', event => {
+  for (const nav of [configNav, voiceTabs]) nav.addEventListener('click', event => {
     const link = event.target.closest('a[href^="#"]');
-    if (!link) return;
-    const targetId = link.getAttribute('href').slice(1);
-    const panel = byId(targetId);
-    if (panel && !panel.hidden) {
-      event.preventDefault();
-      setActiveNav(targetId);
-      setNavOpen(false);
-      panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      history.replaceState(history.state, '', location.pathname + location.search + '#' + targetId);
-    } else {
-      setNavOpen(false);
-    }
+    if (!link || link.hidden || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    afterUnlock = link.id === 'config-voice-unlock' ? 'config-speech' : '';
+    navigateTo(link.hash.slice(1));
   });
   document.addEventListener('click', event => {
     if (configSide?.classList.contains('is-open') && !configSide.contains(event.target)) {
@@ -194,13 +218,9 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
       configNavToggle?.focus();
     }
   });
-  window.addEventListener('scroll', () => {
-    if (page.hidden || navScrollRaf) return;
-    navScrollRaf = requestAnimationFrame(() => {
-      navScrollRaf = 0;
-      syncActiveNavFromScroll();
-    });
-  }, { passive: true });
+  window.addEventListener('hashchange', () => {
+    if (!page.hidden) setActiveNav(location.hash.slice(1));
+  });
 
   function lock() {
     view = undefined;
@@ -225,12 +245,14 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
     ttsPollTimer = undefined;
     accountLoginPollTimer = undefined;
     activeLoginAccountId = '';
-    if (byId('config-account-login-box')) byId('config-account-login-box').hidden = true;
+    renderAccountLoginBox(null);
+    accountCards.clear();
     if (byId('config-accounts-list')) byId('config-accounts-list').replaceChildren();
     for (const panel of poolPanels) panel.reset();
     if (byId('config-client-defaults-list')) byId('config-client-defaults-list').replaceChildren();
     mcp.reset();
     if (previewAudio) { try { previewAudio.pause(); } catch { /* ignore */ } previewAudio = undefined; }
+    planner.reset();
     speechForm?.reset();
     ttsForm?.reset();
     translationForm?.reset();
@@ -265,7 +287,10 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
     if (!enabled(accountClient.value)) accountClient.value = mcpClientsOrder[0]?.id || '';
     syncAccountClientFields();
     transfer.refreshTargets();
-    syncActiveNavFromScroll();
+    const requested = location.hash.slice(1);
+    if (afterUnlock && requested === 'config-login') navigateTo(afterUnlock);
+    else setActiveNav(requested);
+    afterUnlock = '';
     byId('config-machine').textContent = result.machine;
     origins.value = result.config.origins.join('\n');
     mode.value = result.config.ipv6Mode;
@@ -500,12 +525,18 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
   function syncSpeechModePanels() {
     if (!speechMode) return;
     const modeValue = speechMode.value;
-    if (speechLocalBox) speechLocalBox.hidden = !['local-stream', 'disabled'].includes(modeValue);
+    const { value, voice, gpu } = planner.profile();
+    if (speechLocalBox) speechLocalBox.hidden = voice || !['local-stream', 'disabled'].includes(modeValue);
     const local = ['local-stream', 'windows-offline'].includes(modeValue);
-    const lite = modeValue === 'local-stream' && speechLocalModel?.value === 'morai-lite';
-    speechPrivate.disabled = speechRefine.disabled = speechVad.disabled = lite;
-    if (speechPolishEnabled) speechPolishEnabled.disabled = lite;
-    if (lite) {
+    const lite = !voice && modeValue === 'local-stream' && speechLocalModel?.value === 'morai-lite';
+    speechPrivate.disabled = speechRefine.disabled = voice || gpu || lite;
+    speechVad.disabled = voice || lite;
+    if (gpu) {
+      speechPrivate.checked = true;
+      speechRefine.value = 'qwen-gpu';
+    }
+    if (speechPolishEnabled) speechPolishEnabled.disabled = voice || lite;
+    if (lite || voice && value === 'voice3') {
       speechPrivate.checked = true;
       speechRefine.value = 'off';
       speechVad.checked = false;
@@ -513,13 +544,14 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
       syncPolishPanel();
     }
     const offline = local && speechPrivate.checked;
-    byId('config-speech-privacy').hidden = !local;
+    byId('config-speech-privacy').hidden = voice || !local;
     const cloudChoice = speechRefine.querySelector('option[value="cloud"]');
     const senseChoice = speechRefine.querySelector('option[value="sensevoice"]');
     cloudChoice.disabled = offline;
     senseChoice.disabled = modeValue !== 'local-stream';
     speechRefine.querySelector('option[value="qwen3"]').disabled = modeValue !== 'local-stream';
-    speechRefine.querySelector('option[value="qwen-gpu"]').disabled = modeValue !== 'local-stream';
+    speechRefine.querySelector('option[value="qwen-gpu"]').disabled = modeValue !== 'local-stream' ||
+      value === 'cpu' || view?.speech?.route?.platform === 'darwin';
     for (const option of speechRefine.options) {
       if (vendorNames[option.value]) option.disabled = offline || modeValue !== 'local-stream';
     }
@@ -531,16 +563,19 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
     for (const panel of vendorFields.querySelectorAll('fieldset')) panel.hidden = panel.dataset.vendor !== speechRefine.value;
     const cloudRefine = local && speechRefine.value === 'cloud';
     if (speechCloudBox) speechCloudBox.hidden = modeValue !== 'cloud' && !cloudRefine;
-    byId('config-speech-policy').textContent = lite
+    byId('config-speech-policy').textContent = voice || modeValue === 'local-stream' && !view?.speech?.route && useVoice3()
+      ? '配对电脑听写由 MORAI Voice 3.0 接管。Qwen3-ASR 1.7B 与 Qwen3.5 9B 在电脑上处理，停顿时长和成稿方式请在桌面「设置 → 语音输入」调整。下方原流式模型仍用于手机分段复核。'
+      : lite
       ? 'MORAI Lite 仅使用本机小模型、内置纠错和规则标点。英文术语与数字需要核对。'
       : offline
       ? '不会调用第三方语音或文字纠错服务。可使用本机 Ollama。'
       : vendor ? '选择「预览精修」会实时将音频发送给' + vendor + '，可能产生费用。项目热词不会发送给该服务。安卓高精度仍仅用配对电脑复核。'
       : cloudRefine ? '选择「预览精修」时会上传完整录音，可能产生费用。'
-        : '录音保留在本地。启用下方 AI 纠错后，仅发送文字。';
+        : '录音保留在本地。启用下方 AI 纠错后，仅发送文字草稿。';
     for (const button of speechPolishPresetsBox?.querySelectorAll('button') || []) {
       button.disabled = lite || offline && !localPolishUrl(button.dataset.url);
     }
+    planner.render();
   }
 
   function localPolishUrl(value) {
@@ -642,17 +677,23 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
     speechPollTimer = setTimeout(async () => {
       if (!current(request)) return;
       try {
+        const original = view.speech;
         const next = await api('/api/configuration/speech/local');
-        if (!current(request) || !view) return;
-        const prevKind = view.speech?.local?.installing?.kind;
+        if (!current(request) || !view || original !== view.speech) return;
+        const prevKind = original?.local?.installing?.kind;
+        const switched = original?.revision && next.speech?.revision !== original.revision;
         view.speech = next.speech;
-        displaySpeech(next.speech, { preserveInputs: true });
+        displaySpeech(next.speech, { preserveInputs: !switched });
+        if (switched) {
+          byId('config-speech-status').textContent = '电脑上的语音配置已变化，已同步当前方案。';
+          return;
+        }
         if (prevKind && !next.speech?.local?.installing && !next.speech?.local?.error) {
           byId('config-speech-status').textContent = prevKind === 'refine'
             ? '本地模型已下载并校验。选择对应选项并保存后生效。'
             : prevKind === 'punctuation'
             ? '自动标点模型（CT-Transformer）部署完成，下次点击麦克风即自动实时打标点与排版！'
-            : '本地开源流式模型部署完成并已自动启用，现在可以回会话直接体验实时逐字语音！';
+            : '本地流式模型已准备好。请检查所选方案并保存。';
         }
       } catch { scheduleLocalSpeechPoll(request); }
     }, 800);
@@ -663,6 +704,7 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
     const request = sequence;
     const windowsOffline = speechMode.querySelector('option[value="windows-offline"]');
     const hasWindowsOffline = speech.windowsOfflineAvailable ?? speech.mode === 'windows-offline';
+    planner.restore(speech, preserveInputs);
     windowsOffline.hidden = windowsOffline.disabled = !hasWindowsOffline;
     if (!preserveInputs) {
       clearStoredSpeechKey = false;
@@ -690,8 +732,6 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
       if (speechPolishKey) speechPolishKey.value = '';
       if (speechPolishModel) speechPolishModel.value = speech.polishModel || '';
       syncPolishPanel();
-    } else if (speech.mode === 'local-stream' && !speech.local?.installing) {
-      speechMode.value = 'local-stream';
     }
 
     const models = speech.local?.models ?? [];
@@ -708,7 +748,10 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
 
     const badge = byId('config-speech-badge');
     if (badge) {
-      if (speech.mode === 'local-stream' && speech.local?.ready) {
+      if (speech.mode === 'local-stream' && speech.route && (speech.route.engine === 'voice3' || speech.route.engine === 'unavailable' || speech.local?.ready)) {
+        badge.textContent = hostLabel(speech.route);
+        badge.dataset.active = String(speech.route.engine !== 'unavailable');
+      } else if (speech.mode === 'local-stream' && speech.local?.ready) {
         badge.textContent = vendorNames[speech.refineMode] ? '本地流式 + ' + vendorNames[speech.refineMode] + '复核' : '本地流式已启用';
         badge.dataset.active = 'true';
       } else if (speech.mode === 'cloud') {
@@ -1041,7 +1084,7 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
   }
 
   function report(target, error) {
-    if (error.status === 401) { lock(); target = 'config-login-status'; }
+    if (error.status === 401) { lock(); setActiveNav('config-login'); target = 'config-login-status'; }
     const status = byId(target);
     status.textContent = localizeError(error, '操作失败，请稍后重试。');
     dismissibleError(status);
@@ -1173,6 +1216,7 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
       throw new Error('纯本地模式请关闭 AI 纠错或选择本机 Ollama。如需云端文字纠错，请先取消勾选纯本地。');
     }
     return {
+      ...planner.payload(),
       localOnly,
       refineMode: speechRefine.value,
       vendorKeys: vendorPayload(),
@@ -1214,6 +1258,27 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
     syncSpeechModePanels();
   });
   speechRefine.addEventListener('change', syncSpeechModePanels);
+  async function downloadPlanModel(id) {
+    if (!view || !id || view.speech?.local?.installing) return;
+    const request = sequence;
+    const button = byId('config-speech-get');
+    const status = byId('config-speech-status');
+    const extra = speechExtras.find(row => row.id === id);
+    if (extra) return changeRefiner(extra, false);
+    button.disabled = true;
+    try {
+      const next = await api('/api/configuration/speech/local/install', {
+        modelId: id, autoEnable: false, includePunctuation: false
+      });
+      if (!current(request) || !view) return;
+      view.speech = next.speech;
+      displaySpeech(next.speech, { preserveInputs: true });
+      status.textContent = '正在准备初稿模型，完成后可继续选择和保存。';
+    } catch (error) {
+      if (current(request)) report('config-speech-status', error);
+    } finally { button.disabled = false; }
+  }
+
   async function changeRefiner(extra, remove) {
     const { id, name } = extra;
     if (!view || (remove && !window.confirm('删除 ' + name + ' 并停用该模型？'))) return;
@@ -1366,6 +1431,9 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
     event.preventDefault();
     if (!view) return;
     const button = byId('config-speech-save');
+    const customSave = byId('config-speech-save-custom');
+    if (button.disabled) return;
+    customSave.disabled = true;
     const request = sequence;
     button.disabled = true;
     byId('config-speech-status').textContent = '正在保存语音配置…';
@@ -1376,13 +1444,16 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
       displaySpeech(next.speech);
       byId('config-speech-status').textContent = vendorNames[next.speech.refineMode]
         ? '已保存。在「预览精修」模式下，录音将发送至' + vendorNames[next.speech.refineMode] + '复核。'
-        : next.speech.mode === 'local-stream' ? '已切换为本地开源流式语音（实时逐字上屏）。'
+        : next.speech.mode === 'local-stream' ? '已保存，电脑识别使用' + hostLabel(next.speech.route) + '。'
         : next.speech.mode === 'cloud' ? '云端语音转写配置已保存并生效。'
           : next.speech.mode === 'windows-offline' ? '已切换为本机 Windows 离线语音。' : '已停用语音转写。';
     } catch (error) {
       if (current(request)) report('config-speech-status', error);
     } finally {
-      button.disabled = false;
+      button.disabled = customSave.disabled = false;
+      if (button.offsetParent && event.submitter === customSave && current(request)) {
+        byId('config-speech-status').scrollIntoView({ block: 'nearest' });
+      }
     }
   });
   byId('config-speech-test')?.addEventListener('click', async () => {
@@ -1592,18 +1663,43 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
   byId('config-account-client')?.addEventListener('change', syncAccountClientFields);
   syncAccountClientFields();
 
-  function renderAccountLoginBox(login) {
-    const box = byId('config-account-login-box');
+  function placeAccountLogin(reveal = false) {
+    if (!loginBox) return;
+    const card = accountCards.get(activeLoginAccountId);
+    if (!card || loginBox.hidden) {
+      if (loginBox.parentElement !== loginHome) loginHome.append(loginBox);
+      return;
+    }
+    if (loginBox.parentElement !== card) card.append(loginBox);
+    // Polling may rerender the list. Only an explicit login should scroll.
+    if (reveal) requestAnimationFrame(() => {
+      if (!page.hidden && !loginBox.hidden && loginBox.parentElement === card) {
+        loginBox.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+    });
+  }
+
+  function renderAccountLoginBox(login, reveal = false) {
+    const box = loginBox;
     if (!box) return;
     if (!login || login.status === 'cancelled') {
       box.hidden = true;
       activeLoginAccountId = '';
+      loginAttempt++;
+      placeAccountLogin();
+      byId('config-account-login-url').removeAttribute('href');
+      for (const id of ['code', 'url', 'output', 'msg', 'feedback']) {
+        byId('config-account-login-' + id).textContent = '';
+      }
       clearTimeout(accountLoginPollTimer);
       accountLoginPollTimer = undefined;
       return;
     }
     box.hidden = false;
-    activeLoginAccountId = login.accountId || activeLoginAccountId;
+    const nextAccount = login.accountId || activeLoginAccountId;
+    if (nextAccount !== activeLoginAccountId || reveal) byId('config-account-login-feedback').textContent = '';
+    activeLoginAccountId = nextAccount;
+    placeAccountLogin(reveal);
     const title = byId('config-account-login-title');
     if (title) {
       const prefix = clientTitles[login.client] || login.client || '客户端';
@@ -1619,6 +1715,8 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
     const urlLink = byId('config-account-login-url');
     if (urlRow && urlLink) {
       urlRow.hidden = !login.verificationUrl;
+      urlLink.removeAttribute('href');
+      urlLink.textContent = '';
       if (login.verificationUrl) {
         urlLink.href = login.verificationUrl;
         urlLink.textContent = login.verificationUrl + ' ↗';
@@ -1628,7 +1726,7 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
     const codeEl = byId('config-account-login-code');
     if (codeRow && codeEl) {
       codeRow.hidden = !login.userCode;
-      if (login.userCode) codeEl.textContent = login.userCode;
+      codeEl.textContent = login.userCode || '';
     }
     const outputEl = byId('config-account-login-output');
     if (outputEl) {
@@ -1643,11 +1741,12 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
     clearTimeout(accountLoginPollTimer);
     if (!accountId) return;
     const request = sequence;
+    const attempt = loginAttempt;
     accountLoginPollTimer = setTimeout(async () => {
       if (!current(request) || activeLoginAccountId !== accountId) return;
       try {
         const result = await api('/api/configuration/accounts/login/status?' + new URLSearchParams({ id: accountId }));
-        if (!current(request)) return;
+        if (!current(request) || attempt !== loginAttempt || activeLoginAccountId !== accountId) return;
         if (Array.isArray(result.accounts)) displayAccounts(result.accounts);
         if (Array.isArray(result.agents)) onAgentsChanged?.(result.agents);
         if (result.login) {
@@ -1660,7 +1759,7 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
           }
         }
       } catch {
-        if (current(request) && activeLoginAccountId === accountId) scheduleAccountLoginPoll(accountId);
+        if (current(request) && attempt === loginAttempt && activeLoginAccountId === accountId) scheduleAccountLoginPoll(accountId);
       }
     }, 1500);
   }
@@ -1779,6 +1878,9 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
   function displayAccounts(accounts, pools) {
     const list = byId('config-accounts-list');
     if (!list) return;
+    const focusedLoginControl = loginBox?.contains(document.activeElement) ? document.activeElement : null;
+    if (loginBox && loginBox.parentElement !== loginHome) loginHome.append(loginBox);
+    accountCards.clear();
     list.replaceChildren();
     const rows = Array.isArray(accounts) ? accounts : [];
     if (view) {
@@ -1792,11 +1894,8 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
       grouped.get(acc.client).push(acc);
     }
 
-    const pendingLogin = rows.find(acc => acc.activeLogin?.status === 'pending')?.activeLogin;
-    if (pendingLogin) {
-      renderAccountLoginBox(pendingLogin);
-      scheduleAccountLoginPoll(pendingLogin.accountId);
-    }
+    const pendingAccount = rows.find(acc => acc.activeLogin?.status === 'pending' &&
+      (!activeLoginAccountId || activeLoginAccountId === acc.id));
 
     for (const [client, items] of grouped) {
       if (!items.length) continue;
@@ -1807,6 +1906,7 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
 
       for (const acc of items) {
         const card = element('article', '', 'account-card');
+        accountCards.set(acc.id, card);
         const top = element('div', '', 'account-card-top');
         const title = element('span', '', 'account-card-title');
         title.append(element('span', acc.label));
@@ -1900,33 +2000,51 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
       }
       list.append(group);
     }
+    if (pendingAccount) {
+      renderAccountLoginBox({ ...pendingAccount.activeLogin, accountId: pendingAccount.id });
+      scheduleAccountLoginPoll(pendingAccount.id);
+    } else if (activeLoginAccountId && !accountCards.has(activeLoginAccountId)) {
+      renderAccountLoginBox(null);
+    } else {
+      placeAccountLogin();
+    }
+    if (focusedLoginControl && !loginBox.hidden) focusedLoginControl.focus({ preventScroll: true });
   }
 
   async function triggerAccountLogin(acc, params) {
     const request = sequence;
+    const interactive = acc.client !== 'antigravity';
+    const attempt = interactive ? ++loginAttempt : loginAttempt;
+    if (interactive) {
+      clearTimeout(accountLoginPollTimer);
+      renderAccountLoginBox({ accountId: acc.id, client: acc.client, status: 'pending',
+        message: '正在请求登录授权…' }, true);
+    }
     byId('config-accounts-status').textContent = acc.client === 'antigravity'
       ? `正在电脑端启动「${acc.displayLabel}」的隔离 Antigravity 桌面窗口…`
-      : `正在发起「${acc.displayLabel}」登录…`;
+      : '';
     try {
       const res = await api('/api/configuration/accounts/login', { id: acc.id, ...params });
-      if (!current(request)) return;
+      if (!current(request) || interactive && attempt !== loginAttempt) return;
+      if (!res?.login) throw new Error('未收到登录信息，请重试。');
       if (Array.isArray(res.accounts)) displayAccounts(res.accounts);
       if (Array.isArray(res.agents)) onAgentsChanged?.(res.agents);
-      if (res.login) {
-        if (acc.client === 'antigravity') {
-          byId('config-accounts-status').textContent = res.login.message || '已启动隔离 Antigravity 桌面窗口。';
+      if (interactive && attempt !== loginAttempt) return;
+      if (acc.client === 'antigravity') {
+        byId('config-accounts-status').textContent = res.login.message || '已启动隔离 Antigravity 桌面窗口。';
+      } else {
+        renderAccountLoginBox({ ...res.login, accountId: acc.id, client: acc.client }, true);
+        if (res.login.status === 'pending') {
+          scheduleAccountLoginPoll(acc.id);
         } else {
-          renderAccountLoginBox(res.login);
-          if (res.login.status === 'pending') {
-            scheduleAccountLoginPoll(acc.id);
-          } else {
-            if (res.login.status === 'succeeded') onAccountLogin?.(acc.id);
-            byId('config-accounts-status').textContent = res.login.message || '登录已完成。';
-          }
+          if (res.login.status === 'succeeded') onAccountLogin?.(acc.id);
+          byId('config-accounts-status').textContent = res.login.message || '登录已完成。';
         }
       }
     } catch (error) {
-      if (current(request)) report('config-accounts-status', error);
+      if (!current(request) || interactive && attempt !== loginAttempt) return;
+      if (interactive) renderAccountLoginBox({ accountId: acc.id, client: acc.client, status: 'failed', message: error.message }, true);
+      report('config-accounts-status', error);
     }
   }
 
@@ -1980,7 +2098,7 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
     if (!code) return;
     try {
       await copyText(code);
-      byId('config-accounts-status').textContent = `已复制设备码：${code}`;
+      byId('config-account-login-feedback').textContent = '设备码已复制。';
     } catch (error) {
       report('config-accounts-status', error);
     }
@@ -2411,15 +2529,18 @@ export function installConfiguration(api, { getMachineId, onAgentsChanged, onAcc
       clearStatus();
       setNavOpen(false);
       lock();
+      afterUnlock = '';
       const hash = new URLSearchParams(location.hash.slice(1));
       const key = hash.get('manage');
       if (hash.has('manage')) {
-        hash.delete('manage');
-        history.replaceState(history.state, '', location.pathname + location.search + (hash.size ? '#' + hash : ''));
+        const section = hash.get('section');
+        const target = voicePages.has(section) ? '#' + section : '';
+        history.replaceState(history.state, '', location.pathname + location.search + target);
       }
       setActiveNav(location.hash ? location.hash.slice(1) : 'config-preferences');
       void reload(key);
     },
+    refreshVoice: planner.device,
     close() { ++sequence; clearStatus(); setNavOpen(false); lock(); }
   };
 }

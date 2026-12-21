@@ -157,3 +157,37 @@ test('启动器自动发现不自动添加，保存后只展示所选引擎', {s
   assert.equal(await page.locator('#engine-list article:visible').count(), 0);
   assert.deepEqual(errors, []);
 });
+
+test('Mac 启动器可直接选择本机 CPU 方案，不显示 Windows 全局快捷键', {skip: !chrome}, async t => {
+  const { page, errors } = await launcherFixture(t);
+  await page.evaluate(() => {
+    const plans = { label: 'Mac · CPU 流式识别', revision: 'first', plans: [
+      { id: 'low', title: '低 · 轻量', label: 'Zipformer', missing: ['下载 Zipformer'] },
+      { id: 'medium', title: '中 · 均衡', label: 'Paraformer + SenseVoice', missing: [] },
+      { id: 'high', title: '高 · 精细', label: 'Paraformer + Qwen3-ASR 0.6B', missing: [] }
+    ] };
+    window.morai.speechPlans = async () => plans;
+    window.morai.applySpeechPlan = async (id, revision) => {
+      window.applied = [id, revision];
+      return { ...plans, plans: plans.plans.map(p => ({ ...p, active: p.id === id })) };
+    };
+    window.morai.openLink = async link => { window.lastLink = link; };
+    window.simulateState({ managementUrl: 'http://127.0.0.1/settings', voiceInput: null });
+  });
+  await page.click('#voice-open');
+  const options = page.locator('#host-profile-tiers button');
+  await options.first().waitFor();
+  assert.equal(await options.count(), 3);
+  assert.equal(await page.locator('#voice-global').isVisible(), false);
+  assert.match(await page.textContent('#host-profile-current'), /Mac.*CPU/);
+  await options.first().click();
+  assert.equal(await page.locator('#host-profile-save').isEnabled(), false);
+  assert.match(await page.textContent('#host-profile-hint'), /下载 Zipformer/);
+  await options.last().click();
+  await page.click('#host-profile-save');
+  await page.locator('#host-profile-tiers button[aria-pressed=true]').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.applied), ['high', 'first']);
+  await page.click('#host-profile-open');
+  assert.equal(await page.evaluate(() => window.lastLink), 'speech');
+  assert.deepEqual(errors, []);
+});

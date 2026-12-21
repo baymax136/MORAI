@@ -82,7 +82,7 @@ test('项目词库开关在配置表单重置、重新打开、刷新和主动�
   const check = async values => page.evaluate(async values => {
     const { installSpeechTools } = await import('/speech-tools.js');
     const source = new DOMParser().parseFromString(await (await fetch('/index.html')).text(), 'text/html');
-    for (const selector of ['#config-speech', '#speech-tools', '#speech-restore']) {
+    for (const selector of ['#config-voice', '#config-speech', '#speech-tools', '#speech-restore']) {
       document.body.append(source.querySelector(selector));
     }
     const tools = installSpeechTools(document.querySelector('textarea'),
@@ -136,6 +136,56 @@ test('语音实时上屏只跟随输入框末行，保留手动滚动、选区�
     return { overflow, first, manual, last, caret, middle: input.scrollTop, focus: document.activeElement.id, page: window.scrollY - pageTop };
   });
   assert.deepEqual(result, { overflow: true, first: 0, manual: 46, last: 0, caret: true, middle: 60, focus: 'mic', page: 0 });
+});
+
+test('安卓默认跟随配对电脑的 Voice 3.0 能力，切换电脑不改写本机听写偏好', { skip: !executablePath }, async t => {
+  const page = await fixture(t);
+  const result = await page.evaluate(async () => {
+    const { installPhoneSpeech } = await import('/phone-speech.js');
+    const html = await (await fetch('/index.html')).text();
+    const changes = [];
+    let enabled = false;
+    const open = prefs => {
+      document.getElementById('phone-speech')?.remove();
+      document.body.append(new DOMParser().parseFromString(html, 'text/html').querySelector('#phone-speech'));
+      return installPhoneSpeech({
+        android: {
+          async speechModels() { return { models: [] }; },
+          async dictationAvailable() { return true; },
+          listenLocal() { changes.push('listen'); },
+          allowDictation() { changes.push('permission'); }
+        },
+        getMachine: () => enabled ? 'new' : 'old', canStream: () => true, useVoice3: () => enabled,
+        preference: (key, fallback) => prefs[key] ?? fallback,
+        savePreference: key => changes.push(key), cancel() {}, changed() {}
+      });
+    };
+    const label = () => document.querySelector('#phone-speech-mode option:checked').textContent;
+    const hint = () => document.getElementById('phone-speech-hint').textContent;
+    const phone = open({});
+    const original = label();
+    enabled = true;
+    phone.refreshHost();
+    const host = { mode: phone.mode, label: label(), hint: hint() };
+    enabled = false;
+    phone.refreshHost();
+    const restored = label();
+    enabled = true;
+    const system = open({ 'device-dictation': 'true' });
+    system.refreshHost();
+    const offline = open({ 'phone-speech-mode': 'fast' });
+    offline.refreshHost();
+    return { original, host, restored, system: system.mode, offline: offline.mode, note: hint(), changes };
+  });
+  assert.equal(result.host.mode, 'host');
+  assert.match(result.host.label, /配对电脑.*MORAI Voice 3\.0/);
+  assert.match(result.host.hint, /Qwen3-ASR 1\.7B.*Qwen3\.5 9B/);
+  assert.equal(result.original, result.restored);
+  assert.doesNotMatch(result.restored, /Voice 3/);
+  assert.equal(result.system, 'system');
+  assert.equal(result.offline, 'fast');
+  assert.doesNotMatch(result.note, /Qwen3/);
+  assert.deepEqual(result.changes, []);
 });
 
 test('安卓语音偏好允许选择模型，低功耗优先轻量，协同授权只对当前电脑有效', { skip: !executablePath }, async t => {
@@ -213,141 +263,47 @@ test('安卓记住复核授权仅匹配当前主机、公钥和传输方式，�
   assert.deepEqual(data,[true,0,true,true,true,1,false,true,true,true]);
 });
 
-test('高精度自动保存记住配对公钥，按序上传、失败自动重试，撤销后不再留样', {skip:!executablePath},async t=>{
-  const page=await fixture(t);
-  await page.clock.install();
-  async function loadPanel() {
-    return page.evaluate(async()=>{
-      const {installSpeechSample}=await import('/speech-sample.js');
-      const html=await (await fetch('/index.html')).text();
-      document.body.append(new DOMParser().parseFromString(html,'text/html').querySelector('#phone-speech'));
-      window.ctrl=id=>document.getElementById('phone-speech-sample'+id);
-      window.host='A';
-      window.ok=true;
-      const panel=window.sample=installSpeechSample({byId:id=>document.getElementById('phone-speech-'+id),
-        identity:()=>host,available:()=>ok});
-      panel.update();
-      window.uploads=[];
-      window.fetch=async (path,{body,signal})=>{
-        const text=await body.text();
-        uploads.push(text.slice(-4));
-        if (window.fail) return new Response(null,{status:503});
-        if (window.waiting) await new Promise(ok=>window.release=ok);
-        if (signal.aborted) throw Error();
-        return Response.json({id:'id-'+uploads.length,expires:Date.now()+86400000});
-      };
-      window.say=(value,cancel=false)=>{
-        const ctl=new AbortController(),s=sample.take(()=>ok,ctl.signal);
-        if (!s) return false;
-        s.append({audio:btoa(value),offset:0});
-        if (cancel) ctl.abort();
-        s.finish({sampleBytes:value.length},new Map());
-        return true;
-      };
-      return ctrl('-auto').checked;
-    });
-  }
-  assert.equal(await loadPanel(),false);
-  assert.equal(await page.evaluate(()=>say('skip')),false);
-  await page.evaluate(()=>ctrl('-auto').click());
-  await page.reload();
-  assert.equal(await loadPanel(),true);
-  await page.evaluate(()=>{waiting=true; say('once');});
-  await page.waitForFunction(()=>!!window.release);
-  await page.evaluate(()=>say('next'));
-  assert.deepEqual(await page.evaluate(()=>uploads),['once']);
-  await page.evaluate(()=>{waiting=false;release();});
-  await page.waitForFunction(()=>uploads.length===2 && ctrl('-status').textContent.includes('已保存'));
-  await page.evaluate(()=>{fail=true;say('test');});
-  await page.waitForFunction(()=>ctrl('-status').textContent.includes('自动重试'));
-  await page.evaluate(()=>{fail=false;});
-  await page.clock.fastForward(3200);
-  await page.waitForFunction(()=>uploads.length===4);
-  await page.evaluate(()=>say('stop',true));
-  assert.deepEqual(await page.evaluate(()=>{
-    host='other';sample.update();
-    const other=[ctrl('-auto').checked,say('nope')];
-    host='A';sample.update();
-    return [...other,ctrl('-auto').checked,JSON.stringify(localStorage).includes('once')];
-  }),[false,false,true,false]);
-  await page.evaluate(()=>{fail=true;say('last');});
-  await page.waitForFunction(()=>ctrl('-status').textContent.includes('自动重试'));
-  await page.evaluate(()=>{ctrl('-auto').click();window.dispatchEvent(new Event('online'));});
-  await page.clock.fastForward(310000);
-  assert.deepEqual(await page.evaluate(()=>[uploads,say('none')]),[['once','next','test','test','last'],false]);
-  await page.reload();
-  assert.equal(await loadPanel(),false);
-});
-
-test('单次测试只保存明确选择的下一次录音，撤销、取消和切换配对电脑不会上传', { skip:!executablePath },async t=>{
-  const page=await fixture(t);
-  const result=await page.evaluate(async()=>{
-    const { installPhoneSpeech,listenOnPhone }=await import('/phone-speech.js');
-    const html=await (await fetch('/index.html')).text();
-    document.body.append(new DOMParser().parseFromString(html,'text/html').querySelector('#phone-speech'));
-    const byId=id=>document.getElementById('phone-speech-sample'+id);
-    let key='A', supported=false, mic, denied=false;
-    const uploads=[],enabled=[],removals=[];
-    window.__moraiRelay={getActiveProfile:()=>({hostId:'host',hostPublicKey:key})};
-    window.confirm=()=>!denied;
-    window.fetch=async (path,init)=>{
-      if(path.endsWith('/report'))return new Response(JSON.stringify({total:11,different:2,missing:0,numbers:[2,4],gaps:3}));
-      if(path.endsWith('/remove'))removals.push(JSON.parse(init.body).id);
-      else {
-        const bytes=await init.body.arrayBuffer(),size=new DataView(bytes).getUint32(0,true);
-        uploads.push([path,new TextDecoder().decode(bytes.slice(4+size))]);
+test('升级前开启过录音自动保存，升级后只进行授权的实时复核，不再采集或上传测试录音', { skip: !executablePath }, async t => {
+  const page = await fixture(t);
+  const result = await page.evaluate(async () => {
+    const { installPhoneSpeech, listenOnPhone } = await import('/phone-speech.js');
+    const html = new DOMParser().parseFromString(await (await fetch('/index.html')).text(), 'text/html');
+    document.body.append(html.querySelector('#phone-speech'));
+    const pair = JSON.stringify(['host', 'key']);
+    const optIn = 'morai:phone-speech-test:auto:v1';
+    localStorage.setItem(optIn, pair);
+    localStorage.setItem('morai:phone-review-grant:v1', JSON.stringify([pair, true]));
+    window.__moraiRelay = { getActiveProfile: () => ({hostId: 'host', hostPublicKey: 'key'}) };
+    const uploads = [], streamed = [];
+    window.fetch = async path => { uploads.push(path); return new Response('{}'); };
+    window.confirm = () => false;
+    let options, final;
+    const android = {
+      speechModels: async () => ({microphoneGranted: true, livePcm: true, speechSample: true,
+        models: [{id: 'xasr160', installed: true, bytes: 1, title: 'X-ASR'}]}),
+      dictationAvailable: async () => false,
+      async listenLocal(opts, emit) {
+        options = opts;
+        emit({type: 'sample', audio: btoa('pcm-test'), offset: 0});
+        emit({type: 'pcm', frame: 1, audio: btoa('normal')});
+        emit({type: 'final', frame: 1, text: '正常听写。'});
+        return {sampleBytes: 8};
       }
-      return new Response(JSON.stringify({id:'sample-test',expires:Date.now()+86400000}),{status:201});
     };
-    const android={speechModels:async()=>({microphoneGranted:true,livePcm:true,speechSample:true,
-      models:[{id:'xasr160',installed:true,bytes:1,title:'X-ASR'}]}),dictationAvailable:async()=>false,
-      listenLocal:async(opts,emit)=>{
-        enabled.push(!!opts.speechSample);
-        if(opts.speechSample)emit({type:'sample',audio:btoa('pcm-test'),offset:0});
-        if(mic==='cancel')session.controller.abort();
-        if(mic==='change')key='other';
-        return {sampleBytes:8};
-      }};
-    const phone=installPhoneSpeech({android,getMachine:()=>'host',canStream:()=>true,phoneStream:()=>true,
-      sampleSupported:()=>supported,preference:(k,v)=>k==='phone-speech-mode'?'paired':v,
-      cancel(){},changed(){},savePreference(){}});
-    await new Promise(ok=>setTimeout(ok,10));
-    const hidden=byId('').hidden;
-    supported=true;
-    phone.refreshSample();
-    const visible=!byId('').hidden;
-    let session;
-    window.WebSocket=class extends EventTarget{ close(){} };
-    async function say(action){
-      mic=action;
-      session={controller:new AbortController()};
-      const options=await phone.prepare({},session.controller.signal);
-      await listenOnPhone(android,options,session,{},()=>{});
-      await new Promise(ok=>setTimeout(ok,5));
-    }
-    await say('daily');
-    byId('-arm').click();
-    await say('test');
-    await say('daily');
-    byId('-report').click();
-    await new Promise(ok=>setTimeout(ok,10));
-    if (!byId('-status').textContent.includes('建议核对第 2、4 段数字')) throw Error('复听报告未显示');
-    byId('-remove').click();
-    await new Promise(ok=>setTimeout(ok,5));
-    byId('-arm').click();
-    byId('-arm').click();
-    await say('disarmed');
-    byId('-arm').click();
-    await say('cancel');
-    byId('-arm').click();
-    await say('change');
-    denied=true;
-    byId('-arm').click();
-    await say('denied');
-    return {hidden,visible,uploads,removals,enabled,leak:JSON.stringify(localStorage).includes('pcm-test')};
+    const phone = installPhoneSpeech({android, getMachine: () => 'host', canStream: () => true, phoneStream: () => true,
+      preference: (k, v) => k === 'phone-speech-mode' ? 'paired' : v,
+      cancel() {}, changed() {}, savePreference() {}});
+    const session = {controller: new AbortController(), deliveryMode: 'whole'};
+    const settings = await phone.prepare({}, session.controller.signal);
+    await listenOnPhone(android, settings, session, {}, msg => {
+      if (msg.type === 'final') final = msg.text;
+    }, () => ({push(e) { streamed.push(e.type); }, async finish() {}, close() {}}));
+    return {panel: !!document.getElementById('phone-speech-sample'), enabled: 'speechSample' in options,
+      auto: localStorage.getItem(optIn), sharing: options.share && options.livePcm,
+      uploads, streamed, final, saved: JSON.stringify(localStorage).includes('pcm-test')};
   });
-  assert.deepEqual(result,{hidden:true,visible:true,uploads:[['/api/transcribe/sample','pcm-test']],
-    removals:['sample-test'],enabled:[false,true,false,false,true,true,false],leak:false});
+  assert.deepEqual(result, {panel: false, enabled: false, auto: null, sharing: true,
+    uploads: [], streamed: ['pcm', 'final'], final: '正常听写。', saved: false});
 });
 
 test('安卓说话人提示默认关闭，模型就绪且主动勾选时才启用，删除模型后清除选择', { skip: !executablePath }, async t => {
@@ -715,4 +671,183 @@ test('预览精修按纯本地限制云选项，切换服务不会串用密钥',
     return [blocked, gpu, payload?.vendorKeys, preserved, method.value, key('doubao').value, key('aliyun').value];
   });
   assert.deepEqual(result, [true, true, { doubao: { key: 'demo' } }, 'doubao', 'off', '', '']);
+});
+
+test('手机未配对可直接离线听写，预览、追加、还原和取消不会请求电脑或云端', { skip: !executablePath }, async t => {
+  const page = await fixture(t);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(async () => {
+    const { installPhoneSpeech } = await import('/phone-speech.js?v=voice-center-4');
+    const { installOfflineDictation } = await import('/offline-dictation.js');
+    const html = new DOMParser().parseFromString(await (await fetch('/index.html')).text(), 'text/html');
+    for (const id of ['phone-speech', 'offline-open', 'offline-dictation']) document.body.append(html.getElementById(id));
+    const options = window.options = [];
+    let onStop;
+    const android = {
+      async speechModels() { return { models: ['xasr480', 'xasr160', 'sensevoice'].map(id => ({ id, installed: true })) }; },
+      async dictationAvailable() { return false; }, async allowDictation() { return true; },
+      listenLocal(settings, emit) {
+        options.push(settings);
+        emit({ type: 'ready', refine: true });
+        emit({ type: 'partial', text: '周四' });
+        return new Promise(resolve => {
+          onStop = cancel => {
+            emit({ type: 'final', frame: 1, text: cancel ? '取消后不应出现' : '周四下午三点开会', quiet: 800 });
+            resolve({});
+          };
+        });
+      },
+      async stopDictation(cancel) { onStop?.(cancel); }
+    };
+    const phone = installPhoneSpeech({ android, getMachine: () => '', canStream: () => false, cancel() {}, changed() {},
+      savePreference() {}, preference: (_, fallback) => fallback });
+    installOfflineDictation({ android, phone, copyText: text => { window.copied = text; } });
+  });
+  const requests = [];
+  page.on('request', r => requests.push(r.url()));
+  page.on('websocket', s => requests.push(s.url()));
+  await page.click('#offline-open');
+  await page.locator('#offline-model').selectOption('xasr480:balanced');
+  await page.click('#offline-record');
+  await page.waitForFunction(() => document.getElementById('offline-text').value === '周四');
+  await page.click('#offline-record');
+  await page.locator('#offline-copy:enabled').waitFor();
+  const output = await page.inputValue('#offline-text');
+  assert.match(output, /周四下午.*开会/);
+  await page.click('#offline-copy');
+  assert.equal(await page.evaluate(() => window.copied), output);
+  await page.click('#offline-clear');
+  await page.click('#offline-undo');
+  assert.equal(await page.inputValue('#offline-text'), output);
+  await page.click('#offline-record');
+  await page.click('#offline-close');
+  await page.waitForFunction(() => document.querySelector('#phone-speech #phone-speech-packs'));
+  await page.click('#offline-open');
+  assert.equal(await page.inputValue('#offline-text'), output);
+  await page.click('#offline-close');
+  const options = await page.evaluate(() => window.options);
+  assert.equal(options.length, 2);
+  for (const o of options) {
+    assert.equal(o.model, 'xasr480');
+    assert.equal(o.mode, 'balanced');
+    assert.equal(o.livePcm || o.share || o.speakerCheck, false);
+    assert.deepEqual(o.hotwords, []);
+  }
+  assert.deepEqual(requests, []);
+});
+
+test('电脑识别可组合 CPU、GPU 与成稿设置，切换个人账号时登录卡片跟随对应账号', { skip: !executablePath }, async t => {
+  const page = await fixture(t);
+  await page.setViewportSize({ width: 390, height: 780 });
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.evaluate(async () => {
+    const { installConfiguration } = await import('/configuration.js');
+    const html = new DOMParser().parseFromString(await (await fetch('/index.html')).text(), 'text/html');
+    document.body.replaceChildren(html.getElementById('configuration'));
+    document.getElementById('configuration').hidden = false;
+    const accounts = Array.from({ length: 6 }, (_, i) => ({ client: 'kimi', id: 'kimi-' + i,
+      label: '工作账号 ' + (i+1), displayLabel: '账号 ' + (i+1), auth: { loggedIn: false } }));
+    const speech = { mode: 'local-stream', localEngine: 'auto', localModel: 'paraformer-zh-en', localOnly: true,
+      route: { system: 'Windows', platform: 'win32', voice3: true, installed: true, gpu: true, engine: 'voice3' },
+      refineMode: 'off', presets: [], polishPresets: [], windowsOfflineAvailable: true,
+      local: { ready: true, installedExtras: ['qwen3', 'silero', 'sensevoice'], gpu: { installed: true },
+        models: [{ id: 'paraformer-zh-en', name: 'Paraformer 中英双语', installed: true, sizeLabel: '226 MB' },
+          { id: 'zipformer-zh-en', name: 'Zipformer 双语', installed: true, sizeLabel: '190 MB' }] } };
+    const api = async (path, body) => {
+      if (path === '/api/configuration/speech') {
+        window.savedSpeech = body;
+        return { speech: { ...speech, ...body, route: { ...speech.route, engine: body.localEngine } } };
+      }
+      if (path.includes('/accounts/login')) {
+        const id = body?.id || new URL(path, location.href).searchParams.get('id');
+        if (path.includes('/status')) window.polled = id;
+        return { accounts, login: { accountId: id, client: 'kimi', userCode: 'TEST-' + id, status: 'pending',
+          verificationUrl: 'https://mobile.test/example', message: '请在授权页确认。' } };
+      }
+      return { machine: '电脑', config: { origins: [], ipv6Mode: 'off' }, listenHosts: [], endpoints: [], accounts, speech };
+    };
+    window.ui = installConfiguration(api, { getMachineId: () => 'fixture' });
+    window.ui.open();
+  });
+  await page.addStyleTag({ url: '/app.css' });
+  await page.addStyleTag({ url: '/configuration.css' });
+  const section = async key => {
+    if (await page.isVisible('#config-nav-toggle')) await page.click('#config-nav-toggle');
+    await page.click('#config-nav a[href="#config-' + key + '"]');
+  };
+  await section('voice');
+  await page.click('#config-voice-tabs a[href="#config-speech"]');
+  await page.click('#config-speech-tiers [data-tier="low"]');
+  await page.click('#config-speech-save');
+  await page.waitForFunction(() => window.savedSpeech?.localEngine === 'cpu');
+  assert.equal(await page.evaluate(() => window.savedSpeech.localModel), 'zipformer-zh-en');
+  await page.selectOption('#config-speech-engine', 'gpu');
+  await page.click('#config-speech-save');
+  await page.waitForFunction(() => window.savedSpeech?.localEngine === 'gpu');
+  assert.equal(await page.evaluate(() => window.savedSpeech.refineMode), 'qwen-gpu');
+  await page.selectOption('#config-speech-engine', 'voice3');
+  await page.click('#config-speech-tiers [data-tier="high"]');
+  await page.selectOption('#config-speech-pause', '1200');
+  await page.click('#config-speech-save');
+  await page.waitForFunction(() => window.savedSpeech?.localEngine === 'voice3');
+  assert.deepEqual(await page.evaluate(() => [window.savedSpeech.voice3Mode, window.savedSpeech.voice3SilenceMs,
+    window.savedSpeech.localOnly]), ['edit', 1200, true]);
+  await section('accounts');
+  const cards = page.locator('#config-accounts-list article');
+  const box = '#config-account-login-box';
+  await cards.last().getByRole('button', { name: '设备码登录' }).click();
+  await cards.last().locator(box).filter({ hasText: 'TEST-kimi-5' }).waitFor();
+  await page.waitForFunction(() => window.polled === 'kimi-5');
+  assert.equal(await cards.last().locator(box).count(), 1);
+  assert.equal(await page.locator(box).count(), 1);
+  await cards.nth(2).getByRole('button', { name: '设备码登录' }).click();
+  await cards.nth(2).locator(box).filter({ hasText: 'TEST-kimi-2' }).waitFor();
+  assert.equal(await cards.last().locator(box).count(), 0);
+  await page.click('#config-account-login-cancel');
+  await page.locator(box).waitFor({ state: 'hidden' });
+  assert.equal(await page.textContent('#config-account-login-code'), '');
+  await page.evaluate(() => window.ui.close());
+  assert.deepEqual(errors, []);
+});
+
+test('安卓选档从 Lite 切到电脑复核不会隐式授权，再选高档立即回到仅手机', { skip: !executablePath }, async t => {
+  const page = await fixture(t);
+  const result = await page.evaluate(async () => {
+    const { installPhoneSpeech } = await import('/phone-speech.js');
+    const html = new DOMParser().parseFromString(await (await fetch('/index.html')).text(), 'text/html');
+    document.body.append(html.querySelector('#phone-speech'));
+    const prefs = new Map();
+    const prompts = [];
+    window.confirm = text => { prompts.push(text); return false; };
+    const android = {
+      async speechModels() {
+        return { models: ['morai-lite', 'xasr160', 'xasr480', 'sensevoice'].map(id =>
+          ({ id, title: id, bytes: 40, installed: true })), microphoneGranted: true, livePcm: true };
+      },
+      async dictationAvailable() { return true; }, listenLocal() {},
+      async allowDictation() { throw Error('不应重复要求已授予的权限'); }
+    };
+    const control = installPhoneSpeech({ android, cancel() {}, changed() {}, getMachine: () => 'one',
+      canStream: () => true, phoneStream: () => true, preference: (key, value) => prefs.get(key) ?? value,
+      savePreference: (key, value) => prefs.set(key, value) });
+    await control.refreshModels();
+    const choose = async id => {
+      document.querySelector('#phone-presets [data-tier=' + id + ']').click();
+      await new Promise(resolve => setTimeout(resolve));
+      const { mode, model, share } = await control.prepare();
+      return [mode, model, share, prompts.length];
+    };
+    const mode = document.getElementById('phone-speech-mode');
+    const low = await choose('low');
+    mode.value = 'paired';
+    await mode.onchange();
+    const route = await control.prepare();
+    const medium = await choose('medium');
+    const high = await choose('high');
+    return [low, [route.mode, route.model, route.share], medium, high,
+      prefs.get('phone-speech-mode'), mode.querySelector('[value=server]').disabled];
+  });
+  assert.deepEqual(result, [['fast', 'morai-lite', false, 0], ['paired', 'xasr480', false],
+    ['fast', 'xasr480', false, 1], ['balanced', 'xasr480', false, 1], 'balanced', true]);
 });

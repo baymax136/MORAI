@@ -51,7 +51,6 @@ final class PhoneRecognizer implements Runnable {
     private int index, utterances;
     private boolean livePcm;
     private boolean localPair;
-    private SpeechSample sample;
     private final ByteBuffer outgoing = ByteBuffer.allocate((LEAD + 5 * FRAME) * 2).order(ByteOrder.LITTLE_ENDIAN);
     private String partial = "", hints = "";
     private long lastPreview, lastPowerCheck;
@@ -112,10 +111,6 @@ final class PhoneRecognizer implements Runnable {
         cooperate = ("paired".equals(mode) || "enhanced".equals(mode)) && call.getBoolean("share", false);
         livePcm = cooperate && call.getBoolean("livePcm", false);
         localPair = livePcm && "paired".equals(mode);
-        if (localPair && call.getBoolean("speechSample",false)) {
-            sample = new SpeechSample((offset, bytes) -> emit(new JSObject().put("type","sample")
-                .put("offset",offset).put("audio",Base64.encodeToString(bytes,Base64.NO_WRAP))));
-        }
         if (call.getBoolean("speakerCheck", false) && !savePower && models.ready(SPEAKER)) {
             speakers = new SpeechSpeakerCheck(models.path(SPEAKER, 0));
             filterSpeaker = call.getBoolean("speakerFilter", false);
@@ -613,7 +608,6 @@ final class PhoneRecognizer implements Runnable {
             while (!cancelled) {
                 int n = samplesIn.read(block);
                 if (n == 0 || cancelled) break;
-                if (sample != null) sample.append(block,n);
                 accept(n == FRAME ? block : Arrays.copyOf(block, n));
                 if (!caughtUp && !bufferFull && samplesIn.peakMs() >= 1500 && samplesIn.pendingMs() < 320) {
                     caughtUp = true;
@@ -645,7 +639,6 @@ final class PhoneRecognizer implements Runnable {
             if (!stopping) capture(pack);
             if (online != null) commit(true);
             error = micFailure;
-            if (sample != null && !cancelled && error == null) sample.flush();
         } catch (java.io.IOException failure) {
             error = failure.getMessage();
         } catch (RuntimeException | LinkageError failure) {
@@ -681,8 +674,6 @@ final class PhoneRecognizer implements Runnable {
             if (cancelled) call.reject("本机听写已停止。");
             else if (error != null) call.reject(error);
             else call.resolve(new JSObject().put("setupMs", setupMs).put("reusedModel", reusedModel)
-                .put("sampleBytes",sample == null ? 0 : sample.bytes())
-                .put("sampleTruncated",sample != null && sample.truncated())
                 .put("peakMs", samplesIn.peakMs()).put("bufferFull", bufferFull).put("focus", focus.mode)
                 .put("micMs", micAt - requestedAt).put("onsetMs", onsetMs).put("firstDecodeMs", firstDecodeMs)
                 .put("sustainedMs",cadence.sustainedMs).put("firstInputMs",cadence.firstInputMs)

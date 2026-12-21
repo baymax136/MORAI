@@ -1,0 +1,168 @@
+{
+  "edition": "1.9",
+  "speaker": "zh",
+  "run": "stable19",
+  "date": "2026-12-20 +08:00",
+  "purpose": "冻结后的对照测试。首轮和复核轮数据均作为开发数据，只报告回归结果。独立测试集的初稿和参考答案仅在冻结后用于规定的标注与评分。",
+  "freeze": "权重、词表、推理文件、入口、评分脚本和抽样算法同时锁定。模型不得访问语料名称、参考文本、预期错位位置、缺失长度、人工记录或说吧输出。冻结后不得用成绩调参。",
+  "size": {
+    "bytes": 244927404,
+    "parent": "1.8",
+    "source": "budget19.json sizes",
+    "excludes": "外部 Qwen3-ASR、各版本通用词表与读音表、应用程序、推理库、报告和可选重建权重单列。所有新增模型参数均计入预算。"
+  },
+  "comparators": {
+    "draft": "Qwen3-ASR 1.7B 本地中文初稿",
+    "previous": "MORAI-Polish 1.8",
+    "reference": "说吧 2.2.1 本地 4B 中文 GPU 工作进程，原适配器与原参数",
+    "automatic": "1.9 保真转写，不调用改口或顺稿预览",
+    "text": "1.9 只接收同一初稿的文字模式",
+    "parity": "主要比较共享首遍文本，1.8 和 1.9 还能访问同一原声，4B 接受文字。另测给 4B 输入 1.9 核验后的全文。无法代表完整商业应用。",
+    "workerLimit": "原工作进程达到输出上限或空回包导致适配器异常时，保留该条初稿，并披露次数。整句短录音另报告去掉这类样本的结果。"
+  },
+  "populations": [
+    {
+      "name": "开发回归",
+      "archive": 1100,
+      "allDevelopmentRows": 27434,
+      "role": "已用过的录音分组、麦克风变体与合成对照，不能当作新增独立录音。"
+    },
+    {
+      "name": "常规短录音",
+      "WenetSpeech": {
+        "latestroom19": 1900,
+        "latestnet19": 4200,
+        "latestlive19": 5500
+      },
+      "role": "整段原声，不人为删字。"
+    },
+    {
+      "name": "口语线索加密抽样",
+      "AliMeeting": {
+        "finaloral19": 961
+      },
+      "role": "单独报告并与常规短录音合并给出 12561 条结果。"
+    },
+    {
+      "name": "长录音",
+      "AliMeeting": {
+        "sessions19": 255
+      },
+      "role": "原声连续片段 20 至 24 秒，经实际 WAV 入口。4B 全稿与分段分别报告。"
+    },
+    {
+      "name": "分段压力测试",
+      "subset": 7066,
+      "role": "短录音中全部满足时长条件的样本，连续不交叠的 3.2 秒识别窗口，尾段至少 1.4 秒。保留所有采样点，修复器无切点或答案提示。测量同一批语音的第二种工作条件。"
+    },
+    {
+      "name": "纯文字",
+      "finaltext19": 560,
+      "groups": {
+        "gap": 80,
+        "semantic": 40,
+        "revision": 120,
+        "safe": 320
+      },
+      "derivedContext": 866,
+      "role": "编写的输入与预期输出。跨句派生变体共用原始样本。等输入整段比较和只传前文的接口单独列出。"
+    }
+  ],
+  "metrics": {
+    "primary": "按参考总字符数加权的 CER、原本正确的条目被改坏数、相对初稿变好与变差条数。主要结果分别报告短录音全体、常规录音和会议口语。保留标点完全一致性另列。",
+    "normalization": "NFKC、casefold 后去非字母数字与下划线。单位编辑距离，回溯优先对角、删除、插入。语气词保留。另列数字等规范化和去嗯呃敏感性分析。",
+    "detection": "内部触发、带回听区间、人工复听建议、已采纳修改分别统计。按文件与初稿连续汉字缺口对齐，仅属定位线索。",
+    "recovery": "全部连续至少两个汉字的参考删除区间。报告精确对齐数，并以对齐、对应短语在结果中出现次数增加且整句错误更少为严格恢复。逐字参考缺口不等于声音里确实可辨的漏字。",
+    "uncertainty": "成对、录音分组、按来源分层重抽 4000 次，种子 190365，百分位 2.5 和 97.5。WenetSpeech 去除末尾 _S 加编号，AliMeeting 按会话。同一人可能跨组。少量事件另报受影响组数与移除一组后的净改善。",
+    "revision": "默认只保真。改口预览和顺稿预览依各自固定接口单独统计。必须保留所有指定要点并撤掉旧信息，另外统计初稿已正确、实质修改和丢失要点。",
+    "text": "连续补漏与语义按归一化整句全对计算。保留项同时报告原样、归一化全对与误改。跨句变体增加前文完整性。需要点选确认的 F7 建议不计入自动恢复。",
+    "timing": "专门从十组旧录音每组抽 24 条同一 WAV，预热后完整计时，不含文件生成和加载。4B 是识别和预热后工作进程分别实测之和。单列启动和较慢尾部。",
+    "surface": "逐字、标点和数字、否定、条件、时间、字母串的改动单列。基于字符串的变化用于发现风险，是否有害需另行复听。"
+  },
+  "listening": [
+    {
+      "script": "flowtrial19.py",
+      "seed": 198412,
+      "requested": 240,
+      "criterion": "只见原初稿，先标明确可以删除的部分。保留强调、应答和不确定重复。未核验原声的删除目标与一般 CER 分列。"
+    },
+    {
+      "script": "intentpanel19.py",
+      "n": 961,
+      "criterion": "先看语料转写并回听明确改口，冻结要点、被撤回的候选、歧义和保留标签，之后才读各系统结果。"
+    },
+    {
+      "script": "listenpanel19.py",
+      "seed": 1903512,
+      "gaps": 260,
+      "controls": 56,
+      "criterion": "每条最多一个缺口。只听原声写下听到的内容，再比较参考与结果。严格听到需精确对齐、左右至少一个相邻锚、参考唯一且初稿没有该短语。未命中不能判定没说。"
+    },
+    {
+      "script": "timepanel19.py",
+      "seed": 1906548,
+      "limit": 144,
+      "criterion": "只听真实回听区间并穿插同条等长不相交对照，事先打乱顺序。排除其他三组常规语音标注。条件式评估提示准确性，不能当作时间真值。"
+    },
+    {
+      "script": "maskpanel19.py",
+      "seed": 1909326,
+      "perStratum": 24,
+      "criterion": "三来源各取均匀与口语线索加密子组。候选去重、顺序打乱，独立评估保真与可读性，保留平局和听不清。语言风格可能暴露身份。"
+    },
+    {
+      "script": "delta19.py",
+      "seed": 1904867,
+      "criterion": "上述标注锁定后再复听默认原声和纯文字改变了规范化内容的全部短录音。记录偏好、严重损失和不能判断。允许与前面复听重合，仅为工程复核。"
+    }
+  ],
+  "judgement": "复听与改口标注由同一助手在本地完成，无独立人类评审。评分限于所列版本、语言、设备与样本。未验证商业等价性，不能从零观测错误推断零风险。",
+  "protection": "分别披露每个组别的原本正确误改、实质性损失、回退、责任边界和真实分母。出现未解决的重大语义伤害时保留旧版，并明确标记候选与受影响模式。不把任何建议、重新对齐、二次组合或人工选择算入默认自动成绩。",
+  "evaluators": [
+    "trialgate19.py",
+    "shipproof19.py",
+    "shipcheck19.py",
+    "field19.py",
+    "record19.py",
+    "baseline19.py",
+    "bench19.py",
+    "bounded19.py",
+    "compare_written19.py",
+    "written19.py",
+    "score19.py",
+    "flowtrial19.py",
+    "styles19.py",
+    "intentpanel19.py",
+    "listenpanel19.py",
+    "maskpanel19.py",
+    "timepanel19.py",
+    "delta19.py",
+    "termcheck19.py",
+    "voice19.py",
+    "heldscore19.py",
+    "heldcascade19.py",
+    "attributed19.py",
+    "clustercheck19.py",
+    "realblocks19.py",
+    "partscore19.py",
+    "chunks19.py",
+    "stream19.py",
+    "blockbench19.py",
+    "sessionbench19.py",
+    "sessions19.py",
+    "followtest19.py",
+    "finalspeech19.py",
+    "freshintent19.py",
+    "realintent19.py",
+    "blindlisten19.py",
+    "speed19.py",
+    "pipelinecheck19.py",
+    "../v17/score17.py",
+    "../v17/intent17.py",
+    "../v17/bench17.py",
+    "../v17/corpus17.py",
+    "../v18/corpus18.py",
+    "losscheck19.py",
+    "regression19.py"
+  ]
+}

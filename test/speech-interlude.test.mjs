@@ -4,7 +4,7 @@ import {listenOnPhone,finishPhoneText} from '../public/phone-speech.js';
 import {arbitrateSpeech,contextReason,needsHostContext} from '../public/speech-arbitration.js';
 import {adjacentRepair,resumedClause} from '../public/speech-consensus.js';
 import {conflictingPort,numberProbePlan} from '../public/speech-numbers.js';
-import {diagnosticRecord,diagnosticText} from '../public/speech-diagnostics.js';
+import {diagnosticRecord,diagnosticText} from '../lib/speech-diagnostics.mjs';
 import {recoverPhoneEnding} from '../public/speech-recovery.js';
 import {createContextReview,contextSource} from '../lib/speech-context.mjs';
 import {replaySpeechSample} from '../lib/speech-regression.mjs';

@@ -70,12 +70,10 @@ async function host(t, name) {
   }
   assert.equal(response?.status, 401, errors);
   const { code } = JSON.parse(await readFile(join(data, 'pairing.json')));
-  return { origin, code, dir, machineId, session, extra };
+  return { origin, code, dir, machineId, session, extra, cwd, home };
 }
 
-test('两台 MORAI 直连，手机配置 Kimi 聚合并复制项目到指定目录', {
-  skip: !chrome || !['win32', 'darwin'].includes(process.platform), timeout: 50000
-}, async t => {
+async function pairedPage(t) {
   const source = await host(t, 'source');
   const target = await host(t, 'target');
   const browser = await chromium.launch({ executablePath: chrome, headless: true });
@@ -95,6 +93,13 @@ test('两台 MORAI 直连，手机配置 Kimi 聚合并复制项目到指定目�
     localStorage.setItem('morai:client-list:v1:browser:' + source.machineId, '["kimi"]');
     localStorage.setItem('morai:machines', JSON.stringify([{ id: target.machineId, origin: target.origin, name: '接收机' }]));
   }, { source, target });
+  return { source, target, page, errors };
+}
+
+test('两台 MORAI 直连，手机配置 Kimi 聚合并复制项目到指定目录', {
+  skip: !chrome || !['win32', 'darwin'].includes(process.platform), timeout: 50000
+}, async t => {
+  const { source, target, page, errors } = await pairedPage(t);
   await page.goto(source.origin + '/settings#config-accounts');
   await page.locator('#kimi-pool-enabled').check();
   await page.locator('#kimi-pool-members input[value=kimi]').check();
@@ -176,5 +181,116 @@ test('两台 MORAI 直连，手机配置 Kimi 聚合并复制项目到指定目�
   assert.equal(list.threads.length, 2);
   const history = await page.request.get(target.origin + '/api/agents/kimi-inbox/threads/' + list.threads[0].id + '/history');
   assert.match(await history.text(), /跨电脑示例/);
+  assert.deepEqual(errors, []);
+});
+
+test('手机选择工作区部分会话、Git 和大文件，再按目录增量推送和按文件回传', {
+  skip: !chrome || !['win32', 'darwin'].includes(process.platform), timeout: 60000
+}, async t => {
+  const { source, target, page, errors } = await pairedPage(t);
+  const second = join(source.home, 'sessions', 'proj1', 'session_' + randomUUID());
+  await mkdir(second);
+  await writeFile(join(second, 'state.json'), JSON.stringify({ cwd: source.cwd, title: '不复制这条会话' }));
+  await writeFile(join(second, 'wire.jsonl'), [
+    { type: 'turn.prompt', turnId: 't2', input: '不复制这条会话' }, { type: 'turn.ended', reason: 'completed' }
+  ].map(row => JSON.stringify(row)).join('\n'));
+  await mkdir(join(source.cwd, '.git'));
+  await writeFile(join(source.cwd, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  await mkdir(join(source.cwd, 'backend', '.git'), { recursive: true });
+  await writeFile(join(source.cwd, 'backend', '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  await writeFile(join(source.cwd, 'backend', 'source.txt'), 'keep');
+  await mkdir(join(source.cwd, 'node_modules'));
+  await writeFile(join(source.cwd, 'node_modules', 'dep.txt'), 'exclude');
+  await writeFile(join(source.cwd, 'exclude.bin'), Buffer.alloc(2 * 1048576));
+  await writeFile(join(source.cwd, 'keep.bin'), Buffer.alloc(600000));
+  const copied = join(target.dir, 'Subset');
+  const approve = async button => {
+    const [popup] = await Promise.all([page.waitForEvent('popup'), page.getByRole('button', { name: button, exact: true }).click()]);
+    await popup.locator('#allow').click();
+  };
+  const noOverflow = async () => assert.equal(await page.locator('.copy-review').evaluate(node =>
+    node.scrollWidth <= node.clientWidth + 1 && node.closest('dialog').scrollWidth <= node.closest('dialog').clientWidth + 1), true);
+  await page.goto(source.origin + '/?agent=kimi&thread=' + source.session);
+  await page.locator('#thread-trigger').click();
+  await page.getByRole('tab', { name: '按工作区' }).click();
+  await page.getByRole('button', { name: '示例项目 的选项' }).first().click();
+  await page.getByRole('button', { name: '复制工作区到另一台电脑' }).click();
+  await approve('连接目标电脑');
+  await page.locator('#copy-mode').selectOption('project');
+  await page.locator('#copy-directory').fill(target.dir);
+  await page.locator('#copy-folder-name').fill('Subset');
+  assert.equal(await page.locator('#copy-include-git').isChecked(), false);
+  await page.locator('#copy-include-git').check();
+  assert.equal(await page.locator('#copy-include-build').isChecked(), false);
+  await page.getByRole('button', { name: '检查复制内容' }).click();
+  await page.locator('#copy-thread-selection summary').click();
+  await page.getByRole('checkbox', { name: '不复制这条会话' }).uncheck();
+  const git = page.locator('#copy-git-selection');
+  await git.getByRole('checkbox', { name: 'backend/.git' }).uncheck();
+  assert.equal(await git.getByRole('checkbox', { name: '.git', exact: true }).isChecked(), true);
+  await git.locator('summary').click();
+  const large = page.locator('#copy-large-files');
+  await large.getByLabel('最小文件大小').selectOption('1');
+  await large.getByRole('button', { name: '取消全选' }).click();
+  await large.getByLabel('最小文件大小').selectOption('0.5');
+  assert.equal(await large.getByRole('checkbox', { name: 'exclude.bin' }).isChecked(), false);
+  assert.equal(await large.getByRole('checkbox', { name: 'keep.bin' }).isChecked(), true);
+  await noOverflow();
+  await page.getByRole('button', { name: '确认复制' }).click();
+  await page.getByText(/复制完成 · 1 条会话/).waitFor();
+  assert.ok(existsSync(join(copied, '.git', 'HEAD')) && existsSync(join(copied, 'keep.bin')));
+  assert.ok(!existsSync(join(copied, 'backend', '.git')) && existsSync(join(copied, 'backend', 'source.txt')));
+  assert.ok(!existsSync(join(copied, 'node_modules')) && !existsSync(join(copied, 'exclude.bin')));
+  const inbox = await (await page.request.get(target.origin + '/api/agents/kimi-inbox/threads')).json();
+  assert.deepEqual(inbox.threads.map(row => row.title), ['项目会话']);
+  await page.locator('.app-toast .app-toast-btn').click();
+  const cards = page.locator('.copy-task-card[data-status="done"]');
+  await cards.first().waitFor();
+  const retry = await page.evaluate(id => JSON.parse(localStorage.getItem('morai:copy-tasks:' + id))[0].retrySpec, source.machineId);
+  assert.deepEqual(retry.selection, { threadIds: [source.session], gitRepositories: ['.git'], excludedFiles: ['exclude.bin'] });
+  assert.equal(retry.includeGit, true);
+  await mkdir(join(source.cwd, 'features', 'nested'), { recursive: true });
+  await writeFile(join(source.cwd, 'features', 'one'), 'one');
+  await writeFile(join(source.cwd, 'features', 'nested', 'two'), 'two');
+  await writeFile(join(source.cwd, 'hello.txt'), 'do not overwrite');
+  await writeFile(join(source.cwd, 'single.txt'), 'single');
+  await cards.first().getByRole('button', { name: '同步' }).click();
+  await approve('比对差异');
+  const sync = page.locator('#sync-selection');
+  assert.equal(await sync.getByRole('checkbox', { name: 'exclude.bin' }).isChecked(), false);
+  await sync.getByRole('button', { name: '取消全选' }).click();
+  assert.equal(await page.getByRole('button', { name: '确认增量推送' }).isDisabled(), true);
+  await sync.getByRole('checkbox', { name: 'features', exact: true }).check();
+  await sync.getByRole('checkbox', { name: 'single.txt' }).check();
+  await sync.getByRole('button', { name: '进入 features' }).click();
+  await sync.getByRole('checkbox', { name: 'features/one' }).uncheck();
+  await sync.getByRole('button', { name: '上一级' }).click();
+  const folder = sync.getByRole('checkbox', { name: 'features', exact: true });
+  assert.equal(await folder.evaluate(box => box.indeterminate), true);
+  await folder.check();
+  await noOverflow();
+  await page.getByRole('button', { name: '确认增量推送' }).click();
+  const pushed = cards.filter({ hasText: '[同步]' });
+  await pushed.waitFor();
+  const scope = await page.evaluate(id => JSON.parse(localStorage.getItem('morai:copy-tasks:' + id))[0].retrySpec.selection, source.machineId);
+  assert.deepEqual(scope.selectedPaths.sort(), ['features/nested/two', 'features/one', 'single.txt']);
+  assert.equal(await readFile(join(copied, 'features', 'nested', 'two'), 'utf8'), 'two');
+  assert.equal(await readFile(join(copied, 'features', 'one'), 'utf8'), 'one');
+  assert.equal(await readFile(join(copied, 'single.txt'), 'utf8'), 'single');
+  assert.equal(await readFile(join(copied, 'hello.txt'), 'utf8'), 'source');
+  assert.ok(!existsSync(join(copied, 'exclude.bin')));
+  await writeFile(join(copied, 'from-target.txt'), 'pull');
+  await writeFile(join(copied, 'ignore.txt'), 'ignore');
+  await pushed.getByRole('button', { name: '同步' }).click();
+  await page.locator('#sync-direction').selectOption('pull');
+  await approve('比对差异');
+  await sync.getByRole('button', { name: '取消全选' }).click();
+  await sync.getByLabel('搜索变更路径').fill('from-target');
+  await sync.getByRole('checkbox', { name: 'from-target.txt' }).check();
+  await page.getByRole('button', { name: '确认增量回传' }).click();
+  await cards.filter({ hasText: '[回传]' }).waitFor();
+  assert.equal(await readFile(join(source.cwd, 'from-target.txt'), 'utf8'), 'pull');
+  assert.ok(!existsSync(join(source.cwd, 'ignore.txt')));
+  assert.equal(await readFile(join(source.cwd, 'hello.txt'), 'utf8'), 'do not overwrite');
   assert.deepEqual(errors, []);
 });

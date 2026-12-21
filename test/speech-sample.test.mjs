@@ -3,7 +3,7 @@ import test from 'node:test';
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { testPacket } from '../public/speech-sample.js';
+import { testPacket } from './fixtures/speech-packet.mjs';
 import { compareSpeechTest, parseSpeechTest, replayRanges, speechTestStore, supplementContexts } from '../lib/speech-test.mjs';
 
 function fixture(t,opts={}) {

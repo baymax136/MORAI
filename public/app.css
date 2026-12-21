@@ -885,6 +885,10 @@ dialog.reply-image-preview[open] { display: flex; flex-direction: column; }
 }
 .voice-combo .voice[data-voice-state=recording] { animation: none; }
 .voice[data-voice-state=recording] { animation: morai-voice-pulse 1.4s ease-in-out infinite; }
+textarea[data-voice-draft] {
+  text-decoration: underline dotted color-mix(in srgb, currentColor 48%, transparent);
+  text-underline-offset: 4px;
+}
 @keyframes morai-voice-pulse {
   0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--danger) 35%, transparent); }
   50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--danger) 0%, transparent); }
@@ -1022,6 +1026,51 @@ dialog.reply-image-preview[open] { display: flex; flex-direction: column; }
 }
 .copy-task-meta { margin: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
 .copy-task-file { margin: 0; font-size: 11px; overflow-wrap: anywhere; opacity: .85; }
+dialog:has(.copy-form) { max-height: min(calc(var(--ui-height) * .92), 850px); }
+@media (min-width: 680px) {
+  dialog:has(.copy-form) { width: min(590px, calc(100% - 32px)); }
+}
+.copy-form, .copy-form .create-form, .copy-form .create-field { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.copy-form .config-check { display: flex; align-items: center; gap: 9px; cursor: pointer; line-height: 1.45; }
+.copy-form input[type=checkbox] { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--blue); }
+.copy-form .copy-git-hint { padding: 8px 10px; border-radius: 8px; color: var(--warn); background: var(--warn-bg); }
+.copy-commit { display: grid; gap: 8px; }
+.copy-commit:has(> :first-child:empty + [hidden]) { display: none; }
+.copy-review:not([hidden]) ~ .copy-commit { position: sticky; bottom: 0; padding-block: 9px; background: var(--page); border-top: 1px solid var(--line); }
+.copy-form > .action-button, .copy-commit .action-button { min-height: 40px; font-size: 14px; }
+.copy-commit > p[role=status] { margin: 0; font-variant-numeric: tabular-nums; }
+.copy-commit > p[role=status]:empty { display: none; }
+.copy-review { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 7px; min-width: 0; padding: 0; margin: 0; border: 0; }
+.copy-review > :is(span, details) { grid-column: 1 / -1; }
+.copy-review > strong { font-size: 14px; }
+.copy-review > .subtext { line-height: 1.45; }
+.copy-pick-group { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: hidden; }
+.copy-pick-group > summary { padding: 11px; font-size: 13px; color: var(--blue-text); cursor: pointer; }
+.copy-pick-group > summary strong { color: var(--ink); }
+.copy-pick-group > summary span { float: right; font-size: 12px; font-variant-numeric: tabular-nums; }
+.copy-pick-group > p.subtext { margin: 7px 10px 0; }
+.copy-pick-filter, .copy-pick-nav, .copy-pick-actions { display: flex; align-items: center; gap: 6px; padding: 0 9px; }
+.copy-pick-filter :is(input, select) {
+  min-width: 0; min-height: 36px; padding: 5px 8px; background: var(--page); border: 1px solid var(--line); border-radius: 8px;
+}
+.copy-pick-filter input { flex: 1; width: 0; }
+.copy-pick-filter select { max-width: 44%; font-size: 13px; }
+.copy-pick-nav { margin-top: 8px; }
+.copy-pick-nav span { flex: 1; min-width: 0; font-size: 12px; }
+.copy-pick-actions { padding-block: 7px; }
+.copy-pick-actions span { flex: 1; }
+.copy-pick-group .action-button { min-height: 30px; padding-inline: 8px; }
+.copy-pick-list { max-height: min(calc(var(--ui-height) * .34), 300px); overflow: auto; overscroll-behavior: contain; background: var(--page); }
+.copy-pick-row { display: flex; gap: 8px; align-items: center; padding-right: 9px; border-top: 1px solid var(--thin-line); }
+.copy-pick-row label { display: flex; flex: 1; min-width: 0; align-items: center; gap: 9px; padding: 9px 0 9px 10px; cursor: pointer; }
+.copy-pick-row label:has(:disabled) { color: var(--muted); cursor: default; }
+.copy-pick-description { display: grid; gap: 2px; min-width: 0; font-size: 13px; line-height: 1.4; }
+.copy-pick-description small { color: var(--muted); font-size: 12px; }
+.copy-pick-description span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+@media (pointer: coarse) {
+  .copy-pick-row label, .copy-form .config-check { min-height: 44px; }
+  .copy-pick-group .action-button { min-height: 39px; }
+}
 .app-toast-stack {
   position: fixed; inset: calc(max(10px, env(safe-area-inset-top)) + 52px) max(12px, env(safe-area-inset-right)) auto max(12px, env(safe-area-inset-left));
   width: auto; margin: 0; padding: 0; border: 0; background: transparent; overflow: visible;
@@ -1222,36 +1271,6 @@ dialog::backdrop { background: var(--veil); }
 .sheet-header { position: sticky; top: 0; z-index: 1; background: var(--page); display: flex; align-items: center; justify-content: space-between; padding: 11px 14px 8px; border-bottom: 1px solid var(--thin-line); }
 .sheet-header h2 { margin: 0; font-size: 15px; font-weight: 650; }
 .sheet-content { padding: 10px 14px 16px; }
-#phone-speech-sample {
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 12px;
-  margin: 12px 0;
-}
-#phone-speech-sample h4 { margin: 0 0 6px; font-size: 14px; }
-#phone-speech-sample .config-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-#phone-speech-sample .action-button { white-space: normal; height: auto; min-height: 40px; }
-#phone-speech-sample-remove { color: var(--danger); }
-#phone-speech-sample-status:empty { display: none; }
-.speech-sample-notice {
-  position: fixed;
-  top: calc(env(safe-area-inset-top, 0px) + 52px);
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 5000;
-  color: var(--ink);
-  background: var(--page);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  box-shadow: 0 3px 18px #0002;
-  width: max-content;
-  max-width: calc(100vw - 32px);
-  font-size: 13px;
-  padding: 8px 14px;
-  pointer-events: none;
-}
-#sheet:has(.speech-stats) .sheet-header { flex: none; }
-#sheet:has(.speech-stats) .sheet-content { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .speech-port-warning { padding: 5px 12px; font-size: 13px; color: var(--warn); }
 .speech-number-options { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
 .speech-number-options span { overflow-wrap:anywhere; }
@@ -1263,25 +1282,6 @@ dialog::backdrop { background: var(--veil); }
 .speech-number-options button:last-child { color:inherit; border-color:transparent; }
 .speech-number-options button:hover { background:color-mix(in srgb, currentColor 8%, transparent); }
 @media (pointer:coarse) { .speech-number-options button { min-height:44px; } }
-.speech-stats { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; font-size: 14px; line-height: 1.5; }
-.speech-stats select, .speech-stats button {
-  min-height: 40px; border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px;
-  font: inherit; background: var(--page); color: var(--ink); min-width: 0; max-width: 100%;
-}
-.speech-stats select { width: 100%; text-overflow: ellipsis; }
-.speech-stats header, .speech-stats footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.speech-stats header { flex-wrap: wrap; }
-.speech-stats header button { color: var(--blue-text); background: var(--blue-soft); font-weight: 600; }
-.speech-stats footer button { flex: none; font-size: 13px; }
-.speech-stats small { color: var(--muted); font-size: 12px; }
-.speech-stats h3 { font-size: 13px; margin: 14px 0 4px; color: var(--muted); }
-.speech-stats dl { padding: 4px 12px; border-radius: 12px; background: var(--subtle); margin: 0; }
-.speech-stats dl div { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; font-size: 13px; }
-.speech-stats dl div + div { border-top: 1px solid var(--thin-line); }
-.speech-stats dt { flex-shrink: 0; }
-.speech-stats dd { overflow-wrap: anywhere; margin: 0; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
-.speech-stats p { margin: 0; }
-.speech-stats .speech-warning { color: var(--warn); margin-top: 8px; font-size: 13px; }
 .sheet-content p { margin: 6px 0 12px; line-height: 1.55; }
 .sheet-content .subtext { color: var(--muted); font-size: 12px; }
 .handoff-form { display: grid; gap: 10px; }

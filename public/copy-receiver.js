@@ -8,7 +8,7 @@ const status = document.getElementById('status');
 if (!opener || !/^https?:\/\//.test(source) || new URL(source).origin !== source || !/^[a-f0-9]{32}$/.test(token)) {
   info.textContent = '请在源电脑的会话或工作区菜单发起复制。';
 } else {
-  info.textContent = source + ' 希望查看本机目录列表，并在你选择的位置创建会话或项目副本。仅允许你刚刚主动发起、且信任来源的复制。';
+  info.textContent = source + ' 请求在本机查看目录、复制项目与会话或双向同步文件。同步可读取文件并覆盖同名文件。请仅允许自己刚发起、且信任来源的操作。';
   allow.hidden = false;
   allow.onclick = () => {
     allow.hidden = true;
@@ -19,13 +19,13 @@ if (!opener || !/^https?:\/\//.test(source) || new URL(source).origin !== source
     port.onmessage = async ({ data: { id, action, body } }) => {
       if (action === 'close') { port.close(); window.close(); return; }
       try {
-        if (!['targets', 'folders', 'begin', 'write', 'cancel', 'status', 'scan-dir', 'prepare', 'read', 'push'].includes(action) ||
-            (['write', 'cancel', 'status', 'read', 'push'].includes(action) && job && job !== body.id)) throw new Error('无效的接收或同步操作。');
+        if (!['targets', 'folders', 'begin', 'write', 'cancel', 'status', 'scan-dir', 'prepare', 'select', 'read', 'push'].includes(action) ||
+            (['write', 'cancel', 'status', 'read', 'push', 'select'].includes(action) && (!job || job !== body.id))) throw new Error('无效的接收或同步操作。');
         const response = await fetch('/api/configuration/copy/' + action, {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
         });
         const result = await response.json();
-        if (!response.ok) throw new Error(result.error || '请先配对目标电脑。');
+        if (!response.ok) throw Object.assign(new Error(result.error || '请先配对目标电脑。'), { status: response.status });
         if (action === 'begin' || action === 'prepare') {
           job = result.id;
           if (result.lan?.urls?.length) status.textContent = '已就绪，支持局域网高速直传…';
@@ -36,7 +36,7 @@ if (!opener || !/^https?:\/\//.test(source) || new URL(source).origin !== source
         if ((result.dest && action === 'write') || action === 'cancel') port.close();
       } catch (error) {
         status.textContent = error.message;
-        port.postMessage({ id, error: error.message });
+        port.postMessage({ id, error: error.message, status: error.status });
       }
     };
     opener.postMessage({ type: 'morai-copy', token }, source, [channel.port2]);

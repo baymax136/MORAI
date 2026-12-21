@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, readdir, writeFile, rm, symlink } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { getEventListeners } from 'node:events';
+import { mkdtemp, mkdir, readFile, readdir, writeFile, rm, symlink, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createWorkspaceCopy } from '../lib/workspace-copy.mjs';
-import { transferParts } from '../public/workspace-copy.js';
+import { retryWorkspaceCopy, transferParts } from '../public/workspace-copy.js';
 import { createContinuityProvider } from '../lib/providers/continuity.mjs';
 import { historyPrompt } from '../lib/portable-history.mjs';
 import { pushOverLan } from '../lib/workspace-copy-stream.mjs';
@@ -86,6 +88,174 @@ test('仅会话绑定已有目录，保留源文件和目标文件，拒绝运�
   assert.ok(!(await readdir(dest)).includes('src'));
   provider.listThreads().threads[0].running = true;
   await assert.rejects(src('prepare', { threadId: 'alpha' }), /请先结束/);
+});
+
+test('工作区预览只发送选中会话与未排除文件，重试不能扩大范围', async t => {
+  const { src, root, transfer, provider, options, makeInbox } = await pair(t);
+  provider.listThreads().threads.push({ id: 'busy', workspaceId: 'project', running: true });
+  const read = t.mock.method(provider, 'readHistoryPage');
+  for (let i = 0; i < 7; i++) await writeFile(join(root, 'big-' + i), Buffer.alloc(540000 + i));
+  const preview = await src('prepare', { workspaceId: 'project', withFiles: true, review: true });
+  assert.equal(preview.choices.largeFiles.length, 8);
+  assert.equal(preview.choices.threads.at(-1).blocked, '运行中');
+  assert.equal(preview.threads, 2);
+  assert.equal(read.mock.callCount(), 0);
+  await assert.rejects(src('read', { id: preview.id, seq: 0 }), /确认/);
+  for (const selection of [{ threadIds: ['busy'] }, { threadIds: ['unknown'] }, { excludedFiles: ['../outside'] },
+    { selectedPaths: ['src'] }, { threadIds: 'alpha' }]) {
+    await assert.rejects(src('select', { id: preview.id, selection }));
+  }
+  const selection = { threadIds: ['beta'], excludedFiles: ['big-0', 'src/文本.txt'] };
+  const meta = await src('select', { id: preview.id, selection });
+  assert.equal(meta.threads, 1);
+  assert.equal(meta.files, preview.files - 2);
+  assert.equal(meta.bytes, preview.bytes - 540000 - (await readFile(join(root, 'src', '文本.txt'))).length);
+  assert.equal(meta.choices, undefined);
+  assert.ok(!meta.largestFiles.some(row => selection.excludedFiles.includes(row.name)));
+  await assert.rejects(src('select', { id: preview.id, selection: {} }), /确认/);
+  const result = await transfer(meta, { ...options, transport: 'relay' });
+  assert.deepEqual(read.mock.calls.map(call => call.arguments[0]), ['beta', 'beta']);
+  assert.equal(result.ids.length, 1);
+  const inbox = makeInbox();
+  assert.equal(inbox.findThread(result.ids[0]).cwd, join(result.dest, 'src'));
+  await inbox.close();
+  assert.deepEqual(await readdir(join(result.dest, 'src')), []);
+  assert.ok(!(await readdir(result.dest)).includes('big-0'));
+  const again = await src('prepare', { workspaceId: 'project', review: true });
+  await assert.rejects(src('select', { id: again.id, selection: { threadIds: [] } }), /至少选择/);
+  const singleFiles = await src('prepare', { threadId: 'alpha', withThreads: false, withFiles: true });
+  assert.equal(singleFiles.threads, 0);
+  assert.equal(singleFiles.files, preview.files);
+});
+
+test('Git 仓库与构建目录独立选择，完整复制提交历史，默认和增量均不写入 .git', async t => {
+  const { src, root, transfer, options } = await pair(t);
+  const git = (dir, ...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', windowsHide: true }).trim();
+  git(root, 'init', '-q');
+  for (const message of ['第一版', '第二版']) {
+    await writeFile(join(root, 'tracked.txt'), message);
+    git(root, 'add', 'tracked.txt');
+    git(root, '-c', 'user.name=MORAI Test', '-c', 'user.email=morai@example.invalid',
+      '-c', 'commit.gpgSign=false', '-c', 'core.hooksPath=' + join(root, 'empty'), 'commit', '-q', '-m', message);
+  }
+  await mkdir(join(root, 'node_modules'));
+  await writeFile(join(root, 'node_modules', 'example'), 'dependency');
+  await writeFile(join(root, '.git', 'big-marker'), Buffer.alloc(700000));
+  const body = { workspaceId: 'project', withFiles: true, withThreads: false };
+  const build = await src('prepare', { ...body, includeBuild: true });
+  assert.equal(build.gitFiles, 0);
+  const buildResult = await transfer(build, { ...options, transport: 'relay' });
+  const names = await readdir(buildResult.dest);
+  assert.ok(names.includes('node_modules') && !names.includes('.git'));
+  const preview = await src('prepare', { ...body, review: true, includeGit: true });
+  assert.ok(preview.gitFiles > 0 && preview.gitBytes > 700000);
+  assert.ok(!preview.choices.largeFiles.some(item => item.name.startsWith('.git/')));
+  await assert.rejects(src('select', { id: preview.id, selection: { excludedFiles: ['.git/big-marker'] } }), /Git/);
+  const meta = await src('select', { id: preview.id, selection: { excludedFiles: ['src/文本.txt'] } });
+  const result = await transfer(meta, { ...options, name: 'GitCopy', transport: 'lan' });
+  assert.equal(git(result.dest, 'rev-parse', 'HEAD'), git(root, 'rev-parse', 'HEAD'));
+  assert.equal(git(result.dest, 'rev-list', '--count', 'HEAD'), '2');
+  assert.equal(git(result.dest, 'show', 'HEAD~1:tracked.txt'), '第一版');
+  assert.ok(!(await readdir(result.dest)).includes('node_modules'));
+  assert.ok(!(await readdir(result.dest)).includes('.env'));
+  await assert.rejects(src('prepare', { sync: true, sourceDir: root, targetEntries: [], includeGit: true }), /Git/);
+});
+
+test('增量选择精确区分文件、文件夹及同名前缀，保留未选修改和目标独有文件', async t => {
+  const { src, recv, root, dest, transfer, options } = await pair(t);
+  const init = await src('prepare', { workspaceId: 'project', withFiles: true, withThreads: false });
+  const remote = (await transfer(init, { ...options, transport: 'relay' })).dest;
+  for (const dir of ['src/new', 'src/newer', 'src/new/empty', 'src/ignored', 'only-empty']) {
+    await mkdir(join(root, dir), { recursive: true });
+  }
+  for (const name of ['src/new/a.txt', 'src/new/b.txt', 'src/newer/skip', 'src/single', 'src/ignored/skip']) {
+    await writeFile(join(root, name), name);
+  }
+  await writeFile(join(root, 'nothing'), 'changed');
+  await writeFile(join(remote, 'target-only'), 'keep');
+  const scan = await recv('scan-dir', { directory: remote, compact: true });
+  const preview = await src('prepare', { sync: true, review: true, sourceDir: root, targetEntries: scan.entries });
+  assert.equal(preview.addedFiles, 5);
+  assert.equal(preview.updatedFiles, 1);
+  assert.equal(preview.emptyDirs, 2);
+  assert.equal(preview.choices.changes.find(row => row.name === 'nothing').change, 'updated');
+  assert.equal(preview.choices.changes.find(row => row.name === 'src/new/a.txt').change, 'added');
+  for (const selectedPaths of [[], ['../bad'], ['target-only'], ['src/文本.txt'], ['src/new', 'missing']]) {
+    await assert.rejects(src('select', { id: preview.id, selection: { selectedPaths } }), /选择/);
+  }
+  const meta = await src('select', { id: preview.id, selection: { selectedPaths: ['src/new', 'src/single', 'only-empty'] } });
+  assert.equal(meta.files, 3);
+  assert.equal(meta.addedFiles, 3);
+  assert.equal(meta.updatedFiles, 0);
+  assert.equal(meta.emptyDirs, 2);
+  await transfer(meta, { directory: remote, syncMode: 'incremental', transport: 'lan' });
+  assert.equal(await readFile(join(remote, 'src/new/b.txt'), 'utf8'), 'src/new/b.txt');
+  assert.equal(await readFile(join(remote, 'src/single'), 'utf8'), 'src/single');
+  assert.deepEqual(await readdir(join(remote, 'src/new/empty')), []);
+  assert.deepEqual(await readdir(join(remote, 'only-empty')), []);
+  assert.equal(await readFile(join(remote, 'nothing'), 'utf8'), '');
+  assert.equal(await readFile(join(remote, 'target-only'), 'utf8'), 'keep');
+  assert.ok(!(await readdir(join(remote, 'src'))).some(name => ['newer', 'ignored'].includes(name)));
+  assert.deepEqual(await readdir(dest), ['Project']);
+  // Same length, modified less than two seconds later.
+  await writeFile(join(root, 'src/single'), 'new-single');
+  const time = new Date(Date.now() + 400);
+  await utimes(join(root, 'src/single'), time, time);
+  const second = await recv('scan-dir', { directory: remote });
+  const sync = await src('prepare', { sync: true, sourceDir: root, targetEntries: second.entries,
+    selection: { selectedPaths: ['src/single'] } });
+  assert.equal(sync.updatedFiles, 1);
+  await transfer(sync, { directory: remote, syncMode: 'incremental', transport: 'relay' });
+  assert.equal(await readFile(join(remote, 'src/single'), 'utf8'), 'new-single');
+});
+
+test('增量重试沿用确切文件范围，忽略新增同级文件和已完成项，全部完成时不再开始写入', async t => {
+  const { src, recv, root, dest } = await pair(t);
+  await writeFile(join(root, 'src', 'one'), 'one');
+  await writeFile(join(root, 'src', 'later'), 'later');
+  await mkdir(join(dest, 'src'));
+  let started = 0;
+  const target = {
+    call(action, body) {
+      if (action === 'begin') started++;
+      return recv(action, body);
+    }, close() {}
+  };
+  const runRetry = async () => {
+    let pending;
+    await retryWorkspaceCopy({
+      row: { retrySpec: {
+        kind: 'sync', syncDirection: 'push', destHostId: 'remote', transport: 'relay',
+        localDir: root, remoteDir: dest, selection: { selectedPaths: ['src/one', 'already-done'] }
+      } },
+      api: (path, body) => src(path.split('/').at(-1), body),
+      relay: { active: true, openCopy: () => target },
+      copyTasks: { startTask({ run }) {
+        pending = run(() => {}, new AbortController().signal);
+        return { promise: pending };
+      } }
+    });
+    return pending;
+  };
+  assert.equal((await runRetry()).ok, true);
+  assert.deepEqual(await readdir(join(dest, 'src')), ['one']);
+  assert.equal((await runRetry()).noChanges, true);
+  assert.equal(started, 1);
+});
+
+test('局域网导出失败后清理每条会话的超时监听，不复用未完成的历史', async () => {
+  const ctrl = new AbortController();
+  const job = {
+    files: [], threads: Array.from({ length: 15 }, (_, i) => ({ id: String(i), title: '测试' + i })),
+    provider: { client: 'kimi', readHistoryPage(id) {
+      if (id === '14') throw new Error('历史缺失');
+      return { turns: [], items: [] };
+    } }
+  };
+  await assert.rejects(pushOverLan({ job, lan: { key: randomBytes(32).toString('base64') },
+    endpoint: 'http://127.0.0.1:1', signal: ctrl.signal, conversationLimit: 1024 }), /15\/15.*历史缺失/);
+  assert.equal(getEventListeners(ctrl.signal, 'abort').length, 0);
+  assert.equal(job.threadPayloads, undefined);
 });
 
 test('拒绝路径穿越、同机、坏校验、缺页，失败清理暂存目录', async t => {

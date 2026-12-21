@@ -1,0 +1,58 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="MORAI Voice 3.0" WindowStyle="None" ResizeMode="NoResize"
+        ShowInTaskbar="False" ShowActivated="False" Topmost="True" Focusable="False"
+        WindowStartupLocation="Manual" AllowsTransparency="True" Background="Transparent"
+        TextOptions.TextFormattingMode="Display" UseLayoutRounding="True"
+        FontFamily="Segoe UI, Microsoft YaHei UI" Foreground="#EEF2F8"
+        Width="458" SizeToContent="Height" MaxHeight="228">
+  <Window.Resources>
+    <Style x:Key="Action" TargetType="Border">
+      <Setter Property="CornerRadius" Value="7"/>
+      <Setter Property="Background" Value="#2A354A"/>
+      <Setter Property="Padding" Value="10,5"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Margin" Value="6,0,0,0"/>
+      <Style.Triggers>
+        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Opacity" Value=".78"/></Trigger>
+      </Style.Triggers>
+    </Style>
+  </Window.Resources>
+  <Border Margin="7" Background="#FC141923" BorderBrush="#404C63" BorderThickness="1"
+          CornerRadius="15" Padding="15,12,13,12">
+    <Border.Effect>
+      <DropShadowEffect ShadowDepth="2" BlurRadius="11" Opacity=".29" Direction="270"/>
+    </Border.Effect>
+    <StackPanel>
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        <Border CornerRadius="7" Width="30" Height="28" Background="#23344F" VerticalAlignment="Center">
+          <StackPanel x:Name="Meter" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+        </Border>
+        <StackPanel Orientation="Horizontal" Grid.Column="1" VerticalAlignment="Center" Margin="10,0,0,0">
+          <TextBlock x:Name="TitleLabel" Text="正在听写" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center"/>
+          <TextBlock x:Name="Duration" Margin="9,1,0,0" Foreground="#A3B2C9" FontSize="12" VerticalAlignment="Center"
+                     FontFamily="Consolas" Text="00:00"/>
+        </StackPanel>
+        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+          <Border Style="{StaticResource Action}" x:Name="Cancel"><TextBlock Foreground="#CDD8EA" Text="取消" FontSize="12"/></Border>
+          <Border Style="{StaticResource Action}" Background="#436FEB" x:Name="Stop">
+            <StackPanel Orientation="Horizontal">
+              <Rectangle Width="8" Height="8" RadiusX="1.5" RadiusY="1.5" Fill="White" Margin="0,0,6,0"/>
+              <TextBlock Text="结束" Foreground="White" FontWeight="SemiBold" FontSize="12"/>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </Grid>
+      <ScrollViewer x:Name="View" MaxHeight="100" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled"
+                    Focusable="False" Margin="0,10,0,0" Padding="0">
+        <TextBlock x:Name="Draft" TextWrapping="Wrap" LineHeight="24" FontSize="16" Padding="1,0,1,2"/>
+      </ScrollViewer>
+      <TextBlock x:Name="Hint" FontSize="12" Foreground="#9CAFC9" Margin="1,9,0,0" TextWrapping="Wrap"/>
+    </StackPanel>
+  </Border>
+</Window>

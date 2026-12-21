@@ -627,6 +627,8 @@ test('跨页面学习同一项目的多处纠正，确认前只保留短词摘�
 
 function mockVoice(t, opts = {}, cold = false) {
   let ws, worklet, Processor, fallback;
+  let micRequests = 0;
+  const feedback = [];
   const node = () => ({ connect() {}, disconnect() {}, gain: {} });
   class Socket extends EventTarget {
     static OPEN = 1;
@@ -653,7 +655,12 @@ function mockVoice(t, opts = {}, cold = false) {
   class AudioContext {
     state = 'running';
     sampleRate = 48000;
-    audioWorklet = { addModule: async () => { if (cold) await new Promise(() => {}); } };
+    audioWorklet = cold === 'unsupported' ? null : {
+      addModule: async () => {
+        if (typeof cold === 'function') return cold();
+        if (cold) await new Promise(() => {});
+      }
+    };
     createScriptProcessor = cold ? () => (fallback = node()) : undefined;
     createMediaStreamSource = node;
     createGain = node;
@@ -661,17 +668,149 @@ function mockVoice(t, opts = {}, cold = false) {
   setGlobal(t, 'window', Object.assign(new EventTarget(), { isSecureContext: true, AudioContext }));
   setGlobal(t, 'document', new EventTarget());
   setGlobal(t, 'location', { protocol: 'https:', host: 'local.invalid' });
-  setGlobal(t, 'navigator', { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [] }) } });
+  setGlobal(t, 'navigator', { mediaDevices: { getUserMedia: async () => {
+    micRequests++;
+    return { getTracks: () => [] };
+  } } });
   setGlobal(t, 'WebSocket', Socket);
   setGlobal(t, 'AudioWorkletNode', Worklet);
   const button = control(), input = control();
-  const voice = installVoice(button, input, () => {}, assert.fail, {
+  const voice = installVoice(button, input, text => feedback.push(text), assert.fail, {
     canStream: () => true, getDeliveryMode: () => 'hybrid', ...opts
   });
   t.after(() => voice.cancel({ releaseMic: true }));
   button.click();
-  return { button, input, voice, socket: () => ws, processor: () => worklet, fallback: () => fallback };
+  return { button, input, voice, socket: () => ws, processor: () => worklet, fallback: () => fallback,
+    micRequests: () => micRequests, feedback };
 }
+
+test('Voice 3 手机首次点击等待独立音频线程，不抢先启用主线程采集', async t => {
+  let ready;
+  const ui = mockVoice(t, { useVoice3: () => true }, () => new Promise(resolve => { ready = resolve; }));
+  await delay(10);
+  assert.equal(ui.micRequests(), 0);
+  assert.equal(ui.fallback(), undefined);
+  ready();
+  await delay(10);
+  assert.equal(ui.micRequests(), 1);
+  assert.equal(ui.fallback(), undefined);
+  assert.ok(ui.processor());
+  ui.socket().emit('ready', '', { voice3: true });
+  for (let i = 0; i < 23; i++) ui.processor().process([[new Float32Array(128).fill(0.25)]]);
+  await delay(10);
+  assert.equal(ui.socket().sent[0].byteLength, 1920);
+});
+
+test('Voice 3 在模块加载期间点取消，模块迟到也不会开启麦克风或上传', async t => {
+  let ready;
+  const ui = mockVoice(t, { useVoice3: () => true }, () => new Promise(resolve => { ready = resolve; }));
+  await delay(10);
+  ui.button.click();
+  ready();
+  await delay(10);
+  assert.equal(ui.micRequests(), 0);
+  assert.equal(ui.socket(), undefined);
+  assert.equal(ui.processor(), undefined);
+});
+
+test('Voice 3 录音只属于原配对电脑和原对话，切换后不再接收旧稿', async t => {
+  let scope = 'host/chat1';
+  const ui = mockVoice(t, { useVoice3: () => true, localScope: () => scope });
+  await delay(10);
+  const ws = ui.socket();
+  ws.emit('ready', '', { voice3: true });
+  assert.equal(ui.voice.localActive, true);
+  scope = 'host/chat2';
+  assert.equal(ui.voice.localActive, false);
+  ws.emit('final', '旧对话成稿');
+  assert.equal(ui.input.value, '');
+  assert.equal(ws.readyState, 3);
+});
+
+test('Voice 3 旧版采集允许持续静音，卡顿后交替重复旧音频时停止并保留已有文字', async t => {
+  const ui = mockVoice(t, { useVoice3: () => true }, 'unsupported');
+  await delay(10);
+  const ws = ui.socket();
+  ws.emit('ready', '', { voice3: true });
+  const write = samples => ui.fallback().onaudioprocess({ inputBuffer: { getChannelData: () => samples } });
+  const a = Float32Array.from({ length: 2048 }, (_, n) => Math.sin(n / 24));
+  const b = Float32Array.from({ length: 2048 }, (_, n) => Math.cos(n / 45));
+  const silent = new Float32Array(2048);
+  await delay(190);
+  for (let i = 0; i < 10; i++) write(silent);
+  assert.equal(ws.readyState, 1);
+  ws.emit('partial', '已经听到的部分');
+  for (let i = 0; i < 5; i++) { write(a); write(b); }
+  assert.equal(ws.readyState, 3);
+  assert.equal(ui.input.value, '已经听到的部分');
+  assert.match(ui.feedback.at(-1), /录音不完整/);
+  assert(!ws.sent.some(frame => typeof frame === 'string'));
+});
+
+test('Voice 3 只改写自己的初稿，忽略过期停顿，收尾后不叠加云端精修', async t => {
+  const reviewed = [];
+  const ui = mockVoice(t, {
+    useVoice3: () => true, canCloudRefine: () => true, getSpeechProvider: () => 'aliyun',
+    canAutoPolish: () => true, polishText: assert.fail,
+    speechTools: { begin: () => ({}), review: (...args) => reviewed.push(args), reset() {} }
+  });
+  await delay(10);
+  const ws = ui.socket();
+  assert.match(ws.url, /voice3=1/);
+  assert.doesNotMatch(ws.url, /enhance/);
+  ws.emit('ready', '', { voice3: true, autoStop: true });
+  for (let i = 0; i < 375; i++) ui.processor().process([[new Float32Array(128).fill(0.25)]]);
+  await delay(10);
+  ws.emit('partial', '先定九份');
+  assert.equal(ui.input.value, '先定九份');
+  ws.emit('partial', '先定九份，还是七份');
+  assert.equal(ui.input.value, '先定九份，还是七份');
+  ws.emit('voiceEndpoint', '', { audioMs: 100 });
+  await delay(340);
+  assert(!ws.sent.some(packet => typeof packet === 'string'));
+  ws.emit('voiceEndpoint', '', { audioMs: 940 });
+  ws.emit('voiceEndpoint', '', { audioMs: 940 });
+  await delay(340);
+  assert.deepEqual(ws.sent.filter(packet => typeof packet === 'string'), ['{"type":"end"}']);
+  ws.emit('refining', '', { model: 'voice3' });
+  ws.emit('final', '午餐定七份。', { whole: true });
+  ws.emit('done', '', { original: '先定九份，还是七份', mode: 'edited' });
+  assert.equal(ui.input.value, '午餐定七份。');
+  assert.deepEqual(reviewed[0].slice(0, 3), [0, 6, '先定九份，还是七份']);
+});
+
+test('Voice 3 重连后更新原有预览，手动修改后阻止迟来的成稿覆盖', async t => {
+  const ui = mockVoice(t, { useVoice3: () => true });
+  await delay(10);
+  const first = ui.socket();
+  first.emit('ready', '', { voice3: true });
+  first.emit('partial', '开会');
+  first.dispatchEvent(new Event('close'));
+  await delay(260);
+  const second = ui.socket();
+  assert.notEqual(first, second);
+  second.emit('ready', '', { voice3: true });
+  second.emit('partial', '开会的地点');
+  assert.equal(ui.input.value, '开会的地点');
+  ui.input.value = '我自己改成线上评审。';
+  ui.input.dispatchEvent(new Event('input'));
+  first.emit('final', '前一轮迟到的结果');
+  second.emit('final', '线下开会。');
+  second.emit('done', '', { original: '开会的地点' });
+  assert.equal(ui.input.value, '我自己改成线上评审。');
+});
+
+test('Voice 3 整段上屏模式隐藏中间预览，仅在最后写入一次', async t => {
+  const ui = mockVoice(t, { useVoice3: () => true, getDeliveryMode: () => 'whole' });
+  await delay(10);
+  const ws = ui.socket();
+  ws.emit('ready', '', { voice3: true });
+  ws.emit('partial', '说把四B');
+  assert.equal(ui.input.value, '');
+  ws.emit('final', '说吧 4B');
+  ws.emit('done', '', { original: '说把四B' });
+  assert.equal(ui.input.value, '说吧 4B');
+});
 
 test('冷启动工作模块未加载时先捕获开头的音频，热词走连接后的消息', async t => {
   let received;

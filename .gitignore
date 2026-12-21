@@ -10,3 +10,10 @@ relay-server/Caddyfile
 relay-server/turnserver.conf
 # 生产节点内部运维记录。面向自建用户的部署文档见 relay-server/README.md。
 /relay-server/SERVER_A_DEPLOYMENT.md
+
+# 听写回放的本机输入和报告，公开目录只保留生成器与合成用例。
+/tools/speech/voice3/**/*.wav
+/tools/speech/voice3/**/*.pcm
+/tools/speech/voice3/**/metrics.json
+/tools/speech/voice3/**/wechat.json
+/tools/speech/voice3/**/evaluation/

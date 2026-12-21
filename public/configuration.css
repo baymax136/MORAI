@@ -214,6 +214,61 @@
   #config-reset-scale { margin-inline: 2px; }
 }
 
+#offline-open { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 46px; margin: 0 0 18px; }
+#offline-open svg { width: 18px; height: 18px; }
+#offline-dictation {
+  margin: auto; inset: 0; width: min(calc(100% - 24px), 540px);
+  max-height: calc(var(--ui-height) - 32px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  padding: 20px; background: var(--page); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 18px; overflow-y: auto; overscroll-behavior: contain;
+}
+#offline-dictation::backdrop { background: rgb(12 18 34 / .45); }
+#offline-dictation .offline-heading, #offline-dictation .offline-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+#offline-dictation .offline-heading h2 { font-size: 19px; margin: 0; }
+#offline-dictation :is(select,textarea) { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; font: inherit; font-size: 16px; color: inherit; line-height: 1.65; width: 100%; padding: 10px; margin-top: 8px; }
+#offline-dictation textarea { min-height: 130px; resize: vertical; height: min(30dvh, 270px); }
+#offline-dictation textarea[readonly] { border-bottom: 2px dashed var(--blue); }
+#offline-dictation :is([role=status],.config-hint) { font-size: 13px; color: var(--muted); line-height: 1.5; margin-block: 8px 14px; }
+#offline-dictation :is(.action-button, select) { min-height: max(44px, calc(44px / var(--page-scale, 1))); }
+#offline-record { flex: 1; min-width: 105px; }
+#offline-record[aria-pressed=true] { background: #ba3641; border-color: #ba3641; color: #fff; }
+#offline-downloads { margin-top: 16px; }
+#offline-downloads summary { line-height: 1.6; padding: 9px 0; }
+
+.voice-select-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.voice-select-grid label { min-width: 0; }
+.voice-select-grid select { min-height: 44px; }
+#config-speech-tier-box { padding-top: 13px; }
+.voice-tiers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-block: 12px; }
+.voice-tiers button { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; padding: 14px; border: 1px solid var(--line); border-radius: 12px; text-align: left; color: var(--text); background: var(--page); }
+.voice-tiers button:hover:not(:disabled) { border-color: var(--blue); }
+.voice-tiers button strong { font-size: 15px; }
+.voice-tiers button span { color: var(--muted); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.voice-tiers button[aria-pressed=true] { border-color: var(--blue); background: var(--blue-soft); box-shadow: inset 0 0 0 1px var(--blue); }
+.voice-tiers button[aria-pressed=true] strong { color: var(--blue-text); }
+.voice-plan { border-left: 3px solid var(--blue); border-radius: 0 10px 10px 0; background: var(--subtle); padding: 13px 15px; margin: 12px 0; overflow-wrap: anywhere; }
+.voice-plan p.config-hint { margin: 5px 0 0; }
+.voice-plan .action-button { margin-top: 10px; }
+.voice-plan-save { margin: 6px 0; }
+.voice-plan-save button { min-width: 132px; }
+#config-speech-details { border-top: 1px solid var(--thin-line); margin-top: 12px; }
+#config-speech-details > .config-subpanel { margin-top: 16px; }
+#config-speech-save-custom { width: 100%; }
+@container morai-config (max-width: 590px) {
+  .voice-select-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .voice-tiers { gap: 6px; }
+  .voice-tiers button { gap: 4px; padding: 10px 8px; }
+  .voice-tiers button strong { font-size: 14px; }
+  .voice-tiers button span { font-size: 12px; }
+  .voice-plan-save button { min-width: 0; flex: 1; }
+  .config-page .config-subpanel { padding: 12px; }
+}
+@container morai-config (max-width: 370px) {
+  .voice-tiers { grid-template-columns: minmax(0, 1fr); }
+  .voice-tiers button { flex-direction: row; gap: 10px; align-items: center; min-height: 48px; }
+  .voice-tiers button strong { flex: none; }
+}
+
 .client-defaults-grid {
   display: grid;
   gap: 16px;
@@ -449,3 +504,79 @@
 .config-relay-row > div { min-width: 0; }
 .config-relay-row strong { display: block; font-size: 14px; overflow-wrap: anywhere; }
 .config-relay-row p { margin: 4px 0 0; }
+
+/* Each navigation choice reveals one area without resetting hidden controls. */
+.config-panel.config-inactive { display: none; }
+.config-layout { gap: clamp(20px, 4vw, 46px); padding-block: 26px; }
+.config-side { top: calc(16px + var(--config-safe-top)); min-width: 0; }
+.config-side h1 { font-size: 23px; margin-block-end: 14px; }
+.config-side nav { max-height: calc(100dvh - 90px - var(--config-safe-top)); overflow-y: auto; scrollbar-width: thin; gap: 2px; }
+.config-nav-heading { color: var(--muted); font-weight: 600; font-size: 12px; padding: 14px 12px 6px; }
+.config-nav-heading:first-child { padding-top: 2px; }
+.config-side nav a { min-height: 38px; padding: 8px 12px; gap: 10px; }
+.config-side nav a[aria-current="location"] { color: var(--blue-text); background: var(--blue-soft); }
+.config-page :is(button, select, summary, a):focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.config-panel h2[tabindex="-1"]:focus { outline: none; }
+.config-panel .action-button, .config-panel :is(label.config-speech-toggle, label.config-check, .setting-toggles label) { min-height: 40px; }
+.config-panel :is(select, summary, label:has(input[type=checkbox])) { cursor: pointer; }
+.config-panel :is(.config-subpanel, .config-fields, .config-actions, form, details) { min-width: 0; }
+.config-panel .config-hint, .config-panel p { text-wrap: pretty; }
+.config-panel .config-title > h2 { min-width: 0; }
+.config-panel .config-actions > .action-button { white-space: normal; line-height: 1.5; overflow-wrap: anywhere; }
+.config-panel .config-guide summary { padding-block: 8px; }
+.config-panel :is(.setting-toggles, .config-speech-enhancements) { row-gap: 4px; }
+.config-panel .setting-toggles label { align-items: center; }
+#config-appearance { margin-block: 4px 20px; }
+#config-appearance .setting-row, #config-voice-input .setting-row { gap: 12px; padding-block: 10px; align-items: center; }
+#config-voice-input select { width: auto; max-width: 72%; margin: 0; }
+#config-voice-input label { min-width: 0; }
+#config-voice-input .setting-toggles { margin-block: 4px; }
+#config-voice-bar { display: grid; gap: 14px; min-width: 0; scroll-margin-top: 18px; }
+.config-voice-title { display: flex; gap: 10px; flex-wrap: wrap; justify-content: space-between; align-items: center; }
+.config-voice-title h2 { margin: 0; font-size: 22px; }
+#config-voice-tabs { display: flex; border: 1px solid var(--thin-line); border-radius: 13px; padding: 4px; gap: 4px; background: var(--subtle); }
+#config-voice-tabs a { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 40px; text-align: center; padding: 4px; color: var(--muted); border-radius: 9px; text-decoration: none; font-size: 14px; font-weight: 550; }
+#config-voice-tabs a:hover { color: var(--blue-text); }
+#config-voice-tabs a[aria-current="page"] { background: var(--page); color: var(--blue-text); box-shadow: 0 1px 3px #0001; }
+#config-voice .config-subpanel { margin-top: 20px; }
+#phone-speech.voice-source { padding-bottom: 16px; margin-bottom: 20px; border-bottom: 1px solid var(--line); }
+#phone-speech .config-title h3 { font-size: 18px; margin: 0; }
+#phone-preset-note { margin: 0 0 10px; }
+#phone-speech-hint:empty, #phone-speech-status:empty { display: none; }
+.voice-expander > summary { font-size: 15px; font-weight: 600; line-height: 1.5; padding-block: 5px; }
+.voice-expander[open] > summary { margin-bottom: 10px; }
+.config-page .account-card { min-width: 0; }
+.config-page .account-login-box { grid-column: 1 / -1; width: 100%; min-width: 0; margin: 5px 0 0; gap: 10px; scroll-margin-block: 78px 20px; }
+.config-page .account-login-box p { margin: 0; }
+.config-page .account-login-box :is(a, pre, strong, code) { min-width: 0; overflow-wrap: anywhere; }
+.config-page .account-login-box .account-login-row { flex-wrap: wrap; }
+.config-page .account-login-output { white-space: pre-wrap; max-height: 180px; }
+#config-account-login-home:empty { display: none; }
+#config-accounts-list { margin-top: 12px; }
+@container morai-config (max-width: 700px) {
+  .config-layout { padding-block: 0 16px; --config-touch: max(44px, min(56px, calc(44px / var(--page-scale, 1)))); }
+  .config-nav-toggle { min-height: var(--config-touch); }
+  .config-side { top: var(--config-safe-top); }
+  .config-side h1 { font-size: 17px; margin: 0; }
+  .config-side nav { max-height: min(68dvh, 650px); padding: 4px 2px; gap: 6px; }
+  .config-side nav a { min-height: var(--config-touch); padding: 8px; font-size: 13px; gap: 6px; }
+  .config-nav-heading { grid-column: 1 / -1; padding: 9px 2px 0; }
+  .config-panel .action-button, .config-panel :is(select, label.config-speech-toggle, label.config-check, .setting-toggles label) { min-height: var(--config-touch); }
+  #config-voice-bar { gap: 10px; }
+  #config-voice-bar, .config-layout .config-panel { scroll-margin-top: calc(var(--config-safe-top) + var(--config-touch) + 36px); }
+  .config-page .account-login-box { scroll-margin-top: calc(var(--config-safe-top) + var(--config-touch) + 32px); }
+  .config-voice-title h2 { font-size: 19px; }
+  #config-voice-tabs { gap: 2px; padding: 3px; }
+  #config-voice-tabs a { font-size: 14px; min-height: var(--config-touch); }
+  #config-voice-input .setting-row { flex-direction: column; align-items: stretch; gap: 5px; }
+  #config-voice-input select { width: 100%; max-width: none; }
+  #config-appearance .setting-row { gap: 6px; }
+  .config-page .config-panel { padding: clamp(12px, 4cqi, 18px); }
+  .config-voice-title .config-badge { white-space: normal; }
+}
+@container morai-config (max-width: 348px) {
+  .config-side nav { grid-template-columns: minmax(0, 1fr); }
+  #config-appearance .setting-row { flex-direction: column; align-items: stretch; }
+  #config-appearance select { width: 100%; max-width: 100%; }
+  #config-voice-tabs a { font-size: 12px; }
+}

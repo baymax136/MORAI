@@ -1,3 +1,16 @@
+import { hostLabel, hostPreset, tiers } from '../public/speech-strategy.js';
+
+function speechSelection(speech) {
+  const plans = tiers.map(({ id, title }) => {
+    const { label, missing, config } = hostPreset(id, speech);
+    const active = speech.mode === 'local-stream' && speech.route?.engine === config.localEngine &&
+      (config.localEngine === 'voice3' ? speech.voice3Mode === config.voice3Mode :
+        ['localModel', 'refineMode', 'localOnly', 'polishEnabled', 'autoFormat', 'autoFixTypos'].every(key => speech[key] === config[key]));
+    return { id, title, label, missing, active };
+  });
+  return { plans, label: hostLabel(speech.route), revision: speech.revision, installing: Boolean(speech.local?.installing) };
+}
+
 export function createConfigurationClient(getManagementUrl) {
   let cookie;
   let unlockedFor;
@@ -96,6 +109,18 @@ export function createConfigurationClient(getManagementUrl) {
 
   return {
     view: () => request('/api/configuration').then(withQr),
+    async speechPlans() {
+      const { speech } = await request('/api/configuration/speech/local');
+      return speechSelection(speech);
+    },
+    async applySpeechPlan(id, revision) {
+      const { speech } = await request('/api/configuration/speech/local');
+      if (revision !== speech.revision || !revision) throw Error('方案已变化，请刷新后重试。');
+      const { config, missing } = hostPreset(id, speech);
+      if (missing.length || speech.local?.installing) throw Error('请先在语音中心完成模型下载。');
+      const next = await request('/api/configuration/speech', { method: 'POST', body: { ...config, revision } });
+      return speechSelection(next.speech);
+    },
     save: (revision, config) => request('/api/configuration', { method: 'POST', body: { revision, config } }).then(withQr),
     pair: (action, revision, code) => request('/api/configuration/long-pairing', {
       method: 'POST', body: { action, revision, ...(action === 'set' ? { code } : {}) }

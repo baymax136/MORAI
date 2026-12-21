@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { consensusPhrases, adjacentRepair, phraseProbePlan } from '../public/speech-consensus.js';
 import { revisionGuard } from '../public/speech-text.js';
 import { finishPhoneText,listenOnPhone } from '../public/phone-speech.js';
-import { diagnosticRecord,diagnosticText } from '../public/speech-diagnostics.js';
+import { diagnosticRecord,diagnosticText } from '../lib/speech-diagnostics.mjs';
 import { replaySpeechSample } from '../lib/speech-regression.mjs';
 
 test('次数和时长按含义核对，仍然拦截数量、顺序、单位和否定变化',()=>{

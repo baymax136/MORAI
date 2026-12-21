@@ -2,6 +2,13 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('morai', {
   getState: () => ipcRenderer.invoke('state:get'),
+  saveVoiceInput: config => ipcRenderer.invoke('voice-input:save', config),
+  refreshVoiceDevices: () => ipcRenderer.invoke('voice-input:refresh'),
+  onVoiceSettings: callback => {
+    const listener = () => callback();
+    ipcRenderer.on('voice-input:settings', listener);
+    return () => ipcRenderer.removeListener('voice-input:settings', listener);
+  },
   checkMacAccess: () => ipcRenderer.invoke('mac-access:check'),
   openMacSettings: section => ipcRenderer.invoke('mac-access:settings', section),
   discoverEngines: () => ipcRenderer.invoke('engines:discover'),
@@ -14,6 +21,8 @@ contextBridge.exposeInMainWorld('morai', {
   restartCdp: () => ipcRenderer.invoke('desktop:restart-cdp'),
   restartAntigravityCdp: () => ipcRenderer.invoke('desktop:restart-antigravity-cdp'),
   setCloseAction: action => ipcRenderer.invoke('settings:close-action', action),
+  speechPlans: () => ipcRenderer.invoke('speech:plans'),
+  applySpeechPlan: (id, revision) => ipcRenderer.invoke('speech:apply', id, revision),
   configurationGet: () => ipcRenderer.invoke('configuration:get'),
   configurationSave: (revision, config) => ipcRenderer.invoke('configuration:save', revision, config),
   configurationPair: (action, revision, code) => ipcRenderer.invoke('configuration:pair', action, revision, code),

@@ -1,0 +1,369 @@
+"""MORAI Voice 3.0. UTF-8 line protocol over inherited anonymous pipes."""
+import argparse
+import base64
+import binascii
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
+import json
+import os
+import wave
+from pathlib import Path
+import sys
+import time
+
+HOME = Path(__file__).resolve().parent
+sys.path.insert(0, str(HOME))
+# Packaged desktop uses a read-only code directory alongside a separate
+# installation of audio18, native19, notation20 and their data.
+asr_modules = os.environ.pop('MORAI_VOICE3_ASR', '')
+if asr_modules and not (HOME/'asr').is_dir():
+    sys.path.append(str(Path(asr_modules).resolve(strict=True)))
+os.environ.setdefault('OPENBLAS_NUM_THREADS','1')
+from model import Decoder
+from editor import Editor, needs_editor, protected
+from evidence import verify, needs_recheck, model_phrase
+from review import token as audio_key, inspect_audio
+import hashlib
+from notation import read_terms
+from speech import Audio, Turn, MAX_BYTES
+
+VERSION = '3.0'
+
+
+def options(p):
+    mode = p.get('mode','auto')
+    if mode not in ('auto','edit','exact'):
+        raise ValueError('未知整理模式')
+    brand = p.get('brand',True)
+    if type(brand) is not bool:
+        raise ValueError('词典开关不正确')
+    return dict(terms=read_terms(p.get('terms',[])),mode=mode,brand=brand)
+
+
+def write(data):
+    line=json.dumps(data,ensure_ascii=False,allow_nan=False,separators=(',',':'))
+    sys.stdout.buffer.write(line.encode('utf8')+b'\n')
+    sys.stdout.buffer.flush()
+
+
+class Voice:
+    def __init__(self, root, send=write):
+        self.root=Path(root).resolve(strict=True)
+        self.send=send
+        self.audio=self.llm=self.turn=None
+        self.editor=Editor(None)
+        self.token=0
+        self.seq=0
+        self.opts={}
+        self.speculator=ThreadPoolExecutor(max_workers=1)
+        self.warming=None
+        self.output_lock=Lock()
+        self.cached=None
+        self.active=None
+        self.last=None
+        self.audit=None
+        self.reedit=False
+        self.excerpts=False
+
+    def emit(self, event, **values):
+        # The editor can finish loading while a turn is producing partials.
+        # Never interleave bytes on stdout or attach readiness to that turn.
+        with self.output_lock:
+            self.send(dict(id=0 if event in ('loading','ready') else self.token,
+                           event=event,**values))
+
+    def start(self, *, text_only=False, no_edit=False, stream_early=False):
+        start=time.perf_counter()
+        def launch():
+            if no_edit:
+                return
+            decoder=None
+            try:
+                decoder=Decoder(self.root).start()
+                editor=Editor(decoder)
+                editor.warm()
+                self.editor=editor
+                self.llm=decoder
+            except Exception:
+                if decoder:
+                    decoder.close()
+                self.llm=None
+                self.editor=Editor(None)
+        job=self.speculator.submit(launch)
+        if not text_only:
+            self.audio=Audio(self.root)
+            self.emit('loading',asr=self.audio.rec.backend,version=VERSION,
+                      streaming=stream_early,vad=bool(self.audio.vad),
+                      ms=round((time.perf_counter()-start)*1000))
+
+        def ready():
+            job.result()
+            self.emit('ready',version=VERSION,asr=self.audio.rec.backend if self.audio else '',
+                      llm=self.llm is not None,vad=bool(self.audio and self.audio.vad),
+                      ms=round((time.perf_counter()-start)*1000))
+
+        if stream_early and not text_only:
+            # Join the same single-worker queue *after* launch. The pipe can
+            # process audio now, but final editing must await the real outcome.
+            self.warming=self.speculator.submit(ready)
+        else:
+            ready()
+
+    def clear(self):
+        if self.cached is not None:
+            self.cached[1].cancel()
+            self.cached=None
+        if self.active is not None and self.active.done():
+            self.active=None
+        if self.turn is not None:
+            self.turn.clear()
+        self.turn=None
+        self.audit=None
+        self.reedit=False
+        self.excerpts=False
+        self.seq=0
+        self.opts={}
+
+    def close(self):
+        try:
+            self.clear()
+            self.speculator.shutdown(wait=True,cancel_futures=True)
+            if self.audio:
+                self.audio.close()
+        finally:
+            if self.llm:
+                self.llm.close()
+
+    def speculate(self):
+        turn=self.turn
+        if (not turn.auto or not turn.vad or not self.llm or self.opts['mode']=='exact'
+                or turn.vad.idle<.70 or turn.vad.idle>1.2
+                or self.active and not self.active.done()):
+            return
+        preview='\n'.join(turn.parts+[turn.tail])
+        if self.opts['mode']=='auto' and not needs_editor(preview):
+            return
+        if len(preview)>750 or protected(preview) or needs_recheck(preview):
+            return
+        try:
+            text=turn.snapshot()
+        except (OSError,RuntimeError,ValueError):
+            return
+        if text and (not self.cached or text!=self.cached[0]):
+            self.active=self.speculator.submit(self.editor.write,text,speech=True,**self.opts)
+            self.cached=(text,self.active)
+            self.active.add_done_callback(self._drop_finished)
+
+    def _drop_finished(self, job):
+        if self.active is job:
+            self.active=None
+
+    def _finish(self, source, audio, before, original=None, acoustic="", unsure=False, **meta):
+        draft=source if original is None else original
+        asr_ms=round((time.perf_counter()-before)*1000)
+        self.emit('writing',draft=draft,asrMs=asr_ms)
+        if self.warming is not None and self.opts['mode']!='exact':
+            self.warming.result()
+        if unsure:
+            result=dict(text=draft,editMs=0,mode='review',model={},reason=acoustic+'，保留初稿')
+        elif audio and self.cached and self.cached[0]==source:
+            result=dict(self.cached[1].result())
+            meta.update(prefetched=True,computeMs=result['editMs'])
+            result['editMs']=max(0,round((time.perf_counter()-before)*1000)-asr_ms)
+        else:
+            result=self.editor.write(source,speech=audio,**self.opts)
+        if acoustic:
+            meta.update(acoustic=acoustic)
+        self.emit('done',draft=draft,asrMs=asr_ms,
+                  totalMs=round((time.perf_counter()-before)*1000),**result,**meta)
+
+    def handle(self, obj):
+        if not isinstance(obj,dict) or type(obj.get('id')) is not int or not 0<obj['id']<=2147483647:
+            raise ValueError('请求编号错误')
+        cmd=obj.get('op')
+        if cmd in ('begin','wav','text'):
+            if self.turn is not None:
+                raise ValueError('请先结束当前录音')
+            self.token=obj['id']
+            self.opts=options(obj)
+            if obj.get('audit') is True:
+                self.audit=obj.get('draft')
+                self.reedit=obj.get('reedit') is True
+                self.excerpts=cmd=='wav' and obj.get('excerpts') is True
+                if (cmd=='text' or not self.last or not isinstance(self.audit,str)
+                        or hashlib.sha256(self.audit.encode('utf8')).digest()!=self.last[1]):
+                    raise ValueError('只能复核本次录音对应的初稿')
+            elif cmd!='text':
+                self.last=None
+            if cmd=='text':
+                text=obj.get('text')
+                if not isinstance(text,str) or not text.strip() or len(text)>20000:
+                    raise ValueError('请提供 1 至 20000 字的有效初稿')
+                self._finish(text,False,time.perf_counter())
+                self.clear()
+                return
+            if not self.audio:
+                raise ValueError('当前会话只支持文字')
+            auto=obj.get('auto',True)
+            if type(auto) is not bool:
+                raise ValueError('请检查自动停录设置')
+            silence=obj.get('silenceMs',2300)
+            if type(silence) is not int or silence not in (1200,2300,3500):
+                raise ValueError('停顿时间设置无效')
+            self.turn=Turn(self.audio,self.emit,auto,silence)
+            if cmd=='begin':
+                self.emit('begun')
+                return
+            path=obj.get('path')
+            if (not isinstance(path,str) or len(path)>2000 or not Path(path).is_absolute()
+                    or path.startswith(('//','\\\\')) or not path.lower().endswith('.wav')):
+                raise ValueError('请选择本机 WAV 文件')
+            self.complete(Path(path))
+            return
+        if not self.turn or obj['id']!=self.token:
+            raise ValueError('录音编号不匹配')
+        if cmd=='abort':
+            self.clear()
+            self.emit('aborted')
+            return
+        seq=obj.get('seq')
+        if type(seq) is not int or seq!=self.seq:
+            raise ValueError('采集块顺序不完整，已停止本次整理')
+        if cmd=='pcm':
+            data=obj.get('data')
+            if not isinstance(data,str) or not 0<len(data)<=90000:
+                raise ValueError('采集块大小不正确')
+            raw=base64.b64decode(data,validate=True)
+            if len(raw)>64000:
+                raise ValueError('每次最多接收两秒单声道音频')
+            self.turn.push(raw,preview=self.audit is None)
+            if self.audit is None:
+                self.speculate()
+            self.seq+=1
+        elif cmd=='finish':
+            if obj.get('bytes')!=len(self.turn.buf):
+                raise ValueError('音频长度不一致，请重试')
+            self.complete()
+        else:
+            raise ValueError('未知操作')
+
+    def complete(self, path=None):
+        before=time.perf_counter()
+        try:
+            if self.audit is not None:
+                if path is not None:
+                    from speech import read_pcm
+                    self.turn.buf.extend(read_pcm(path))
+                if audio_key(self.turn.buf)!=self.last[0]:
+                    raise ValueError('录音内容已变化，请重新导入')
+                if not self.reedit:
+                    items=inspect_audio(self.audio.rec,self.turn.buf,self.audit,self.last[2],self.emit)
+                    if self.excerpts:
+                        # One bounded pipe message per different audio span.
+                        # Playback uses the exact stream checked above. Never
+                        # accept arbitrary offsets or export to a temporary file.
+                        spans=sorted({(it['lo'],it['hi']) for it in items})
+                        for lo,hi in spans:
+                            if not 0<=lo<hi<=len(self.turn.buf)//32 or hi-lo>19000:
+                                raise ValueError('复听片段的范围无效')
+                            pcm=self.turn.buf[32*lo:32*hi]
+                            self.emit('excerpt',lo=lo,hi=hi,pcm=base64.b64encode(pcm).decode('ascii'))
+                    self.emit('reviewed',items=items,ms=round((time.perf_counter()-before)*1000))
+                    return
+                # Reuse exactly the first ASR pass. Re-run the original audio
+                # checks with the user's current terms and formatting options.
+                source=self.audit
+                self.turn.parts=source.split('\n')
+                self.turn.spans=list(self.last[2])
+                self.turn.splits=[[lo//32,hi//32] for lo,hi in self.turn.spans]
+            else:
+                source=self.turn.finish(path)
+                self.last=(audio_key(self.turn.buf),hashlib.sha256(source.encode('utf8')).digest(),
+                           tuple(self.turn.spans))
+            meta=dict(audioMs=len(self.turn.buf)//32,parts=self.turn.splits,
+                      previews=self.turn.preview_calls)
+            original=source
+            checkable=not protected(source)
+            if not checkable and self.opts['brand']:
+                clean_name=model_phrase(source)
+                checkable=bool(clean_name and not protected(clean_name))
+            if self.opts['mode']!='exact' and checkable and needs_recheck(source):
+                source,note,unsure=verify(self.turn,source,self.opts['terms'],self.opts['brand'])
+                meta.update(acoustic=note,unsure=unsure)
+            self.turn.clear()
+            self._finish(source,True,before,original=original,**meta)
+        finally:
+            self.clear()
+
+    def serve(self):
+        while True:
+            line=sys.stdin.buffer.readline(262145)
+            if not line:
+                return
+            if len(line)>262144 or not line.endswith(b'\n'):
+                self.emit('error',message='请求过长，工作进程将重新加载')
+                return
+            try:
+                msg=json.loads(line)
+                if msg=={'op':'quit'}:
+                    return
+                self.handle(msg)
+                del msg
+            except (ValueError,TypeError,OSError,RuntimeError,IndexError,KeyError,binascii.Error,wave.Error,EOFError) as e:
+                self.clear()
+                detail=str(e)
+                message=detail if isinstance(e,ValueError) and detail[:1] and '\u4e00'<=detail[0]<='\u9fff' else (
+                    '请检查本地音频、采集顺序和显卡。支持 0.3 至 300 秒、单声道或双声道的 WAV。')
+                self.emit('error',message=message)
+
+
+def main():
+    ap=argparse.ArgumentParser(description='MORAI Voice 3.0 · 本地语音成稿')
+    ap.add_argument('--root',type=Path,default=HOME.parent)
+    group=ap.add_mutually_exclusive_group(required=True)
+    group.add_argument('--worker',action='store_true')
+    group.add_argument('--wav',type=Path)
+    group.add_argument('--text',action='store_true',help='从标准输入读取 UTF-8 文本')
+    ap.add_argument('--mode',choices=['auto','edit','exact'],default='auto')
+    ap.add_argument('--terms',default='')
+    ap.add_argument('--json',action='store_true')
+    ap.add_argument('--no-brand',action='store_true')
+    args=ap.parse_args()
+    def output(item):
+        if args.worker:
+            write(item)
+        elif item['event']=='done' and not args.json and item.get('reason'):
+            print(item['reason'],file=sys.stderr)
+            sys.stdout.buffer.write(item['text'].encode('utf8')+b'\n')
+        elif item['event']=='done':
+            if args.json:
+                write(item)
+            else:
+                sys.stdout.buffer.write(item['text'].encode('utf8')+b'\n')
+    v=Voice(args.root,output)
+    try:
+        v.start(text_only=args.text,no_edit=args.mode=='exact',stream_early=args.worker)
+        if args.worker:
+            v.serve()
+        else:
+            cmd=dict(id=1,mode=args.mode,terms=args.terms,brand=not args.no_brand)
+            if args.text:
+                cmd.update(op='text',text=sys.stdin.buffer.read(100000).decode('utf-8-sig').strip())
+            else:
+                cmd.update(op='wav',path=str(args.wav.absolute()))
+            v.handle(cmd)
+    except (BrokenPipeError,KeyboardInterrupt):
+        return 1
+    except Exception:
+        if args.worker:
+            v.emit('fatal',message='加载失败，请核查本机模型目录、运行库与显存')
+        else:
+            print('无法处理输入，请检查模型路径、输入格式及显存。',file=sys.stderr)
+        return 2
+    finally:
+        v.close()
+    return 0
+
+
+if __name__=='__main__':
+    raise SystemExit(main())

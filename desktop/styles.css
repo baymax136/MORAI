@@ -1060,6 +1060,38 @@ html.is-maximized .settings-dialog::backdrop {
   display: none;
 }
 
+#voice-open[data-kind="ready"] svg { color: var(--emerald); }
+#voice-open[data-kind="live"], #voice-health[data-kind="live"] { background: var(--accent-soft); color: #a9c7ff; }
+#voice-open[data-kind="error"], #voice-health[data-kind="error"] { color: var(--amber); background: var(--amber-bg); }
+.voice-heading, .voice-bottom { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+#voice-health {
+  display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px;
+  background: var(--surface-2); border-radius: 20px; color: var(--muted); font-size: 12px; white-space: nowrap;
+}
+#voice-health::before { content: ""; width: 6px; height: 6px; background: currentColor; border-radius: 50%; }
+#voice-health[data-kind="ready"] { color: var(--emerald); background: var(--emerald-bg); }
+.voice-options { margin: 16px 0; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2); }
+.voice-options label, .voice-resident { display: flex; gap: 10px; cursor: pointer; font-size: 13px; color: var(--text-soft); }
+.voice-options label { align-items: flex-start; padding: 13px 16px; }
+.voice-options label + label { border-top: 1px solid var(--line); }
+.voice-options input, .voice-resident input { width: 15px; height: 15px; margin: 2px 0 0; accent-color: var(--accent); flex: none; }
+.voice-options strong { font-weight: 600; color: var(--text); }
+.voice-options small, .voice-resident span, #voice-result { font-size: 12px; color: var(--muted); line-height: 1.65; }
+.voice-options small { display: block; margin-top: 3px; }
+.voice-fields { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 13px 18px; }
+.voice-fields label { color: var(--text-soft); font-size: 12.5px; display: grid; gap: 7px; min-width: 0; }
+.voice-fields select { max-width: 100%; min-width: 0; width: 100%; text-overflow: ellipsis; }
+.voice-resident { align-items: center; margin-top: 18px; }
+.voice-resident input { margin-top: 0; }
+.voice-bottom { margin-top: 18px; padding-top: 15px; border-top: 1px solid var(--line); }
+#voice-result { margin: 0; }
+#voice-result[data-kind="error"] { color: var(--amber); }
+#voice-result[data-kind="ok"] { color: var(--emerald); }
+@media (max-width: 800px) {
+  .settings-tab { padding: 0 9px; }
+  #voice-open { font-size: 12px; padding: 0 8px; }
+}
+
 .settings-pane h3 {
   font-size: 15px;
   font-weight: 650;
@@ -1400,4 +1432,28 @@ html.is-maximized .settings-dialog::backdrop {
     animation: none !important;
     transition: none !important;
   }
+}
+
+.settings-tabs { flex-wrap: wrap; }
+.settings-tab { min-height: 35px; height: auto; }
+.settings-body :is(select, button:not(.win-btn)) { min-height: 36px; }
+.settings-body .voice-heading h3 { margin: 0; }
+#host-profile-tiers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+#host-profile-tiers:empty { display: none; }
+#host-profile-tiers button { display: grid; align-content: start; gap: 5px; white-space: normal; padding: 13px 14px; height: auto; line-height: 1.5; text-align: left; border-radius: 12px; border: 1px solid var(--line-strong); color: var(--text); background: var(--surface-2); }
+#host-profile-tiers button:hover { border-color: var(--accent); }
+#host-profile-tiers button[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); }
+#host-profile-tiers small { color: var(--text-soft); font-size: 12px; }
+#host-profile-hint { margin-block: 10px 14px; line-height: 1.55; }
+#host-profile-current { text-align: right; }
+.host-profile-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+#voice-global { margin-top: 22px; padding-top: 20px; border-top: 1px solid var(--line); }
+#voice-global .voice-resident { min-height: 38px; }
+@media (max-width: 660px) {
+  #host-profile-tiers { grid-template-columns: 1fr; }
+  #host-profile-tiers button { grid-template-columns: auto 1fr; gap: 14px; align-items: center; }
+  .voice-fields { grid-template-columns: 1fr; }
+  .voice-heading, .voice-bottom { flex-wrap: wrap; gap: 6px; }
+  .settings-body { padding: 15px 16px; }
+  .settings-tab { padding-inline: 9px; }
 }

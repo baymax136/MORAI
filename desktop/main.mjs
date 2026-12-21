@@ -5,7 +5,8 @@ import { mkdir, mkdtemp, readFile, rmdir, writeFile } from 'node:fs/promises';
 import { checkRelease, downloadRelease, newer, targetFor } from './updates.mjs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createVoiceInput } from './voice-input.mjs';
 import { promisify } from 'node:util';
 import { defaultLauncherMode, launcherModes, launcherScript, parseLauncherLine } from './launcher-utils.mjs';
 import { closeActionForDialog, validCloseAction } from './close-action.mjs';
@@ -48,6 +49,15 @@ let publishTimer;
 let lastCdpProbeAt = 0;
 let probing = false;
 let quitting = false;
+const voiceInput = createVoiceInput({
+  directory: dirname(settingsPath),
+  publish(value) {
+    const previous = state.voiceInput;
+    state.voiceInput = value;
+    if (tray && (previous?.shortcut !== value.shortcut || previous?.registered !== value.registered)) setTrayMenu();
+    publish();
+  }
+});
 const accessAbort = new AbortController();
 const checkMacAccess = process.platform === 'darwin' && createMacAccessCheck(id => app.getPath(id), { signal: accessAbort.signal });
 let accessCheckedAt = 0;
@@ -296,7 +306,7 @@ async function startServer(mode) {
 
   const child = spawn(process.execPath, [join(workspace, 'scripts', script)], {
     cwd: workspace,
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', MORAI_DESKTOP_LAUNCHER: '1',
+    env: { ...process.env, ...voiceInput.env(), ELECTRON_RUN_AS_NODE: '1', MORAI_DESKTOP_LAUNCHER: '1',
       MORAI_LAUNCHER_SETTINGS_FILE: settingsPath, MORAI_ENABLED_ENGINES: state.engines.join(',') },
     windowsHide: true,
     detached: process.platform !== 'win32',
@@ -553,13 +563,28 @@ function createTray() {
   }
   tray = new Tray(trayIcon);
   tray.setToolTip('MORAI - 后台运行');
+  setTrayMenu();
+  tray.on('click', () => createWindow());
+}
+
+function setTrayMenu() {
+  const input = state.voiceInput;
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '显示 MORAI', click: () => createWindow() },
+    ...(input ? [{
+      label: input.registered ? '语音输入设置    ' + input.shortcut : '语音输入设置',
+      click() {
+        createWindow();
+        const contents = mainWindow.webContents;
+        const show = () => contents.send('voice-input:settings');
+        if (contents.isLoadingMainFrame()) contents.once('did-finish-load', show);
+        else show();
+      }
+    }] : []),
     { label: '检查更新', click: () => { createWindow(); void checkUpdates(true); } },
     { type: 'separator' },
     { label: '退出 MORAI', click: () => app.quit() }
   ]));
-  tray.on('click', () => createWindow());
 }
 
 const singleInstance = app.requestSingleInstanceLock();
@@ -575,7 +600,7 @@ else {
     accessAbort.abort();
     stopCdpPolling();
     if (publishTimer) { clearTimeout(publishTimer); publishTimer = undefined; }
-    void stopServer().finally(() => {
+    void Promise.allSettled([stopServer(), voiceInput.close()]).finally(() => {
       tray?.destroy();
       app.exit(0);
     });
@@ -603,6 +628,24 @@ else {
     });
     ipcMain.handle('window:is-maximized', () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isMaximized()));
     ipcMain.handle('state:get', () => ({ ...state, closeAction }));
+    const trustedSettings = event => mainWindow && !mainWindow.isDestroyed() &&
+      event.sender === mainWindow.webContents && event.senderFrame === mainWindow.webContents.mainFrame &&
+      event.senderFrame.url === pathToFileURL(join(workspace, 'desktop', 'index.html')).href;
+    ipcMain.handle('speech:plans', event => {
+      if (!trustedSettings(event)) throw new Error('仅桌面设置窗口可查看语音方案。');
+      return configuration.speechPlans();
+    });
+    ipcMain.handle('speech:apply', (event, id, revision) => {
+      if (!trustedSettings(event)) throw new Error('仅桌面设置窗口可修改语音方案。');
+      return configuration.applySpeechPlan(id, revision);
+    });
+    ipcMain.handle('voice-input:save', (event, config) => {
+      if (!trustedSettings(event)) throw new Error('仅桌面设置窗口可修改语音输入。');
+      return voiceInput.save(config);
+    });
+    ipcMain.handle('voice-input:refresh', event => {
+      if (trustedSettings(event)) voiceInput.refresh();
+    });
     if (checkMacAccess) {
       ipcMain.handle('mac-access:check', () => refreshMacAccess());
       ipcMain.handle('mac-access:settings', (_event, section) => shell.openExternal(macSettingsUrl(section)));
@@ -644,7 +687,18 @@ else {
       return res;
     });
     ipcMain.handle('pairing:origin', (_event, origin) => selectQrEndpoint(origin));
-    ipcMain.handle('link:open', async (_event, kind) => {
+    ipcMain.handle('link:open', async (event, kind) => {
+      if (['speech', 'tts'].includes(kind)) {
+        if (!trustedSettings(event) || !state.managementUrl) throw new Error('请先启动 MORAI 服务。');
+        const url = new URL(state.managementUrl);
+        const fragment = new URLSearchParams(url.hash.slice(1));
+        if (!['http:', 'https:'].includes(url.protocol) || url.pathname !== '/settings' || !fragment.get('manage'))
+          throw new Error('语音设置链接不可用，请重启服务。');
+        fragment.set('section', 'config-' + kind);
+        url.hash = fragment.toString();
+        await shell.openExternal(url.href);
+        return;
+      }
       if (kind === 'relay-portal') {
         await shell.openExternal(relayPortalUrl);
         return;
@@ -654,6 +708,7 @@ else {
       if (url && ['http:', 'https:'].includes(url.protocol)) await shell.openExternal(url.href);
     });
     Menu.setApplicationMenu(null);
+    await voiceInput.start().catch(() => appendLog('语音输入启动失败，请检查本地 Voice 3.0 组件。'));
     createTray();
     createWindow();
     void refreshCdp(true);

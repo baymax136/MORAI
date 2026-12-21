@@ -62,7 +62,9 @@ def valid_short(editor,text,prior,value):
 def check(editor,text,prior,result):
     value,stats=result
     if value==text:return result
-    import literalspan19
+    import literalspan19,nounedge19,farjoin19
+    if farjoin19.protect(text,prior,value,editor):return text,dict(keepAnchor=1)
+    if nounedge19.prevent(text,prior,value,editor):return text,dict(keepIdentity=1)
     protection=literalspan19.reason(text,prior,value)
     if protection:return text,{protection:1}
     if EXACT.search(text):return text,dict(verbatim=1)

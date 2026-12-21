@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {arbitrateSpeech,contextReason} from '../public/speech-arbitration.js';
 import {finishPhoneText} from '../public/phone-speech.js';
 import {adjacentRepair} from '../public/speech-consensus.js';
-import {diagnosticRecord,diagnosticText} from '../public/speech-diagnostics.js';
+import {diagnosticRecord,diagnosticText} from '../lib/speech-diagnostics.mjs';
 import {replaySpeechSample} from '../lib/speech-regression.mjs';
 import {createContextReview,contextSource} from '../lib/speech-context.mjs';
 import {phoneVerification} from '../lib/speech-phone.mjs';

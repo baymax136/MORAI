@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
+import { portableHistory, readConversation } from '../lib/portable-history.mjs';
 import { createProviderRegistry } from '../lib/providers/registry.mjs';
 import { createKimiAcpClient } from '../lib/providers/kimi/acp-client.mjs';
 import { createKimiIndexStore } from '../lib/providers/kimi/index-store.mjs';
@@ -296,6 +297,91 @@ test('Kimi index store, transcript store, and references parse shared ~/.kimi-co
   } finally {
     rmSync(fixture.root, { recursive: true, force: true });
   }
+});
+
+function kimiCopyFixture(t, rows, acpClient = {}) {
+  const fixture = makeTempKimiHome();
+  t.after(() => rmSync(fixture.root, { recursive: true, force: true }));
+  const wire = join(fixture.sessionDir, 'agents', 'main', 'wire.jsonl');
+  writeFileSync(wire, rows.map(row => JSON.stringify(row)).join('\n') + '\n');
+  const provider = createKimiProvider({ home: fixture.root, acpClient: { close() {}, ...acpClient } });
+  t.after(() => provider.close());
+  const read = onPage => provider.withHistorySession(session =>
+    readConversation(provider, fixture.sessionId, undefined, { session, onPage }));
+  return { ...fixture, provider, read, wire };
+}
+
+test('Kimi 工作区复制一次读取 157 轮历史和 531 条命令，保留重复轮次、长消息及命令输出', async t => {
+  const rows = [];
+  const event = event => rows.push({ type: 'context.append_loop_event', event });
+  const longText = '长回复'.repeat(15000);
+  const longOutput = '省略前缀' + 'a'.repeat(128_000);
+  for (let n = 0; n < 157; n++) {
+    rows.push({ type: 'turn.prompt', turnId: n === 65 ? 't63' : 't' + n, input: '问题 ' + n });
+    if (n === 0) {
+      event({ type: 'content.part', part: { type: 'text', text: longText } });
+      for (let i = 0; i < 531; i++) {
+        const toolCallId = 'cmd-' + i;
+        event({ type: 'tool.call', toolCallId, name: 'Bash', args: { command: 'test ' + i } });
+        event({ type: 'tool.result', toolCallId, result: { output: i ? '输出 ' + i : longOutput } });
+      }
+    }
+    rows.push({ type: 'turn.ended', reason: 'completed' });
+  }
+  const { read, provider, sessionId } = kimiCopyFixture(t, rows);
+  const detail = t.mock.method(provider, 'readCommandDetail', async () => null);
+  const page = t.mock.method(provider, 'readHistoryPage');
+  const item = t.mock.method(provider, 'readItemPage');
+  const progress = [];
+  const full = await read(p => progress.push(p.turns));
+  assert.equal(page.mock.callCount(), 0);
+  assert.equal(detail.mock.callCount(), 0);
+  assert.equal(item.mock.callCount(), 0);
+  assert.equal(progress.at(-1), 157);
+  const history = portableHistory(full);
+  assert.equal(history.turns.length, 157);
+  assert.equal(history.items.find(it => it.kind === 'agentMessage').text, longText);
+  assert.equal(history.items.filter(it => it.kind === 'event').length, 531);
+  assert.match(history.items.filter(it => it.kind === 'event').at(-1).text, /输出 530/);
+  assert.equal(full.items.find(it => it.id === 'tool-cmd-0').output, longOutput.slice(-128_000));
+  const users = history.items.filter(it => it.kind === 'userMessage');
+  assert.equal(users.length, 157);
+  for (const i of [63, 65]) assert.equal(users[i].turnId, history.turns[i].id);
+  const original = await provider.readHistoryPage(sessionId, '1');
+  assert.equal(original.items.find(it => it.kind === 'agentMessage').text.length, 32_000);
+  assert.equal(original.items.find(it => it.id === 'tool-cmd-0').hasDetail, true);
+  assert.equal(original.items.find(it => it.id === 'tool-cmd-0').output, undefined);
+});
+
+test('Kimi 仅在副本中标明旧轮次缺失的工具结果，保留活动会话和待审批的保护', async t => {
+  const rows = [
+    { type: 'turn.prompt', turnId: 'old', input: '旧任务' },
+    ...['Bash', 'AskUserQuestion'].map(name => ({ type: 'context.append_loop_event',
+      event: { type: 'tool.call', name, toolCallId: name, args: { command: 'test' } } })),
+    { type: 'turn.prompt', turnId: 'next', input: '下一轮' },
+    { type: 'turn.ended', reason: 'completed' }
+  ];
+  let state = {};
+  const { provider, sessionId, read } = kimiCopyFixture(t, rows, { getSessionState: () => state });
+  const copy = portableHistory(await read());
+  assert.equal(copy.items.filter(it => it.text.includes('历史操作未记录结果')).length, 2);
+  const page = await provider.readHistoryPage(sessionId);
+  assert.equal(page.items.filter(it => it.status === 'inProgress').length, 2);
+  assert.throws(() => portableHistory(page), /尚未确认/);
+  for (const pending of [{ active: true }, { approvals: [{ id: 'approval' }] }, { questions: [{}] }]) {
+    state = pending;
+    await assert.rejects(read(), /运行中的会话和待处理审批/);
+  }
+});
+
+test('Kimi 没有后续已结束轮次时仍阻止导出未完成的工具调用', async t => {
+  const { read } = kimiCopyFixture(t, [
+    { type: 'turn.prompt', turnId: 't1', input: '测试' },
+    { type: 'context.append_loop_event', event: { type: 'tool.call', toolCallId: 'open', name: 'Bash' } },
+    { type: 'turn.ended', reason: 'completed' }
+  ]);
+  const full = await read();
+  assert.throws(() => portableHistory(full), /尚未确认/);
 });
 
 test('Kimi ACP client handles initialize, resume, prompt, permission approval, settings, slash commands, and new session', async () => {

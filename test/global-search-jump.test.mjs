@@ -288,7 +288,9 @@ test('常用设置支持选择、排序和恢复默认，临时展开不改变�
   await page.locator('#quick-show-all').tap();
   await page.locator('#settings-open-full').tap();
   const more = page.locator('.config-sections > #config-more-quick.config-panel');
-  await more.locator('#quick-auto-speak').waitFor();
+  await more.waitFor();
+  assert.equal(await more.locator('#quick-auto-speak').count(), 0);
+  assert.equal(await page.locator('#config-voice #config-auto-speak').count(), 1);
   await page.locator('#config-nav-toggle').tap();
   await page.locator('#config-nav-more-quick').tap();
   assert.equal(new URL(page.url()).hash, '#config-more-quick');
@@ -334,7 +336,9 @@ test('常用设置支持选择、排序和恢复默认，临时展开不改变�
   await page.locator('#config-nav-toggle').tap();
   await page.locator('#config-nav-more-quick').tap();
   await page.reload();
-  await more.locator('#quick-voice-focus').waitFor();
+  await more.waitFor();
+  assert.equal(await more.locator('#quick-voice-focus').count(), 0);
+  assert.equal(await page.locator('#config-voice #config-voice-focus').count(), 1);
   await page.waitForFunction(() => {
     const top = document.getElementById('config-more-quick').getBoundingClientRect().top;
     return top >= 0 && top < 100 && document.getElementById('config-nav-current').textContent === '更多常用设置';
@@ -343,12 +347,19 @@ test('常用设置支持选择、排序和恢复默认，临时展开不改变�
   assert.equal(await more.locator('#quick-auto-speak').count(), 0);
   await more.locator('#quick-translate-enabled').uncheck();
   assert.equal(await page.locator('#config-translate-enabled').isChecked(), false);
+  const settingsSection = async hash => {
+    await page.locator('#config-nav-toggle').tap();
+    await page.locator('#config-nav a[href="#' + hash + '"]').tap();
+  };
+  await settingsSection('config-translation');
   await page.locator('#config-translate-enabled').check();
+  await settingsSection('config-more-quick');
   await more.locator('#quick-translate-display-row').waitFor();
   assert.equal(await more.locator('#quick-translate-enabled').isChecked(), true);
   await more.locator('[data-lock-for="translate-enabled"]').tap();
   assert.equal(await page.locator('#config-translate-enabled').isDisabled(), true);
   assert.equal(await page.locator('#config-translate-display').isDisabled(), true);
+  await settingsSection('config-translation');
   await page.locator('#config-translation [data-lock-for="translate-enabled"]').tap();
   assert.equal(await more.locator('#quick-translate-enabled').isEnabled(), true);
   assert.deepEqual(errors, []);
@@ -1919,7 +1930,7 @@ async function mockPhoneOnSidebar(page) {
   });
 }
 
-test('安卓语音统计入口固定可见，重载保留最近记录和空结果，可复制与清空', { skip: !chrome }, async t => {
+test('安卓与网页不再展示语音测试或统计，听写和端口候选仍可用', { skip: !chrome }, async t => {
   const { page, errors } = await openSidebarFixture(t, {
     setup: mockPhoneOnSidebar, threads: [{ id: 'one', title: '一' }],
     onStream(id, publish) {
@@ -1928,12 +1939,9 @@ test('安卓语音统计入口固定可见，重载保留最近记录和空结�
   });
   await page.waitForURL(/thread=one/);
   await page.setViewportSize({ width: 360, height: 740 });
-  const menu = page.locator('#settings-trigger'), stats = page.locator('#settings-speech-stats');
-  const mic = page.locator('#voice'), panel = page.locator('.speech-stats');
-  await menu.click();
-  await stats.click();
-  await panel.getByText(/暂无语音记录/).waitFor();
-  await page.click('#sheet-close');
+  const mic = page.locator('#voice');
+  const removed = '#settings-speech-stats, #config-speech-stats, #speech-timing, #phone-speech-sample, .speech-stats';
+  assert.equal(await page.locator(removed).count(), 0);
   await mic.click();
   await page.waitForFunction(() => !!window.say);
   await page.evaluate(() => window.say(1, '这句话不能复制，端口设置为 180080。'));
@@ -1945,26 +1953,11 @@ test('安卓语音统计入口固定可见，重载保留最近记录和空结�
   await mic.click();
   await page.locator('#voice[data-voice-state="recording"]').waitFor();
   await mic.click();
-  await page.waitForFunction(() => document.getElementById('speech-timing').textContent.includes('未听清'));
+  await page.waitForFunction(() => window.stops.length === 2);
+  assert.equal(await page.evaluate(() => localStorage.getItem('morai.speech.diagnostics.v1')), null);
   await page.reload();
-  await menu.click();
-  await stats.click();
-  const select = panel.getByRole('combobox');
-  await select.waitFor();
-  assert.equal(await select.locator('option').count(), 2);
-  assert.match(await select.locator('option').first().textContent(), /未听清/);
-  await select.selectOption('1');
-  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
-    value: { writeText: async text => { window.copiedStats = text; } }
-  }));
-  await panel.getByText('复制诊断信息').click();
-  const report = await page.evaluate(() => window.copiedStats);
-  assert.match(report, /已完成.*[\s\S]*X-ASR 160 ms[\s\S]*启动到首字[\s\S]*端口号超出范围/);
-  assert.doesNotMatch(report, /这句话|180080/);
-  assert.equal(await page.locator('#sheet').evaluate(s => s.scrollWidth <= s.clientWidth), true);
-  page.once('dialog', dialog => dialog.accept());
-  await panel.getByText('清空记录').click();
-  await panel.getByText(/暂无语音记录/).waitFor();
+  await page.locator('#voice:enabled').waitFor();
+  assert.equal(await page.locator(removed).count(), 0);
   assert.deepEqual(errors, []);
 });
 
@@ -2024,7 +2017,7 @@ test('安卓页面重载按会话恢复听写文字，不自动开启录音或�
   await page.evaluate(() => window.say(1, '这是重载前的草稿。'));
   await page.reload();
   await page.waitForFunction(() => document.getElementById('input').value === '这是重载前的草稿。');
-  assert.match(await page.locator('#speech-timing').textContent(), /已中断/);
+  assert.equal(await page.evaluate(() => localStorage.getItem('morai.speech.diagnostics.v1')), null);
   assert.equal(await page.evaluate(() => window.say), undefined);
   assert.equal(await page.evaluate(() => sessionStorage.getItem('morai:phone-draft:v1')), null);
   await page.locator('#voice').click();

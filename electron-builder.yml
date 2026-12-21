@@ -3,6 +3,7 @@ productName: MORAI
 icon: build/icon.png
 asar: false
 npmRebuild: false
+afterPack: build/pack-voice.cjs
 directories:
   output: release
 files:

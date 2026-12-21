@@ -1,0 +1,43 @@
+MORAI-Polish 1.9
+2026 年 12 月
+
+本地工程与测试记录。保留 model/NOTICE.txt 内历代模型、词表和代码的来源及署名。请一并查看 model/LICENSE-Apache-2.0.txt、model/LICENSE-MIT.txt、model/pypinyin.LICENSE 和 model/jieba.LICENSE。
+
+本次在 1.8 基础上复用相同的词嵌入字节，无损重排与压缩推理图，加入语音对齐、重叠检测、补漏、跨句核验与改口判断模块。精度、文件清单、各模块的来源和选型记录见 budget19.json 与独立开发包的 training19.json。打包时没有附带用户录音、公开语料的音频文件、逐条真实录音转写、说吧工作进程、说吧 4B 权重或 Qwen 识别权重。
+
+训练和评估来源
+
+• AISHELL-4，Fu 等，Interspeech 2021。使用会议训练部分和独立评估材料。处理包括抽取独立话轮、重采样、对齐、构造干扰与缺口、学习口语边界。录音片段与原始标注没有随包分发。OpenSLR 列明 CC BY-SA 4.0。
+https://www.openslr.org/111/
+https://huggingface.co/datasets/AISHELL/AISHELL-4
+https://creativecommons.org/licenses/by-sa/4.0/
+
+• AISHELL-1，Bu 等，2017。使用朗读训练与独立评估材料，转换为单声道并计算声学监督特征。OpenSLR 列明 Apache License v2.0，数据说明同时提及学术使用。
+https://www.openslr.org/33/
+https://huggingface.co/datasets/AISHELL/AISHELL-1
+
+• FLEURS 中文，Conneau 等，2022，CC BY 4.0。ASCEND，Lovenia 等，2022，CC BY-SA 4.0。沿用此前声学样本、合成纠错对和保真基准。语料改编与署名声明见原始 NOTICE。
+https://huggingface.co/datasets/google/fleurs
+https://github.com/CAiRE/ASCEND
+https://creativecommons.org/licenses/by/4.0/
+https://creativecommons.org/licenses/by-sa/4.0/
+
+• WenetSpeech，Zhang 等，ICASSP 2022。会议、网络和开发语音用于效果与运行策略检查，未用于权重训练。分片版本和摘要由 sources19.py 记录。
+https://github.com/wenet-e2e/WenetSpeech
+
+• AliMeeting，Alibaba Group，OpenSLR 119，CC BY-SA 4.0。使用会议录音与话轮标注进行本机评估和开发检查，包括原始耳麦轨道。源数据集中的 Train_Ali_near 在本项目只用于评估和开发检查。没有用其录音或参考文本更新权重。
+https://www.openslr.org/119/
+https://creativecommons.org/licenses/by-sa/4.0/
+
+• 部分开发对照由 Windows 本地语音合成生成，在统计中与原声分列。新录音主结果不包含这些样本。开发集用于检查误改、选择运行规则和校准阈值。
+
+本地组件和离线工具
+
+Qwen3-ASR 1.7B 按用户已有的本机安装调用。用于本地推理的格式和实现可参阅 Qwen3-ASR、ggml 量化格式及 transcribe.cpp 项目。说吧仅用于本地等输入对照。各项目名称与标识归其各自所有者。本评测未获这些项目或商业产品背书。
+https://github.com/QwenLM/Qwen3-ASR
+https://github.com/ggml-org/llama.cpp
+https://github.com/henjicc/transcribe.cpp/tree/d26e83911a12888872a93607a3aa84363a13619c
+
+可选开发包 weights/rebuild-win311.zip 附带本机 Windows x64 CPython 3.11 离线重建所需的 ONNX 1.18.0、PyArrow 20.0.0 与 Safetensors 0.6.2 的库文件及许可材料。选取运行库和声明，省略测试资产、示例和构建文件。各自 LICENSE 和 NOTICE 位于对应的 dist-info 目录中。普通运行包无需这些开发库。
+
+本次只评估技术表现，不对训练数据、依赖、模型衍生物和第三方运行时的商业使用或再分发权利作出承诺。对外分发前应分别核查来源、授权与适用条件。

@@ -1,6 +1,7 @@
 import { liteCorrect } from './speech-lite.js';
+import { hostLabel, phonePreset } from './speech-strategy.js';
+import { buildTierButtons } from './voice-settings.js';
 import { openVoiceStream } from './voice-stream.js';
-import { installSpeechSample } from './speech-sample.js';
 import { conflictingPort, numberProbePlan, reviewNumbers } from './speech-numbers.js';
 import { adjacentRepair, consensusPhrases, resumedClause, spellingRestart } from './speech-consensus.js';
 import { arbitrateSpeech, needsHostContext, retrySeries } from './speech-arbitration.js';
@@ -20,8 +21,10 @@ export function choosePhoneModel(status, choice, mode) {
   return (choice === 'auto' ? preferred : [choice]).find(installed);
 }
 
-export function installPhoneSpeech({ android, preference, savePreference, getMachine, canStream, phoneStream = () => false, sampleSupported = () => false, cloudProvider = () => '', cancel, changed }) {
+export function installPhoneSpeech({ android, preference, savePreference, getMachine, canStream, phoneStream = () => false, cloudProvider = () => '', useVoice3 = () => false, readRoute, cancel, changed }) {
   if (!android?.listenLocal) return;
+  // Revoke the old recording opt-in independently of normal live review.
+  try { localStorage.removeItem('morai:phone-speech-test:auto:v1'); } catch { /* Storage unavailable. */ }
   const byId = id => document.getElementById('phone-speech' + (id ? '-' + id : ''));
   const mode = byId('mode'), model = byId('model'), list = byId('list'), progress = byId('progress');
   const remember = byId('remember');
@@ -38,7 +41,6 @@ export function installPhoneSpeech({ android, preference, savePreference, getMac
   }
   let rememberFor = '';
   function renderGrant() {
-    sample?.update();
     if (!remember) return;
     const id = identity(getMachine());
     const paired = mode.value === 'paired' && model.value !== 'morai-lite';
@@ -48,10 +50,8 @@ export function installPhoneSpeech({ android, preference, savePreference, getMac
   }
   if (remember) remember.onchange = () => {
     grantedHost = null;
-    sample?.update();
     rememberFor = remember.checked ? identity(getMachine()) : '';
     if (!remember.checked) {
-      sample?.revoke();
       try { localStorage.removeItem(grantKey); } catch { /* Storage is unavailable. */ }
       notice('已撤销本机保存的电脑复核授权。');
     } else notice('下次录音时确认授权后生效。');
@@ -69,16 +69,33 @@ export function installPhoneSpeech({ android, preference, savePreference, getMac
   if (filter) filter.checked = speaker?.checked && preference('phone-speaker-filter', 'false') === 'true';
   const legacy = preference('device-dictation') === 'true' ? 'system' : 'host';
   mode.value = preference('phone-speech-mode', legacy);
-  if (!mode.value) mode.value = 'host';
+  if (!mode.value || mode.value === 'server') mode.value = 'host';
   model.value = preference('phone-speech-model', 'auto');
   if (!model.value) model.value = 'auto';
   let status, grantedHost, polling, installing;
-  const sample=installSpeechSample({byId,identity:()=>identity(getMachine()),
-    available:()=>model.value!=='morai-lite' && mode.value==='paired' && status?.speechSample && status.livePcm &&
-      canStream() && phoneStream() && sampleSupported()});
   const notice = text => { byId('status').textContent = text; };
   const size = bytes => (bytes / 1e6).toFixed(bytes < 1e6 ? 1 : 0) + ' MB';
   const needsEngine = data => data?.engine && !data.engine.installed;
+  let selecting = false, changing = false;
+  const tiers = buildTierButtons(document.getElementById('phone-presets'), async id => {
+    if (selecting || changing) return;
+    const plan = phonePreset(id, status);
+    const old = model.value;
+    selecting = true;
+    try {
+      model.value = plan.model;
+      mode.value = plan.mode;
+      await mode.onchange();
+      if (mode.value === plan.mode) {
+        savePreference('phone-speech-model', plan.model);
+        if (plan.missing || needsEngine(status)) byId('packs').open = true;
+      } else model.value = old;
+    } finally {
+      selecting = false;
+      describe();
+      changed();
+    }
+  });
   const hints = {
     host: '沿用配对电脑的识别、隐私和精修设置。',
     system: '使用手机系统离线语音服务。系统可能在长停顿时结束录音。',
@@ -87,11 +104,26 @@ export function installPhoneSpeech({ android, preference, savePreference, getMac
     paired: '授权后边说边传给配对电脑做本地复核，断网时保留手机结果。旧版按整句传输。',
     enhanced: '需先在电脑的「预览精修方式」启用云服务。经单独授权，配对电脑会将语音实时转发到该服务，可能产生费用。'
   };
-  function describe() {
+  function describe(route = readRoute?.()) {
     renderGrant();
+    const hostOption = mode.querySelector('[value="host"]');
+    const voice3 = route ? route.engine === 'voice3' : useVoice3();
+    if (hostOption) hostOption.textContent = voice3 ? '配对电脑 · MORAI Voice 3.0' : '配对电脑 · ' + hostLabel(route);
+    if (tiers.length) {
+      for (const { id, button, detail } of tiers) {
+        const plan = phonePreset(id, status);
+        detail.textContent = plan.label;
+        button.disabled = selecting || !status || Boolean(status.busy) || status.engine?.supported === false ||
+          !status.models.some(m => m.id === plan.model) ||
+          id === 'high' && !status.models.some(m => m.id === 'sensevoice');
+        button.setAttribute('aria-pressed', String(plan.mode === mode.value && plan.model === model.value));
+      }
+    }
     const selected = status && choosePhoneModel(status, model.value, mode.value);
     const local = !['host', 'system'].includes(mode.value);
     const lite = model.value === 'morai-lite' && local;
+    const modelRow = model.closest('label');
+    if (modelRow) modelRow.hidden = !local;
     if (speaker) {
       const pack = speakerModel(status);
       byId('speaker-option').hidden = !local || !pack || lite;
@@ -102,6 +134,10 @@ export function installPhoneSpeech({ android, preference, savePreference, getMac
       }
     }
     let note = lite ? '仅在本机识别和纠错。使用规则标点，停用云端、配对复核、录音留样和声纹模型。请核对英文及数字。' : hints[mode.value];
+    if (mode.value === 'host' && voice3) note = '录音通过当前连接传回配对电脑。Qwen3-ASR 1.7B 实时出初稿，Qwen3.5 9B 整理成文，无需下载手机模型。';
+    if (mode.value === 'host' && route?.engine === 'cloud') note = '录音经配对电脑发送至已配置的云端语音服务。';
+    if (mode.value === 'host' && route?.engine === 'unavailable') note = '电脑选定的语音引擎不可用，请更换方案或使用仅手机识别。';
+    if (mode.value === 'paired' && !phoneStream()) note += ' 当前电脑未准备好本地流式复核，将保留手机结果。';
     if (!lite && mode.value === 'enhanced' && (!status?.livePcm || !phoneStream() || !cloudProvider())) {
       note += ' 当前云端复核不可用，将仅在手机识别。';
     }
@@ -183,6 +219,7 @@ export function installPhoneSpeech({ android, preference, savePreference, getMac
     });
     list.replaceChildren(...rows);
     describe();
+    byId().dispatchEvent(new Event('morai:models'));
     warm();
     clearTimeout(polling);
     if (busy) polling = setTimeout(() => refresh().catch(e => notice(e.message)), 700);
@@ -246,14 +283,26 @@ export function installPhoneSpeech({ android, preference, savePreference, getMac
     grantedHost = null;
     rememberFor = '';
     const choice = mode.value;
-    if (choice !== 'host' && !await android.allowDictation().catch(() => false)) {
-      mode.value = preference('phone-speech-mode', legacy);
-      notice('请允许麦克风权限后再切换。');
-    } else {
-      savePreference('phone-speech-mode', choice);
-      notice('');
-      if (!['host', 'system'].includes(choice) && (needsEngine(status) ||
-        !status || !choosePhoneModel(status, model.value, choice))) byId('packs').open = true;
+    if (changing) return;
+    mode.disabled = model.disabled = changing = true;
+    try {
+      if (choice !== 'host' && !status?.microphoneGranted && !await android.allowDictation().catch(() => false)) {
+        mode.value = preference('phone-speech-mode', legacy);
+        notice('请允许麦克风权限后再切换。');
+      } else {
+        // Lite cannot share audio or run a second pass. Switch away from it
+        // only for an explicit change of processing route.
+        if (model.value === 'morai-lite' && ['paired', 'enhanced', 'balanced'].includes(choice)) {
+          model.value = 'auto';
+          savePreference('phone-speech-model', 'auto');
+        }
+        savePreference('phone-speech-mode', choice);
+        notice('');
+        if (!['host', 'system'].includes(choice) && (needsEngine(status) ||
+          !status || !choosePhoneModel(status, model.value, choice))) byId('packs').open = true;
+      }
+    } finally {
+      mode.disabled = model.disabled = changing = false;
     }
     describe();
     warm();
@@ -283,19 +332,21 @@ export function installPhoneSpeech({ android, preference, savePreference, getMac
   describe();
   void refresh().catch(e => notice(e.message));
   return {
+    refreshHost: describe,
+    refreshModels: refresh,
+    get status() { return status; },
     get mode() {
       return model.value === 'morai-lite' && !['system','host'].includes(mode.value) ? 'fast' : mode.value;
     },
-    refreshSample: sample?.update,
     get supportsFocus() { return status && status.voiceFocus === true; },
     async prepare(timing = {}, signal) {
       const choice = mode.value;
       const began = performance.now();
       const state = await android.speechModels();
       if (state.engine?.supported === false) throw Error('本机暂不支持离线语音引擎，请使用配对电脑识别或系统听写。');
-      if (needsEngine(state)) throw Error('请在「使用偏好 → 安卓语音输入 → 管理引擎和模型」下载离线语音引擎。');
+      if (needsEngine(state)) throw Error('请在「语音中心 → 本机输入 → 管理引擎和模型」下载离线语音引擎。');
       const selected = choosePhoneModel(state, model.value, choice);
-      if (!selected) throw Error('请在「使用偏好 → 安卓语音输入」下载手机流式模型。');
+      if (!selected) throw Error('请在「语音中心 → 本机输入」下载手机流式模型。');
       timing.modelsMs = elapsed(began);
       // Newer native builds return the permission state along with model
       // availability. listenLocal still checks the actual OS permission.
@@ -312,6 +363,7 @@ export function installPhoneSpeech({ android, preference, savePreference, getMac
       const provider = choice === 'enhanced' ? cloudProvider() : '';
       const livePcm = !!state.livePcm && !!phoneStream();
       const available = () => (choice === 'paired' || choice === 'enhanced') &&
+      !(useVoice3() && !phoneStream()) &&
         mode.value === choice && host && host === getMachine() && canStream() &&
         (choice === 'paired' || (choice === 'enhanced' && livePcm && provider && provider === cloudProvider()));
       const pair = identity(host);
@@ -340,8 +392,7 @@ export function installPhoneSpeech({ android, preference, savePreference, getMac
       const canShare = () => !!available() && grantedHost === key && identity(host) === pair;
       const speakerCheck = !!speaker?.checked && !!speakerModel(state)?.installed;
       const speakerFilter = speakerCheck && !!filter?.checked && state.speakerFilter === true;
-      return { mode: choice, model: selected, share: canShare(), canShare, livePcm, provider, speakerCheck, speakerFilter,
-        takeSample:sample?.take };
+      return { mode: choice, model: selected, share: canShare(), canShare, livePcm, provider, speakerCheck, speakerFilter };
     }
   };
 }
@@ -1101,12 +1152,11 @@ function trimReviewEcho(previous, draft, candidate) {
 export async function listenOnPhone(android, settings, session, format, message, streamFactory=streamPhoneAudio) {
   if (settings.model === 'morai-lite') settings = {
     ...settings, mode:'fast', share:false, canShare:()=>false, livePcm:false,
-    speakerCheck:false, speakerFilter:false, provider:'', takeSample:null
+    speakerCheck:false, speakerFilter:false, provider:''
   };
   const { mode, model, share, canShare } = settings;
   const focus = ['near', 'strong'].includes(settings.focus) ? settings.focus : 'standard';
   const { signal } = session.controller;
-  const sample = mode === 'paired' && settings.livePcm ? settings.takeSample?.(canShare,signal) : null;
   const whole = session.deliveryMode === 'whole';
   const parts = new Map(), pending = new Set();
   const log = [];
@@ -1262,12 +1312,10 @@ export async function listenOnPhone(android, settings, session, format, message,
     const phrase=typeof result.phraseProbe==='string' && result.phraseProbe.length<=160 ? result.phraseProbe : undefined;
     if (phrase && part) {
       stats.phraseProbes=(stats.phraseProbes||0)+1;
-      if (sample) part.phrase=phrase;
     }
     const probe=typeof result.numericProbe==='string' && result.numericProbe.length<=160 ? result.numericProbe : undefined;
     if (probe && part) {
       stats.numberProbes=(stats.numberProbes||0)+1;
-      if (sample) part.probe=probe;
     }
     if (result.prefixes>0) stats.earlyParts=(stats.earlyParts||0)+1;
     if (!part || !result.text?.trim() || result.degraded || result.timedOut) degraded = true;
@@ -1283,12 +1331,10 @@ export async function listenOnPhone(android, settings, session, format, message,
   (frame, metrics) => { if (parts.has(frame)) Object.assign(parts.get(frame).log, metrics); }) : null;
   try {
     capture = await android.listenLocal({ mode, model, focus, share, livePcm: !!live,
-      ...(sample ? {speechSample:true} : {}),
       speakerCheck: settings.speakerCheck === true, speakerFilter: settings.speakerCheck === true && settings.speakerFilter === true,
       hotwords: session.terms?.words || [],
       punctuate: !share && format?.autoPunctuation !== false }, event => {
       if (signal.aborted) return;
-      if (event.type === 'sample') { sample?.append(event); return; }
       if (event.type === 'partial' || event.type === 'pcm' || event.type === 'backlog') session.quietEndpointAt = null;
       if (event.type === 'pcm' || event.type === 'discard') {
         if (live) live.push(event);
@@ -1328,7 +1374,6 @@ export async function listenOnPhone(android, settings, session, format, message,
         }
         const part = { log: row, audioStartMs: event.audioStartMs, audioEndMs: event.audioEndMs,
           start: performance.now() - (event.quiet || 0), raw: event.text, text: clean(draft), previous: last?.text, paragraphBreak: paragraph(event) };
-        if (sample && typeof event.tailCheck==='string' && event.tailCheck.length<=160) part.tailCheck=event.tailCheck;
         if (!part.text) {
           live?.push({ type: 'discard', frame });
           if (!whole) message({ type: 'partial', text: '' });
@@ -1392,9 +1437,6 @@ export async function listenOnPhone(android, settings, session, format, message,
       stats.segments = { total: parts.size, success, timeout, skipped, fallback: parts.size - success - timeout - skipped };
     }
     capture = { ...capture, review: stats, speakerCheck: settings.speakerCheck === true };
-  } catch (error) {
-    sample?.cancel();
-    throw error;
   } finally {
     clearTimeout(deadline);
     signal.removeEventListener('abort', cancelLegacy);
@@ -1524,6 +1566,6 @@ export async function listenOnPhone(android, settings, session, format, message,
   }
   if (whole && parts.size) message({ type: 'final', text: finishPhoneText(join('text', omit), joins, format), whole: true });
   if (!session.manualEdited) session.numberChoices=[...parts].flatMap(([id,p])=>omit.has(id)?[]:p.numberChoices||[]);
-  sample?.finish(capture,parts,session.timing);
   message({ type: 'done', original, degraded, limited, capture: timing, omit: [...omit], patches, joins });
+  return parts;
 }

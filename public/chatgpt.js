@@ -7,7 +7,7 @@ import { chatgptId, chatgptIdFromUrl, chatgptOrigin } from './chatgpt-page.js';
 import { installPhoneLogin, phoneLoginAvailable } from './chatgpt-login.js';
 import { attachmentType, imageFilename, imageFormat, maxAttachments } from './attachment-types.js';
 import { defaultConversationId } from './conversation-selection.js';
-import { installVoice } from './voice.js';
+import { installVoice } from './voice.js?v=dictation-1';
 import { writeSpeechRange } from './speech-tools.js';
 
 const byId = id => document.getElementById(id);

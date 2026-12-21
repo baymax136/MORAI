@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; media-src file:; form-action 'none'; base-uri 'none'">
+<title>MORAI Voice 3.0 · 本机听写对比</title>
+<style>
+:root{--bg:#f0f4f1;--ink:#122f2e;--muted:#566e6c;--line:#d9e4df;--green:#006954;--deep:#0b433b;--pale:#e6f6ef;--amber:#905011;--red:#ac3c32}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:80px}body{margin:0;color:var(--ink);background:var(--bg);font:15px/1.75 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;-webkit-font-smoothing:antialiased}button,select{font:inherit;color:inherit;cursor:pointer}button,select,a.chip{background:#fff;border:1px solid var(--line);border-radius:9px;padding:7px 14px}button:hover,select:hover,a.chip:hover{background:#f0f9f4;border-color:#83aa9c}button:disabled{opacity:.42;cursor:default}button:focus-visible,select:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #29b69a;outline-offset:3px}a{text-decoration:none;color:var(--green)}a:hover{text-decoration:underline}.wrap{max-width:1376px;margin:auto;width:93%}header{background:#fffffffa;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}header .wrap,.flex,.brand,nav,.controls,.switch{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.between,header .wrap{justify-content:space-between}header .wrap{min-height:66px}.brand{font-size:19px;font-weight:650;letter-spacing:-.3px;gap:9px}nav{gap:24px;font-size:14px}nav a{color:var(--ink)}svg{display:block}.local{color:var(--green);font-size:13px;font-weight:500;background:var(--pale);border-radius:8px;padding:3px 10px}.hero{padding:38px 0 23px;display:flex;align-items:flex-end;justify-content:space-between;gap:28px;flex-wrap:wrap}.tag{font-size:12px;letter-spacing:1.6px;font-weight:700;color:var(--green)}h1,h2,h3,p{margin:0}h1{font-size:clamp(27px,3.5vw,40px);font-weight:660;letter-spacing:-1.2px;line-height:1.4;margin:5px 0 9px}h2{font-size:23px;line-height:1.45;margin-bottom:7px;letter-spacing:-.4px}h3{font-size:17px;line-height:1.5}.muted,.hint,.sub,small{color:var(--muted)}.hint,.sub,small{font-size:13px}.hint{line-height:1.8;margin:13px 0 0}.mono,.value,td{font-variant-numeric:tabular-nums}.numbers,.outputs,.twocol{display:grid;gap:14px}.numbers{grid-template-columns:repeat(4,minmax(0,1fr))}.stat,.panel,.output{border:1px solid var(--line);border-radius:16px;background:#fff}.stat{padding:18px 21px}.value{display:block;font-size:clamp(24px,2.4vw,34px);line-height:1.5;letter-spacing:-.9px;font-weight:650}.stat:first-child{color:#fff;background:var(--deep);border-color:var(--deep)}.stat:first-child small{color:#bbe0d4}.stat:first-child span{color:#e2f5ef}.stat span{font-size:14px}.stat small{display:block;line-height:1.6;text-wrap:pretty}.panel{padding:26px;margin-top:20px}.heading{margin-bottom:17px}.switch{gap:4px;background:#edf3ef;border-radius:11px;padding:4px}.switch button{padding:6px 12px;font-size:14px;border:1px solid transparent;background:transparent;color:var(--muted)}.switch button[aria-pressed="true"]{background:#fff;font-weight:650;border-color:#dde5e0;color:var(--green);box-shadow:0 1px 2px #0a3f3312}.controls{justify-content:space-between;padding-top:17px;border-top:1px solid var(--line)}.controls select{min-width:236px;font-weight:550}.controls button{min-width:42px}.target{margin:15px 0;background:#f2f7f4;padding:13px 16px;border-radius:10px;display:flex;gap:14px;line-height:1.85}.target b{white-space:nowrap;color:#286659}.outputs{grid-template-columns:repeat(3,minmax(0,1fr))}.outputs.two,.twocol{grid-template-columns:repeat(2,minmax(0,1fr))}.output{padding:19px 20px;display:flex;flex-direction:column;min-width:0}.output:first-child{background:#fbfffc;border-color:#96ccbb}.transcript{white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;font-size:15.5px;line-height:1.95}article .transcript{padding:14px 0 16px;flex:1}.badge{font-size:12px;background:var(--pale);color:var(--green);white-space:nowrap;display:inline-block;border-radius:6px;font-weight:600;padding:2px 8px}.badge.B{color:var(--amber);background:#fff1dd}.badge.C{color:var(--red);background:#fcedeb}.timing{border-top:1px solid var(--line);padding-top:11px;font-size:13px;color:var(--muted)}.finding{padding:15px 0 4px;line-height:1.85}.finding b{margin-right:10px;color:var(--green)}details{margin-top:12px;border-top:1px solid var(--line);padding-top:12px}details summary{cursor:pointer;color:#1d5651;font-weight:600;font-size:14px;width:fit-content}details .transcript{padding-top:11px}details[open] summary{margin-bottom:3px}article details .transcript{font-size:14px}.scroller{overflow-x:auto;margin-top:15px}table{border-collapse:collapse;text-align:right;width:100%;white-space:nowrap;font-size:14px}td,th{padding:11px 13px;border-bottom:1px solid #e4ebe7}thead th{background:#f3f7f5;color:var(--muted);font-size:13px;font-weight:550}td:first-child,th:first-child{text-align:left}tr.own td{background:#f1faf6;color:#125749;font-weight:600}.inset{border-radius:12px;background:#f5f8f6;padding:17px 19px;margin-top:18px}.warn{background:#fff6e7;color:#714010}.inset b{display:block;margin-bottom:4px}.charts{display:grid;gap:17px;margin:20px 0 6px}.barrow{display:grid;grid-template-columns:178px 1fr 85px;align-items:center;gap:15px;font-size:14px}.barrow strong{text-align:right}.bar{background:#edf2ef;border-radius:10px;height:12px;overflow:hidden}.bar i{display:block;border-radius:10px;height:100%;background:#167d67}.barrow:nth-child(2) i{background:#7292bf}.barrow:nth-child(3) i{background:#90afa8}.blue{color:#355f92}.twocol>section{min-width:0}.twocol .panel{margin-top:14px}footer{padding:30px 0 45px;color:var(--muted);font-size:13px}.panel p+p{margin-top:8px}code{overflow-wrap:anywhere}#auto table{font-size:13px}#auto td{white-space:nowrap}.counter{font-size:13px;color:var(--muted)}#cards{scroll-margin-top:7px}
+.jumps{display:flex;gap:8px;flex-wrap:wrap;margin-top:13px}.jumps button{display:flex;align-items:center;gap:7px;padding:6px 11px;font-size:14px}.jumps small{font-variant-numeric:tabular-nums}.audio{display:flex;align-items:center;gap:9px 14px;flex-wrap:wrap;margin:15px 0}.audio audio{height:40px;width:min(100%,310px);min-width:0}.audio .chapters{display:flex;gap:6px;flex-wrap:wrap}.chapters button{font-size:13px;padding:4px 9px;border-radius:7px}.chapters button span{color:var(--muted);font-size:12px;margin-right:5px;font-variant-numeric:tabular-nums}.chapters button[aria-pressed=true]{background:var(--pale);border-color:#8ac5af;color:var(--green)}.audio .problem{color:var(--amber);font-size:13px}
+@media(max-width:1030px){.twocol{grid-template-columns:1fr}.stat{padding:16px}.output{padding:15px}.outputs{gap:10px}.outputs:not(.two) .flex{gap:5px}nav{gap:13px}.wrap{width:95%}.local{display:none}.panel{padding:20px}}
+@media(max-width:850px){.numbers{grid-template-columns:repeat(2,minmax(0,1fr))}.outputs,.outputs.two{grid-template-columns:1fr}.hero{gap:12px;padding:20px 0}.hero .muted{font-size:14px}.wrap{width:92%}.target{display:block}.target b{margin-right:12px}.panel{padding:18px}.inset{padding:14px}header .wrap{padding:10px 0;gap:6px}nav{width:100%;justify-content:space-between;font-size:13px}.barrow{grid-template-columns:135px 1fr 60px;font-size:13px;gap:6px}.switch button{padding:5px 9px;font-size:13px}.controls select{min-width:0;max-width:100%}.heading{gap:10px}.transcript{font-size:15px}.numbers{gap:10px}.stat{padding:12px}.stat span{font-size:13px}.stat small{font-size:12px}.brand{font-size:17px}.local{display:block}.value{font-size:25px}h2{font-size:20px}.controls .flex{gap:7px}.controls button{padding:5px 10px}.controls{gap:8px}.counter{display:none}html{scroll-padding-top:103px}}
+@media(max-width:500px){.switch{display:grid;grid-template-columns:1fr 1fr;width:100%}.controls>div.flex{width:100%;justify-content:space-between}.controls select{width:100%}.controls .counter{display:block}.hero>.flex{font-size:13px}.panel{padding:14px}.barrow{grid-template-columns:112px 1fr 60px}.output{padding:14px}.stat{border-radius:12px}}
+@media print{header,.audio,nav,.controls,.switch,.hero>.flex{display:none}body{background:#fff}.wrap{width:100%}.panel,.stat,.output{break-inside:avoid}.scroller{overflow:visible}.twocol{display:block}table{font-size:12px}td,th{padding:6px}.outputs{display:block}.output{margin-top:8px}details{display:none}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<div class="brand"><svg viewBox="0 0 40 40" width="34" height="34" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#0b433b"/><path d="M8 18V23M14 11V29M20 6V34M26 14V26M32 16V23" fill="none" stroke="#83e9c8" stroke-width="2.4" stroke-linecap="round"/></svg>MORAI Voice <span class="local">3.0</span></div>
+<nav aria-label="页面导航"><a href="#samples">逐条看稿</a><a href="#speech">真人语音</a><a href="#time">出稿速度</a><a href="#text">文字纠错</a><a href="#methods">方法</a></nav>
+</div></header>
+<main class="wrap">
+<div class="hero"><div><div class="tag">RTX 4080　 /　 本机对比测试</div>
+<h1>从实时初稿到书面成稿</h1>
+<p class="muted">Qwen3-ASR 1.7B 负责识别，Qwen3.5 9B 结合整段上下文整理。对照微信输入法与本地说吧 4B。</p></div>
+<div class="flex"><a class="chip" href="实时初稿.png">实时界面 ↗</a><a class="chip" href="成稿.png">成稿界面 ↗</a></div></div>
+<div class="numbers" id="numbers"></div>
+<section class="panel" id="samples">
+<div class="flex between heading"><div><h2>逐条核对成稿</h2><p class="sub">先看最终决定，再对照初稿和时间。</p></div><div class="switch" id="groups" role="group" aria-label="选择音频组"></div></div>
+<div class="controls"><select id="picker" aria-label="选择样本"></select><div class="flex"><span id="counter" class="counter"></span><button id="prev" type="button">← 上一条</button><button id="next" type="button">下一条 →</button></div></div>
+<div id="cards" aria-live="polite"></div>
+</section>
+<section class="panel"><h2>按预设要点逐条判读</h2>
+<p class="muted">允许等义改写和完整的相对时间表达。短句原样保留也可通过。保留了明确的旧决定和撤回过程、读者仍须自己合并时，计入“仍需整理”。</p>
+<div id="manual" class="scroller"></div>
+<div class="inset"><b>直接查看 3.0 独立测试中未通过的题目</b><div id="problems" class="jumps"></div></div>
+<p class="hint">由开发助手对照每条样本的预设要点判读，未经第三方盲评。直接通过只表示预设要点通过，不能保证逐字无误。合成对照和压力测试参与过开发，独立组在最后的规则调整前锁定，未参与优化。后两组只对照本地说吧 4B。</p>
+</section>
+<section class="panel" id="speech"><div class="flex between"><h2>8,091 段真人语音</h2><span class="local">13.11 小时 · 同一批识别初稿</span></div>
+<p class="muted">公开中文语音以逐字转写为目标。删去口头词或规范数字也可能增加字错率。短片段的逐字指标与长口述的成稿效果分别判断。</p>
+<div class="scroller" id="cer"></div>
+<div class="twocol"><div class="inset" id="protect"></div><div class="inset warn" id="gaps"></div></div>
+<p class="hint" id="audit"></p>
+</section>
+<section class="panel" id="time"><h2>手动结束与自动停录</h2>
+<p class="muted">手动测试从停止采集算到桌面写入成稿。自动模式还要等待停顿判定。时间单位为秒。</p>
+<div class="twocol"><div><div class="charts" id="bars"></div><p class="hint" id="paired"></p></div><div class="scroller" id="times"></div></div>
+<div id="autoSummary" class="inset"></div>
+<details id="auto"><summary>核对自动停录的实际用时和成稿差异</summary><div id="autoRows" class="scroller"></div><div id="differences"></div></details>
+<details id="risk"><summary>查看 8,091 段真人语音的停顿风险</summary><div id="riskRows" class="scroller"></div><p class="hint">沿用桌面的语音活动检测器，每 100 毫秒输入一次原始 PCM，在结尾补 4 秒静音。首次停录请求之后又检测到至少 4 帧语音（共 128 毫秒，可不连续），计为一次提前停录风险。噪声、其他说话人和误检都会影响结果。这只模拟检测器，不能当作实际漏句数。4 秒内未触发还可能是检测器尾部响应较慢，长停顿档尤其如此。</p></details>
+<p class="hint">微信耗时取测试窗口里触发结束至文字落入的观察值，包含窗口轮询误差。20 条保留全部成稿，4 条计时不可靠，涉及焦点切换、跨页或再次触发。说吧 4B 仅测初稿送入模型后的生成时间。三者的计时边界不同，不能据此计算整条链路的倍速。</p>
+</section>
+<section class="panel" id="text"><h2>1,490 条既有文字回归</h2>
+<p class="muted">直接输入识别文本，不提供原声。按旧测试规则核对同音词、复杂改口、保留原句与连续缺字。数字是命中数和总题数。</p>
+<div class="scroller" id="words"></div><p class="hint">改口通过要求满足关键事实且排除旧方案。保留题合并正确稿、相似句和不应修改的条件句。口语同义词会影响规则判分，这些题曾用于开发，不能当成独立测评。</p></section>
+<section class="panel" id="methods"><h2>数据和方法</h2>
+<p><b>个人录音</b>　70 秒 WAV 只在本机处理。时间定位按钮从原路径播放，不另存录音。微信两版由用户提供，第二版为再次口述，未当作同一波形重测。没有对真实音频做新的联网测试。</p>
+<p><b>合成音频</b>　Windows 三种中文语音，语速有变化。微信输入法 3.0.4.16 开启智能整理，通过本机虚拟声卡接收新合成的 20 条语音。界面读取可能把换行转成空格，仅核对文本内容。</p>
+<p><b>本地模型</b>　MORAI Voice 用 Qwen3.5 9B Q5_K_M 及保护检查，短句可直接输出。说吧采用 SayIt-Polish v2.2 4B Q4_K_M，使用听写提示，逐条核对同一份 Qwen3-ASR 1.7B Q5_K_M 初稿。测量不涵盖说吧客户端自带的音频处理和界面。</p>
+<p><b>回放方法</b>　桌面测试按墙钟时间每次送入 100 毫秒的 PCM，使用相同的窗口代码和后端。计时截至成稿写入文本框，不含真实麦克风、反应或显示器刷新。压力与独立测试走 WAV 导入。中位数按常规定义，P95 取顺序统计量。</p>
+<p><b>真实性与范围</b>　历史公共录音来自 SpeechIO 和 WenetSpeech。新增语音来自 SpeechIO 的 17、21 两组，与历史集按音频摘要和规范化参考文字去重，不能保证说话人独立。逐字比较去除标点、空格并统一大小写和字符宽度。连续漏字按最短编辑对齐中参考文字连续缺失至少两个汉字计，只有完整连续命中该段才算恢复。</p>
+<p class="hint">此页包含私人录音的识别稿，建议只在本机查看。<a href="metrics.json">查看统计与校验数据 ↗</a></p>
+</section>
+</main>
+<footer class="wrap">MORAI Voice 3.0　 /　 2026 年 12 月 21 日　 /　 本地离线报告</footer>
+<script type="application/json" id="data">@@JSON@@</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const data=JSON.parse($('data').textContent),lag=data.lag,Q=data.quality;
+const encode=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const sec=x=>x==null?'—':(x/1000).toFixed(2)+' 秒';
+const pct=x=>x.cer.toFixed(3)+'%';
+const groupNames={R:'原录音',S:'合成对照',H:'压力测试',X:'独立测试'};
+const labels={voice:'MORAI Voice 3.0',sayit:'说吧 4B',wechat:'微信输入法'};
+const modes={edited:'整段整理',layout:'排版',review:'保留初稿',direct:'快速成稿',exact:'逐字保护',spelling:'同音校对'};
+const marks={A:'要点通过',B:'仍需整理',C:'需核对'};
+const original=data.cards[0];
+function table(target,head,rows){
+    const tr=row=>'<tr class="'+(row.includes(labels.voice)?'own':'')+'">'+row.map(v=>'<td>'+encode(v)+'</td>').join('')+'</tr>';
+    $(target).innerHTML='<table><thead><tr>'+head.map(v=>'<th scope="col">'+encode(v)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(tr).join('')+'</tbody></table>';
+}
+$('numbers').innerHTML=[
+  ['个人原录音',sec(original.uiMs),'手动结束 · 初稿更新 '+original.updates+' 次'],
+  ['第一段初稿',sec(lag.firstMs.p50),'20 条合成对照 · 中位数'],
+  ['手动结束后',sec(lag.uiMs.p50),'中位数 · P95 '+sec(lag.uiMs.p95)],
+  ['真人录音复测','8,091 段','历史 6,731 · 新增 1,360']
+].map(([title,value,note])=>'<div class="stat"><span>'+title+'</span><b class="value">'+value+'</b><small>'+note+'</small></div>').join('');
+const all=Object.keys(groupNames);
+let current=[],index=0;
+function selectGroup(g,target){
+    current=data.cards.filter(c=>c.id.startsWith(g));
+    $('groups').querySelectorAll('button').forEach((b,i)=>b.setAttribute('aria-pressed',String(all[i]===g)));
+    $('picker').replaceChildren(...current.map((r,i)=>new Option(r.id+'　'+r.type,i)));
+    show(Math.max(0,current.findIndex(r=>r.id===target)));
+}
+function insertRecording(){
+    const row=$('player'),audio=document.createElement('audio');
+    const times=[[1.55,'时间'],[14.65,'地点'],[17.85,'分工'],[25.55,'设备'],[36.55,'验收'],[45.85,'换房间'],[53.8,'通知'],[59.45,'客户']];
+    const chapters=document.createElement('div'),problem=document.createElement('span');
+    audio.controls=true;audio.preload='metadata';audio.setAttribute('aria-label','个人原录音');
+    chapters.className='chapters';problem.className='problem';problem.setAttribute('role','status');
+    const failed=()=>{problem.textContent='浏览器无法播放原文件，请检查它是否仍在原位置。'};
+    audio.addEventListener('error',failed);
+    audio.addEventListener('playing',()=>{problem.textContent=''});
+    for(const [start,title] of times){
+        const btn=document.createElement('button');
+        btn.type='button';btn.title='从第 '+start+' 秒播放原录音';
+        btn.innerHTML='<span>0:'+String(Math.floor(start)).padStart(2,'0')+'</span>'+title;
+        btn.setAttribute('aria-pressed','false');
+        btn.onclick=()=>{audio.currentTime=start;audio.play().catch(err=>{if(err.name!=='AbortError')failed()})};
+        chapters.append(btn);
+    }
+    audio.ontimeupdate=()=>[...chapters.children].forEach((b,i)=>{
+        const t=audio.currentTime;
+        b.setAttribute('aria-pressed',String(t>=times[i][0]&&t<(times[i+1]?.[0]??Infinity)&&!audio.ended));
+    });
+    audio.src=data.recording;
+    row.append(audio,chapters,problem);
+}
+function show(n){
+    const previous=$('player')?.querySelector('audio');
+    if(previous){previous.pause();previous.removeAttribute('src');previous.load()}
+    index=n;const r=current[n];
+    $('picker').selectedIndex=index;
+    $('counter').textContent=(index+1)+' / '+current.length;
+    $('prev').disabled=index===0;$('next').disabled=index+1>=current.length;
+    const recorded=r.id[0]==='R',mic=recorded||r.id[0]==='S';
+    const auto=lag.auto.find(x=>x.seconds===2.3&&x.id===r.id);
+    const tips=r.wechat?'':'本组没有送入微信输入法。';
+    const timing={
+       voice:(mic?'手动结束后 ':'导入至成稿 ')+sec(r.uiMs)+'　·　'+modes[r.mode],
+       sayit:'仅文字生成 '+sec(r.sayMs),
+       wechat:recorded?'用户提供 · 两次口述':r.wxMs===null?'已出稿 · 未计时':'结束至文字落入约 '+sec(r.wxMs)};
+    const blocks=(r.wechat?['voice','wechat','sayit']:['voice','sayit']).map(k=>{
+        let grade=r.grade[['voice','sayit','wechat'].indexOf(k)];
+        let extra=k==='wechat'&&r.wx2?'<details><summary>第二次口述结果</summary><p class="transcript">'+encode(r.wx2)+'</p></details>':'';
+        return '<article class="output"><div class="flex between"><h3>'+labels[k]+'</h3><span class="badge '+grade+'">'+marks[grade]+'</span></div><p class="transcript">'+encode(r[k])+'</p><div class="timing">'+timing[k]+'</div>'+extra+'</article>';
+    }).join('');
+    const raw='<p class="transcript">'+encode(r.draft)+'</p>';
+    const note=[r.acoustic,r.reason].filter(Boolean).join('。');
+    const detail='音频 '+sec(r.ms)+(mic?'　·　首段初稿 '+sec(r.firstMs)+'　·　更新 '+r.updates+' 次':'　·　WAV 导入')+'　·　整理 '+sec(r.editMs);
+    const canListen=recorded&&data.recording;
+    const player=canListen?'<div id="player" class="audio"></div>':'';
+    $('cards').innerHTML='<div class="target"><b>核对要点</b><span>'+encode(r.check)+'</span></div>'+player+'<div class="outputs'+(r.wechat?'':' two')+'">'+blocks+'</div>'+
+       '<p class="finding"><b>判读</b>'+encode(r.note)+' '+tips+'</p>'+
+       (note?'<p class="sub">程序提示　'+encode(note)+'</p>':'')+
+       (auto?'<p class="sub">默认自动停录　末个语音帧至成稿 '+(auto.late?'有后续语音帧':sec(auto.wait))+'　·　'+(auto.same?'成稿与手动结束完全相同':'成稿存在差异')+'</p>':'')+
+       (auto&&!auto.same?'<details><summary>查看自动停录时的成稿</summary><p class="transcript">'+encode(auto.text)+'</p></details>':'')+
+       '<details><summary>查看识别初稿和计时</summary><p class="sub">'+detail+'</p>'+raw+
+       (r.source?'<h3>合成语音的原始文字</h3><p class="transcript">'+encode(r.source)+'</p>':'')+
+       '<p class="sub">PCM SHA-256　<code>'+encode(r.pcm)+'</code></p></details>';
+    if(canListen)insertRecording();
+}
+all.forEach(g=>{
+    let b=document.createElement('button');b.type='button';
+    b.textContent=groupNames[g]+' '+data.cards.filter(x=>x.id[0]===g).length;
+    b.addEventListener('click',()=>selectGroup(g));$('groups').append(b);
+});
+$('picker').onchange=()=>show(Number($('picker').value));
+$('prev').onclick=()=>show(index-1);
+$('next').onclick=()=>show(index+1);
+function jumpTo(key){
+    const record=data.cards.find(row=>row.id===key);
+    if(!record)return false;
+    selectGroup(key[0],key);
+    $('samples').scrollIntoView();
+    return true;
+}
+for(const row of data.cards.filter(r=>r.id.startsWith('X')&&r.grade[0]!=='A')){
+    const b=document.createElement('button');
+    b.type='button';b.innerHTML='<small>'+encode(row.id)+'</small>'+encode(row.type)+'<span class="badge '+row.grade[0]+'">'+marks[row.grade[0]]+'</span>';
+    b.addEventListener('click',()=>jumpTo(row.id));
+    $('problems').append(b);
+}
+if(!jumpTo(location.hash.slice(1)))selectGroup('R');
+window.addEventListener('hashchange',()=>jumpTo(location.hash.slice(1)));
+let manual=[];
+for(const g of ['S','H','X']){
+    for(const engine of ['voice','wechat','sayit']){
+        const c=data.counts[g][engine];if(!c)continue;
+        manual.push([groupNames[g],labels[engine],c.A+' / '+(c.A+c.B+c.C),c.B,c.C]);
+    }
+}
+table('manual',['样本组','系统','直接通过','仍需整理','要点有误或不明'],manual);
+let score=[];
+for(const [key,name] of [['previous','历史 6,731 段'],['fresh','新增 1,360 段']]){
+    for(const tag of ['raw','voice','sayit']){
+        const r=Q.groups[key][tag];
+        score.push([name,labels[tag]||'ASR 初稿',pct(r),r.better,r.worse,(r.draftCorrect-r.damage)+' / '+r.draftCorrect,r.recovered+' / '+r.gaps]);
+    }
+}
+table('cer',['样本组','系统','字错率 ↓','字错减少','字错增加','正确初稿未增加字错','连续缺字恢复'],score);
+const old=Q.groups.previous.voice,fresh=Q.groups.fresh.voice;
+const a=Q.audit.previous,b=Q.audit.fresh;
+$('protect').innerHTML='<b>正确初稿的改动</b>历史组有 '+old.damage+' 段正确初稿出现字面差异，其中 '+(old.damage-old.cleanBeyondNotation)+' 段仅规范了数字或型号。新增组有 '+fresh.damage+' 段，其中 '+(fresh.damage-fresh.cleanBeyondNotation)+' 段仅规范了数字或型号。型号规范仍可能有断句或数字分组不自然的情况。这一分类不证明语义完全相同。';
+$('gaps').innerHTML='<b>仍需回听连续漏字</b>初稿里有 '+(old.gaps+fresh.gaps)+' 处连续缺字，自动成稿完整恢复了 '+(old.recovered+fresh.recovered)+' 处。可选复听中有 '+(a.restorable+b.restorable)+' 处得到与参考文字一致的补全提示。这些提示未写入正文。<p class="hint">例如 S18 初稿的“教室”是正确的，复听却提示了“教师”。<a href="原声复核.png">查看复核界面 ↗</a></p>';
+$('audit').textContent='原声复核共在 '+(a.alerted+b.alerted)+' 段中提示 '+(a.notices+b.notices)+' 处分歧。将每条候选分别代入初稿，'+(a.improving+b.improving)+' 处字错减少，'+(a.worsening+b.worsening)+' 处增加，'+(a.equal+b.equal)+' 处持平。复听使用同一模型，错误可能重复。';
+let barValues=[['3.0 手动结束',lag.paired.p50],['微信窗口观察',lag.wechat.p50],['4B 仅文字生成',lag.sayMs.p50]];
+let maximum=Math.max(...barValues.map(x=>x[1]));
+$('bars').innerHTML=barValues.map(([name,v])=>'<div class="barrow"><span>'+name+'</span><div class="bar"><i style="width:'+(100*v/maximum)+'%"></i></div><strong>'+sec(v)+'</strong></div>').join('');
+$('paired').textContent='中位时间。3.0 和微信取同一批 16 条有计时的合成录音，4B 取 20 条的纯文字生成。桌面程序这次冷启动用时 '+sec(lag.readyMs)+'，没有计入热机成绩。';
+table('times',['实测环节','条数','中位数','P95'],[['firstMs','3.0 首段初稿'],['uiMs','3.0 手动结束后'],['paired','3.0 同组手动结束'],['wechat','微信窗口观察'],['sayMs','4B 仅文字生成']].map(([k,n])=>[n,lag[k].n,sec(lag[k].p50),sec(lag[k].p95)]));
+const automatic=lag.standard,personal=lag.auto.find(x=>x.seconds===2.3&&x.id==='R01');
+$('autoSummary').innerHTML='<b>默认自动停录 · 包含停顿等待</b>原录音最后一个语音帧在 '+sec(personal.last)+'，成稿在 '+sec(personal.total)+'，相隔 '+sec(personal.wait)+'。20 条合成录音中有 '+automatic.unchanged+' 条和手动结束的成稿完全一致，'+automatic.prefetch+' 条复用了提前整理的结果。'+(automatic.early?'有 '+automatic.early+' 条在停止后还有语音帧，未计入延迟。':'')+'从末个语音帧到成稿，中位数为 '+sec(automatic.wait.p50)+'，P95 为 '+sec(automatic.wait.p95)+'。';
+if(lag.instant){
+    const t=lag.instant,p=document.createElement('p');
+    p.textContent='额外的手动停录测试只播放原录音的前 '+sec(t.input)+'，在末个语音帧后约四分之一秒结束。停录至成稿 '+sec(t.ui)+'，从末个语音帧起共 '+sec(t.wait)+'，成稿与播放完整音频后手动结束的结果'+(t.same?'一致。':'有差异。');
+    $('autoSummary').append(p);
+}
+table('autoRows',['样本','停顿设置','最后语音帧','自动停在','停录至成稿','说完至成稿','复用预处理','与手动相同'],lag.auto.map(r=>[r.id,r.seconds+' 秒',sec(r.last),sec(r.input),sec(r.ui),r.late?'有后续语音帧':sec(r.wait),r.prefetch?'是':'否',r.same?'是':'否']));
+const risks=[];
+for(const [code,group] of [['previous','历史组'],['fresh','新增组']]){
+    for(const k of [1200,2300,3500]){
+        const v=lag.vad[code][k];
+        risks.push([group,v.n,sec(k),v.risk,(100*v.risk/v.n).toFixed(2)+'%',v.missing]);
+    }
+}
+table('riskRows',['音频组','段数','停顿阈值','提前停录风险','占比','补静音 4 秒内未触发'],risks);
+$('differences').innerHTML='<p class="hint">自动停录时刻从音频开始算起。“说完”按语音活动检测器标出的最后一个语音帧估算，包含停顿等待和调度时间。停录至成稿从桌面收到停录请求起算。标准档覆盖全部 21 条，另外两档各检验 4 条。预先整理仅在完整识别稿逐字匹配时复用。表中相同按成稿字符串严格比较。</p>'+lag.auto.filter(r=>!r.same).map(r=>'<details><summary>'+r.id+' · '+r.seconds+' 秒档的实际成稿</summary><p class="transcript">'+encode(r.text)+'</p></details>').join('');
+let words=[];
+for(const [suite,name] of [['round20','2.0 回归 · 290 条'],['legacy','历史回归 · 1,200 条']]){
+    for(const t of ['voice','sayit']){
+        const s=data.words[suite][t].stats;
+        const pair=(z,k='correct')=>z[k]+' / '+z.n;
+        const total=k=>['preserve','contrast','intact'].reduce((x,key)=>x+s[key][k],0);
+        words.push([name,labels[t],pair(s.semantic),pair(s.revision,'resolved'),total('correct')+' / '+total('n'),pair(s.gap)]);
+    }
+}
+table('words',['样本组','整理器','同音纠错','改口通过','正确稿保留','纯文字补漏'],words);
+</script>
+</body>
+</html>

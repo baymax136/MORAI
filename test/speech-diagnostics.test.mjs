@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { diagnosticHistory, diagnosticText } from '../public/speech-diagnostics.js';
+import { diagnosticHistory, diagnosticText } from '../lib/speech-diagnostics.mjs';
 
 test('分段复核区分公网等待和推理，只保留固定阶段、耗时和状态',()=>{
   const history=diagnosticHistory({getItem(){},setItem(){}});

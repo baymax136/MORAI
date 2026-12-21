@@ -147,3 +147,38 @@
         self.assertEqual(readable(self.e,a,context='你是怎么说的？')[0],a)
         self.assertEqual(readable(self.e,a,terms=['我觉得'])[0],a)
         self.assertEqual(readable(self.e,a,audit={'manual':1})[0],a)
+
+    def test_stop_marks_do_not_break_an_existing_statement(self):
+        import senseguard19
+        for x,y in [
+            ('新的安排呢会在明天上午公布。','新的安排呢？会在明天上午公布。'),
+            ('我觉得有必要去现场确认。','我觉得有必要？去现场确认。'),
+            ('他说的最后一次检查是什么时候？','他说的。最后一次检查是什么时候？'),
+            ('那个清洁吧台旁边有个扫把。','那个清洁吧。台旁边有个扫把。'),
+            ('灯泡在二.零一室。','灯泡在二。零一室。'),
+            ('比对 U.S. 和 U.K. 两列。','比对 U.S。和 U.K。两列。'),
+            ('票价是 3.45 元。','票价是 345 元。'),
+            ('他还没到。','他还没到？')]:
+            self.assertEqual(senseguard19.reason(self.e,x,'',y),'keepPunctuation')
+        for x in ('每个小组呢会交一份报告。','他没有必要去现场。','对方要清洁吧台之后才回家。',
+                  '先做最后一次检查。','不好意思我说的还是旧地址，新的我再发你。'):
+            self.assertEqual(self.e.analyze(x)[0],x)
+        self.assertFalse(senseguard19.changed_breaks('什么时候走','什么时候走？'))
+        self.assertFalse(senseguard19.changed_breaks('你好,我姓朱.','你好，我姓朱。'))
+
+    def test_disputed_negation_requires_separation(self):
+        from types import SimpleNamespace
+        from disputed19 import separate,anchored
+        r=SimpleNamespace(start=2730,stop=5400)
+        self.assertTrue(separate([5900,6700],r))
+        self.assertTrue(separate([100,2550],r))
+        self.assertFalse(separate([5450,6700],r))
+        self.assertFalse(separate([2450,2850],r))
+        self.assertFalse(separate([4100,5050],r))
+        self.assertTrue(anchored('这个跟上次开会的安排一样',['这个不跟上次开会的安排一样']))
+        self.assertFalse(anchored('这个跟上次开会的安排一样',['这不是上次的安排']))
+        self.assertFalse(anchored('这个不跟上次开会的安排一样',['这个不跟上次开会的安排一样']))
+        # Two characters before and three after are sufficient. With
+        # one less character the independent flank check must reject.
+        self.assertTrue(anchored('这个跟上次开会的安排一样',['这个没跟上次']))
+        self.assertFalse(anchored('这个跟上次开会的安排一样',['这个没跟上']))

@@ -1,3 +1,5 @@
+import { createCopySelection, createSyncSelection, syncRequestSelection } from './copy-selection.js';
+
 const CLIENT_LABELS = { codex: 'Codex', kimi: 'Kimi Code', antigravity: 'Antigravity' };
 
 function formatSize(bytes) {
@@ -70,7 +72,7 @@ function directConnection(origin) {
         if (!row) return;
         clearTimeout(row.timer);
         pending.delete(data.id);
-        if (data.error) row.reject(new Error(data.error));
+        if (data.error) row.reject(Object.assign(new Error(data.error), { status: data.status }));
         else row.resolve(data.result);
       };
       resolve({
@@ -100,6 +102,7 @@ function directConnection(origin) {
 }
 
 export async function transferParts(source, target, meta, options, progress, signal) {
+  if (meta.choices) throw new Error('请先确认传输范围。');
   let receiver;
   let completed = false;
   let lanPushed = false;
@@ -127,7 +130,7 @@ export async function transferParts(source, target, meta, options, progress, sig
         transport: options.transport || 'auto',
         manualAddress: options.manualAddress || ''
       }).catch(error => {
-        if (options.transport === 'lan') throw error;
+        if (options.transport === 'lan' || error?.status === 404 || error?.status === 409) throw error;
         return { ok: false, fallback: 'relay', reason: error.message };
       });
 
@@ -170,6 +173,7 @@ export async function transferParts(source, target, meta, options, progress, sig
               };
             }
             if (terminal || pollErrors > maxPollErrors) {
+              if (terminal) lanPushed = false;
               throw pollErr;
             }
             progress?.(lastProgress.bytes || 0, {
@@ -413,7 +417,7 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
   const mode = element('select');
   mode.id = 'copy-mode';
   mode.append(
-    option(spec.threadId ? '仅复制这条会话' : '仅复制工作区全部会话', 'sessions'),
+    option(spec.threadId ? '仅复制这条会话' : '仅复制会话（可多选）', 'sessions'),
     option('会话和项目文件', 'project'),
     option('仅复制项目文件（不含历史会话）', 'filesOnly')
   );
@@ -444,11 +448,17 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
   name.maxLength = 200;
   const folder = field('项目文件夹名', name);
 
+  const includeGit = element('input');
+  includeGit.id = 'copy-include-git';
+  includeGit.type = 'checkbox';
+  const gitRow = element('label', '', 'config-check');
+  gitRow.append(includeGit, element('span', '包含 Git 仓库和提交历史（.git）'));
+  const gitHint = element('p', 'Git 历史、远端配置和钩子将整体复制。历史中可能含已排除的文件或密钥，请确认目标可信。', 'subtext copy-git-hint');
   const includeBuild = element('input');
   includeBuild.id = 'copy-include-build';
   includeBuild.type = 'checkbox';
   const includeBuildRow = element('label', '', 'config-check');
-  includeBuildRow.append(includeBuild, element('span', '包含构建与依赖目录（.git、node_modules、.venv、缓存等）'));
+  includeBuildRow.append(includeBuild, element('span', '包含构建与依赖目录（node_modules、.venv、缓存等）'));
 
   const includeSecrets = element('input');
   includeSecrets.id = 'copy-include-secrets';
@@ -466,12 +476,17 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
   runBg.type = 'button';
   runBg.hidden = true;
 
-  let connection, preview, abort, activeHandle, closed = false;
+  let connection, preview, selectionView, abort, activeHandle, closed = false, valid = true;
   let currentDest = null;
   let availableTargets = [];
 
   const fields = element('fieldset', '', 'create-form');
   fields.style.cssText = 'border:0;padding:0;margin:0;min-width:0';
+  const review = element('fieldset', '', 'copy-review');
+  review.hidden = true;
+  const edit = element('button', '修改复制选项', 'action-button');
+  edit.type = 'button';
+  edit.onclick = () => clearPreview();
   const details = element('div', '', 'create-form');
   details.hidden = true;
   details.append(
@@ -483,6 +498,8 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
     field('目标目录', directory),
     ...picker(directory, null, path => connection.call('folders', { path })),
     folder,
+    gitRow,
+    gitHint,
     includeBuildRow,
     includeSecretsRow,
     info
@@ -492,7 +509,10 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
   }
   fields.append(title, field('复制到', select), destNotice, connect, details);
   start.hidden = true;
-  form.append(fields, progressBox, status, start, runBg, cancel);
+  form.classList.add('copy-form');
+  const commit = element('div', '', 'copy-commit');
+  commit.append(status, start);
+  form.append(fields, review, progressBox, commit, runBg, cancel);
   content.append(form);
 
   async function refreshRemoteDestinations() {
@@ -544,6 +564,12 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
   function clearPreview() {
     if (preview) void source('cancel', { id: preview.id }).catch(() => {});
     preview = undefined;
+    selectionView = null;
+    review.replaceChildren();
+    review.hidden = true;
+    fields.hidden = false;
+    valid = true;
+    start.disabled = false;
     start.textContent = '检查复制内容';
     if (connection) status.textContent = '';
   }
@@ -557,7 +583,8 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
       mode.disabled = false;
     }
     const project = (mode.value === 'project' || mode.value === 'filesOnly') && !isLocal;
-    folder.hidden = includeBuildRow.hidden = includeSecretsRow.hidden = !project;
+    folder.hidden = gitRow.hidden = includeBuildRow.hidden = includeSecretsRow.hidden = !project;
+    gitHint.hidden = !project || !includeGit.checked;
     name.required = project;
     transportField.hidden = isLocal;
     lanAddressField.hidden = isLocal || transport.value === 'relay';
@@ -566,7 +593,7 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
       : mode.value === 'filesOnly'
         ? '仅复制项目文件到目标新文件夹（不读取历史会话），并在目标电脑绑定为工作区；优先走局域网加密二进制直传。'
         : project
-          ? '项目将写入新文件夹，不覆盖现有文件。默认跳过依赖、构建缓存、.git 和环境密钥文件；大项目将优先通过局域网加密二进制流直传并支持断点续传。'
+          ? '项目将写入新文件夹，不覆盖现有文件。下一步可筛选大文件和会话。'
           : '会话副本保存在所选目录的新子文件夹内，后续对话使用所选目录。支持跨客户端转移（如 Codex ↔ Kimi ↔ Antigravity）。';
     updateCrossClientHint();
   }
@@ -602,6 +629,7 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
 
   sync();
   mode.addEventListener('change', sync);
+  includeGit.addEventListener('change', sync);
   transport.addEventListener('change', sync);
   account.addEventListener('change', () => { updateCrossClientHint(); clearPreview(); });
   fields.addEventListener('input', clearPreview);
@@ -703,8 +731,8 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
 
   form.onsubmit = async event => {
     event.preventDefault();
-    if (!connection || abort || closed) return;
-    fields.disabled = start.disabled = true;
+    if (!connection || abort || closed || !valid || start.disabled) return;
+    fields.disabled = review.disabled = start.disabled = true;
     try {
       if (!preview) {
         status.textContent = '正在清点会话和项目文件…';
@@ -718,6 +746,8 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
           workspaceId: spec.workspaceId,
           withFiles,
           withThreads,
+          review: true,
+          includeGit: withFiles && includeGit.checked,
           includeBuild: includeBuild.checked,
           includeSecrets: includeSecrets.checked
         });
@@ -730,35 +760,47 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
           name.value = meta.name;
         }
 
-        const lines = [];
-        if (meta.root) lines.push(meta.root);
-        const summary = [
-          meta.threads + ' 条会话',
-          meta.files + ' 个文件',
-          formatSize(meta.bytes),
-          '跳过 ' + meta.skipped + ' 项' + (meta.skippedBytes > 0 ? '（省去 ' + formatSize(meta.skippedBytes) + '）' : '')
-        ].join(' · ');
-        lines.push(summary);
-        if (meta.largestFiles?.length) {
-          const top = meta.largestFiles.slice(0, 3).map(f => `${f.name} (${formatSize(f.size)})`).join('、');
-          lines.push('较大文件：' + top);
+        if (!meta.choices && withFiles && (includeGit.checked || includeBuild.checked)) {
+          throw new Error('请先更新发送端 MORAI，旧版本不能单独选择 Git 和依赖目录。');
         }
-        if (meta.bytes >= 50 * 1048576 && currentDest?.isRelay && transport.value !== 'lan') {
-          lines.push('提示：项目超过 50 MB。如果两台电脑在同一局域网内，将自动启用局域网加密直传以获得最高速度。');
+        fields.hidden = true;
+        review.hidden = false;
+        const targetLabel = selectedTarget()?.label || account.value;
+        review.replaceChildren(element('strong', spec.title || meta.name), edit,
+          element('span', `${currentDest.label} · ${targetLabel}`, 'subtext'),
+          element('span', directory.value.trim() + (withFiles ? ' → ' + name.value.trim() : ''), 'subtext'));
+        if (withFiles && includeGit.checked && !meta.choices?.gitRepositories?.length) {
+          review.append(element('span', meta.gitFiles
+            ? `关联 Git 仓库和历史 · ${meta.gitFiles} 个文件 · ${formatSize(meta.gitBytes)}（整体复制）`
+            : '此目录内未找到 Git 仓库。', 'subtext'));
         }
-        const targetInfo = selectedTarget();
-        const targetClient = targetInfo?.client || client;
-        if (targetClient !== client) {
-          lines.push(`跨客户端导入：${CLIENT_LABELS[client] || client} → ${CLIENT_LABELS[targetClient] || targetClient}`);
-        }
-        lines.push('请确认允许目标账号查看以上对话与文件。完成后可在目标电脑的「管理客户端」勾选对应的「已接收」入口。');
-        status.textContent = lines.join('\n');
+        if (withFiles && includeSecrets.checked) review.append(element('span', '已允许复制环境与密钥文件，请确认目标可信。', 'subtext copy-git-hint'));
+        if (!meta.choices) review.append(element('span', '当前发送端不支持筛选，将按原范围复制。更新发送端后可勾选。', 'subtext'));
+        const update = ({ threads, files, bytes, valid: canStart }) => {
+          valid = canStart;
+          start.disabled = !valid;
+          const lines = [threads + ' 条会话' + (withFiles ? ` · ${files} 个文件 · ${formatSize(bytes)}` : '')];
+          if (meta.skipped) lines.push(`按规则跳过 ${meta.skipped} 项` + (meta.skippedBytes ? `（约 ${formatSize(meta.skippedBytes)}）` : ''));
+          if (!valid) lines.push('请至少选择一条可复制的会话。');
+          else if (threads) lines.push('请确认允许目标账号查看所选会话和文件。');
+          status.textContent = lines.join('\n');
+        };
+        if (meta.choices) selectionView = createCopySelection({
+          element, node: review, meta, workspace: !spec.threadId, formatSize, onChange: update
+        });
+        else update({ ...meta, valid: true });
         start.textContent = '确认复制';
+        form.closest('dialog')?.scrollTo(0, 0);
         return;
       }
 
-      const meta = preview;
+      const selection = selectionView?.value();
+      const meta = selection ? await source('select', { id: preview.id, selection }) : preview;
+      if (closed) { void source('cancel', { id: meta.id }).catch(() => {}); return; }
       preview = null;
+      selectionView = null;
+      review.hidden = true;
+      review.replaceChildren();
       const transferOptions = {
         agent: account.value,
         directory: directory.value.trim(),
@@ -821,7 +863,9 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
           directory: directory.value.trim(),
           name: name.value.trim(),
           withFiles: meta.withFiles,
-          withThreads: currentDest?.local === true || mode.value !== 'filesOnly',
+          withThreads: meta.threads > 0,
+          selection,
+          includeGit: meta.withFiles && includeGit.checked,
           includeBuild: includeBuild.checked,
           includeSecrets: includeSecrets.checked,
           transport: currentDest?.local ? 'relay' : transport.value,
@@ -876,6 +920,7 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
       fields.hidden = true;
     } catch (error) {
       if (closed) return;
+      clearPreview();
       const cancelled = abort?.signal.aborted || error?.name === 'AbortError' || /已取消/.test(error?.message || '');
       status.textContent = cancelled ? '复制已取消。' : error.message;
       progressBox.hidden = true;
@@ -892,9 +937,31 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
       abort = null;
       cancel.hidden = true;
       runBg.hidden = true;
-      fields.disabled = start.disabled = false;
+      fields.disabled = review.disabled = false;
+      start.disabled = !valid;
     }
   };
+}
+
+async function prepareRetry(sender, options, selection) {
+  const review = Boolean(selection || options.includeGit);
+  const draft = await sender.call('prepare', { ...options, review });
+  if (!review) return draft;
+  try {
+    if (!draft.choices) throw new Error('发送端版本过旧，无法保留之前的选择。请先更新 MORAI。');
+    if (options.sync && selection?.selectedPaths) {
+      // A previous attempt may already have saved some files. Never widen an
+      // empty intersection back to "send everything" when retrying.
+      const available = new Set(draft.choices.changes.map(item => item.name));
+      const selectedPaths = selection.selectedPaths.filter(path => available.has(path));
+      if (!selectedPaths.length) return { id: draft.id, files: 0, emptyDirs: 0 };
+      selection = syncRequestSelection(draft.choices.changes, selectedPaths);
+    }
+    return await sender.call('select', { id: draft.id, selection: selection || {} });
+  } catch (error) {
+    await sender.call('cancel', { id: draft.id }).catch(() => {});
+    throw error;
+  }
 }
 
 export async function retryWorkspaceCopy({ row, api, relay, copyTasks, onToast, onOpenCenter }) {
@@ -970,23 +1037,24 @@ export async function retryWorkspaceCopy({ row, api, relay, copyTasks, onToast, 
           onProgress(0, { phase: 'preparing', currentFile: '正在扫描两边目录差异…' });
           const scanned = await receiver.call('scan-dir', {
             directory: receiverDir,
+            compact: Boolean(spec.selection),
             includeBuild: Boolean(spec.includeBuild),
             includeSecrets: Boolean(spec.includeSecrets)
           });
           signal.throwIfAborted();
 
-          const meta = await sender.call('prepare', {
+          const meta = await prepareRetry(sender, {
             sync: true,
             sourceDir: senderDir,
             targetEntries: scanned.entries,
             includeBuild: Boolean(spec.includeBuild),
             includeSecrets: Boolean(spec.includeSecrets)
-          });
+          }, spec.selection);
           preparedMeta = meta;
           preparedSender = sender;
           signal.throwIfAborted();
 
-          if (!meta.files) {
+          if (!meta.files && !meta.emptyDirs) {
             void sender.call('cancel', { id: meta.id }).catch(() => {});
             preparedMeta = null;
             return { ok: true, dest: receiverDir, ids: [], noChanges: true };
@@ -1010,15 +1078,16 @@ export async function retryWorkspaceCopy({ row, api, relay, copyTasks, onToast, 
         }
 
         onProgress(0, { phase: 'preparing', currentFile: '正在清点会话与项目文件…' });
-        const meta = await localPinned.call('prepare', {
+        const meta = await prepareRetry(localPinned, {
           agent: spec.sourceAgent,
           threadId: spec.threadId || undefined,
           workspaceId: spec.workspaceId || undefined,
           withFiles: Boolean(spec.withFiles),
           withThreads: spec.withThreads !== false,
+          includeGit: Boolean(spec.includeGit),
           includeBuild: Boolean(spec.includeBuild),
           includeSecrets: Boolean(spec.includeSecrets)
-        });
+        }, spec.selection);
         preparedMeta = meta;
         preparedSender = localPinned;
         signal.throwIfAborted();
@@ -1116,7 +1185,7 @@ export function openWorkspaceSync({ row, content, element, api, relay, copyTasks
   includeBuild.type = 'checkbox';
   includeBuild.checked = Boolean(baseSpec.includeBuild);
   const buildRow = element('label', '', 'config-check');
-  buildRow.append(includeBuild, element('span', '包含构建与依赖目录（.git、node_modules、.venv、缓存等）'));
+  buildRow.append(includeBuild, element('span', '包含构建与依赖目录（node_modules、.venv、缓存等）'));
 
   const includeSecrets = element('input');
   includeSecrets.type = 'checkbox';
@@ -1124,7 +1193,7 @@ export function openWorkspaceSync({ row, content, element, api, relay, copyTasks
   const secretRow = element('label', '', 'config-check');
   secretRow.append(includeSecrets, element('span', '包含环境与密钥文件（.env、.pem、.key 等敏感信息）'));
 
-  const hint = element('p', '仅传输新增或修改过的文件，保留两边原有未变动文件，不会删除目标目录里的其他文件。', 'subtext');
+  const hint = element('p', '比对后可勾选文件或整个文件夹。仅覆盖勾选的修改，不删除其他文件。Git 历史请通过 Git 同步。', 'subtext');
   const status = element('p', '', 'subtext');
   status.setAttribute('role', 'status');
   status.style.whiteSpace = 'pre-wrap';
@@ -1140,6 +1209,11 @@ export function openWorkspaceSync({ row, content, element, api, relay, copyTasks
 
   const fields = element('fieldset', '', 'create-form');
   fields.style.cssText = 'border:0;padding:0;margin:0;min-width:0';
+  const review = element('fieldset', '', 'copy-review');
+  review.hidden = true;
+  const edit = element('button', '修改同步选项', 'action-button');
+  edit.type = 'button';
+  edit.onclick = () => clearDiff();
   fields.append(
     title,
     field('同步方向', direction),
@@ -1151,11 +1225,14 @@ export function openWorkspaceSync({ row, content, element, api, relay, copyTasks
     secretRow,
     hint
   );
-  form.append(fields, status, submit, cancelBtn);
+  form.classList.add('copy-form');
+  const commit = element('div', '', 'copy-commit');
+  commit.append(status, submit);
+  form.append(fields, review, commit, cancelBtn);
   content.append(form);
 
   let diffState = null; // { sender, receiver, meta, targetConn, localPinned, pull, localDir, remoteDir }
-  let closed = false;
+  let closed = false, valid = true;
 
   function syncUi() {
     lanField.hidden = transport.value === 'relay';
@@ -1166,6 +1243,12 @@ export function openWorkspaceSync({ row, content, element, api, relay, copyTasks
     if (!diffState) return;
     const old = diffState;
     diffState = null;
+    review.hidden = true;
+    review.replaceChildren();
+    fields.hidden = false;
+    valid = true;
+    submit.disabled = false;
+    status.textContent = '';
     void old.sender?.call('cancel', { id: old.meta.id }).catch(() => {});
     try { old.targetConn?.close?.(); } catch { /* ignore */ }
     old.localPinned?.close?.();
@@ -1183,8 +1266,8 @@ export function openWorkspaceSync({ row, content, element, api, relay, copyTasks
 
   form.onsubmit = async event => {
     event.preventDefault();
-    if (closed) return;
-    fields.disabled = submit.disabled = true;
+    if (closed || !valid || submit.disabled) return;
+    fields.disabled = review.disabled = submit.disabled = true;
     try {
       const pull = direction.value === 'pull';
       const localDir = localInput.value.trim();
@@ -1205,12 +1288,14 @@ export function openWorkspaceSync({ row, content, element, api, relay, copyTasks
 
           const scanned = await receiver.call('scan-dir', {
             directory: receiverDir,
+            compact: true,
             includeBuild: includeBuild.checked,
             includeSecrets: includeSecrets.checked
           });
           if (closed) { targetConn.close(); localPinned.close(); return; }
           const meta = await sender.call('prepare', {
             sync: true,
+            review: true,
             sourceDir: senderDir,
             targetEntries: scanned.entries,
             includeBuild: includeBuild.checked,
@@ -1223,26 +1308,37 @@ export function openWorkspaceSync({ row, content, element, api, relay, copyTasks
             return;
           }
 
-          if (!meta.files) {
+          if (!meta.choices?.changes) {
+            await sender.call('cancel', { id: meta.id }).catch(() => {});
+            throw new Error('发送端暂不支持按文件选择，请先更新' + (pull ? '目标电脑' : '本机') + '上的 MORAI。');
+          }
+          if (!meta.files && !meta.emptyDirs) {
             void sender.call('cancel', { id: meta.id }).catch(() => {});
             targetConn.close();
             localPinned.close();
-            status.textContent = `两边项目文件完全一致（共核对 ${meta.unchangedFiles || 0} 个文件，无需传输）。`;
+            status.textContent = `共核对 ${meta.unchangedFiles || 0} 个文件，发送端没有需要同步的新增或修改。`;
             return;
           }
 
           diffState = { sender, receiver, meta, targetConn, localPinned, pull, localDir, remoteDir };
-          const dirLabel = pull ? '增量回传（目标电脑 → 本机）' : '增量传输（本机 → 目标电脑）';
-          const lines = [
-            dirLabel,
-            `新增 ${meta.addedFiles || 0} 个文件 · 更新 ${meta.updatedFiles || 0} 个文件 · 实际需传输 ${formatSize(meta.bytes)}`,
-            `未变更跳过 ${meta.unchangedFiles || 0} 个文件（省去 ${formatSize(meta.unchangedBytes || 0)}）`
-          ];
-          if (meta.skipped > 0) {
-            lines.push(`规则过滤跳过 ${meta.skipped} 项` + (meta.skippedBytes > 0 ? `（${formatSize(meta.skippedBytes)}）` : ''));
-          }
-          status.textContent = lines.join('\n');
+          fields.hidden = true;
+          review.hidden = false;
+          review.replaceChildren(element('strong', pull ? '增量回传 · 目标电脑 → 本机' : '增量推送 · 本机 → 目标电脑'), edit,
+            element('span', `${senderDir} → ${receiverDir}`, 'subtext'),
+            element('span', `跳过 ${meta.unchangedFiles} 个未变文件。勾选文件夹可选中其下的全部匹配项，未勾选项保持原状。`, 'subtext'));
+          diffState.view = createSyncSelection({
+            element, node: review, meta, formatSize,
+            excludedFiles: baseSpec.excludedFiles || baseSpec.selection?.excludedFiles,
+            onChange: ({ addedFiles, updatedFiles, emptyDirs, bytes, valid: canStart }) => {
+              valid = canStart;
+              submit.disabled = !valid;
+              status.textContent = valid
+                ? `新增 ${addedFiles} 个文件 · 覆盖 ${updatedFiles} 个文件` + (emptyDirs ? ` · ${emptyDirs} 个空文件夹` : '') + ` · ${formatSize(bytes)}`
+                : '请至少选择一个文件或文件夹。';
+            }
+          });
           submit.textContent = pull ? '确认增量回传' : '确认增量推送';
+          form.closest('dialog')?.scrollTo(0, 0);
           return;
         } catch (error) {
           try { targetConn?.close?.(); } catch { /* ignore */ }
@@ -1253,6 +1349,11 @@ export function openWorkspaceSync({ row, content, element, api, relay, copyTasks
 
       // Hand off to background task manager and close sheet into message center
       const current = diffState;
+      const selection = current.view.value();
+      current.meta = await current.sender.call('select', {
+        id: current.meta.id, selection: syncRequestSelection(current.meta.choices.changes, selection.selectedPaths)
+      });
+      if (closed) { void current.sender.call('cancel', { id: current.meta.id }).catch(() => {}); return; }
       diffState = null;
       const syncRetrySpec = {
         ...baseSpec,
@@ -1261,6 +1362,9 @@ export function openWorkspaceSync({ row, content, element, api, relay, copyTasks
         syncDirection: current.pull ? 'pull' : 'push',
         localDir: current.localDir,
         remoteDir: current.remoteDir,
+        selection,
+        excludedFiles: baseSpec.excludedFiles || baseSpec.selection?.excludedFiles || [],
+        includeGit: false,
         includeBuild: includeBuild.checked,
         includeSecrets: includeSecrets.checked,
         transport: transport.value,
@@ -1295,10 +1399,12 @@ export function openWorkspaceSync({ row, content, element, api, relay, copyTasks
       void handle.promise.catch(() => {});
       onBackground?.();
     } catch (error) {
+      clearDiff();
       status.textContent = error?.message || '同步准备失败。';
       submit.textContent = '比对差异';
     } finally {
-      fields.disabled = submit.disabled = false;
+      fields.disabled = review.disabled = false;
+      submit.disabled = !valid;
     }
   };
 }

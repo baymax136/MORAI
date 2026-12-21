@@ -40,7 +40,9 @@ export function parseOptions(args) {
 
 export function affected(path) {
   if (/^(docs\/|test\/|tools\/release\/|\.gitignore|.*\.md$|.*\.cmd$|.*\.command$|LICENSE$)/.test(path)) return [];
-  if (path.startsWith('mobile/android/app/src/test/')) return [];
+  if (path.startsWith('mobile/android/app/src/test/') || path.startsWith('tools/speech/voice3/qa/')) return [];
+  if (path.startsWith('tools/speech/voice3/')) return ['windows'];
+  if (path === 'public/speech-strategy.js') return platforms;
   if (path.startsWith('mobile/')) return ['android'];
   if (/^public\/(community|download|guide|landing)(\.|-)|^public\/(morai-wechat-|sw\.js$)/.test(path)) return ['web'];
   if (/^(public\/|relay-server\/build-static\.mjs$|assets\/酱酱\.mp3$)/.test(path)) return ['web','android'];

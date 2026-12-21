@@ -1,0 +1,6 @@
+# 冻结记录绑定源文件的字节，避免换行转换让重建校验失效。
+* text eol=lf
+blindlisten19.json text eol=crlf
+earcheck19.json text eol=crlf
+pairblind19.json text eol=crlf
+turntruth19.json text eol=crlf

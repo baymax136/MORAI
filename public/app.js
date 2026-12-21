@@ -1,16 +1,16 @@
 import { icon, referenceIcon } from './icons.js';
-import { installQuickSettings } from './quick-settings.js';
+import { installQuickSettings } from './quick-settings.js?v=voice-center-4';
 import { bindPetSize, isSettingLocked, lockControls } from './setting-controls.js';
-import { initRelayTransport } from './relay-transport.js?v=copy-hosts-1';
-import { openWorkspaceCopy, openWorkspaceSync, retryWorkspaceCopy } from './workspace-copy.js?v=retry-fix-1';
-import { createCopyTaskManager } from './copy-tasks.js?v=retry-fix-1';
+import { initRelayTransport } from './relay-transport.js?v=copy-select-1';
+import { openWorkspaceCopy, openWorkspaceSync, retryWorkspaceCopy } from './workspace-copy.js?v=copy-select-1';
+import { createCopyTaskManager } from './copy-tasks.js?v=copy-select-1';
 import { installConversationActivity } from './conversation-activity.js?v=retry-fix-1';
 import { copyText, element, formatTime, transcriptSearchContent } from './message.js';
 import { installPairing } from './pairing.js?v=pwa-colors-1';
 import { installSpeechTools, writeSpeechRange } from './speech-tools.js';
-import { installSpeechDiagnostics } from './speech-diagnostics.js';
-import { installPhoneSpeech } from './phone-speech.js';
-import { installVoice } from './voice.js';
+import { installPhoneSpeech } from './phone-speech.js?v=voice-center-4';
+import { installVoice } from './voice.js?v=voice-center-4';
+import { installOfflineDictation } from './offline-dictation.js';
 import { createAutoSpeakTracker, createTtsPlayer, markSpokenRows, selectAutoSpeakReplies, speechFingerprint } from './tts-player.js';
 import { installTtsControls } from './tts-controls.js';
 import { attachmentType, imageFilename, imageFormat, maxAttachments, maxAttachmentBytes, maxDocumentBytes } from './attachment-types.js';
@@ -18,9 +18,9 @@ import { installTaskPanels } from './task-panels.js';
 import { countTranscriptKeywords, createTranscript, highlightTranscriptKeywords } from './turns.js';
 import { filterReferences, installReferenceSuggestions } from './reference-suggestions.js';
 import { installQuestions, numberedOption, optionNumber } from './questions.js?v=collapse-1';
-import { installConfiguration } from './configuration.js?v=account-pools-2';
+import { installConfiguration } from './configuration.js?v=voice-center-4';
 import { installMachines } from './machines.js?v=activity-1';
-import { installChatgpt } from './chatgpt.js';
+import { installChatgpt } from './chatgpt.js?v=dictation-1';
 import { defaultConversationId } from './conversation-selection.js';
 import { showRemoteControl } from './remote-control.js';
 import { createSendQueue, reconcileOptimisticRows } from './send-queue.js';
@@ -1559,6 +1559,7 @@ const getVoiceFocus = () => preference('voice-focus', 'standard');
 const useDictation = () => phoneSpeech ? phoneSpeech.mode !== 'host'
   : Boolean(dictationToggle?.checked && window.__moraiAndroid?.dictate);
 function updateVoiceButton(live = state?.connection === 'live') {
+  phoneSpeech?.refreshHost?.();
   byId('voice').disabled = !voice.localActive &&
     (!live || (!useDictation() && machine?.capabilities?.serverTranscription === false));
 }
@@ -1568,13 +1569,15 @@ function syncVoiceAvailability() {
 }
 const phoneSpeech = installPhoneSpeech({
   android: window.__moraiAndroid, preference, savePreference, getMachine: voiceMachineId,
+  readRoute: () => machine?.capabilities?.voiceRoute,
+  useVoice3: () => machine?.capabilities?.voice3 === true,
   canStream: () => Boolean(machine?.capabilities?.streamingTranscription),
   phoneStream: () => machine?.capabilities?.phoneStream,
-  sampleSupported: () => machine?.capabilities?.speechSample === true,
   cloudProvider: () => machine?.capabilities?.speechProvider,
   cancel() { voice.cancel({ releaseMic: true }); chatgpt.cancelVoice(); },
-  changed: syncVoiceAvailability
+  changed() { syncVoiceAvailability(); configuration.refreshVoice(); }
 });
+installOfflineDictation({ android: window.__moraiAndroid, phone: phoneSpeech, copyText, focus: getVoiceFocus });
 if (!phoneSpeech && dictationToggle && window.__moraiAndroid?.dictationAvailable) {
   void window.__moraiAndroid.dictationAvailable().then(available => {
     if (!available) return;
@@ -1602,8 +1605,8 @@ const transcribeSpeech = (audio, format, signal, { live = false, refine = false 
   },
   body: audio, signal
 });
-const speechDiagnostics = installSpeechDiagnostics({ showSheet, closeSettingsMenu, copyText, element });
 const voiceOptions = {
+  useVoice3: () => machine?.capabilities?.voice3 === true,
   getSpeechProvider: () => machine?.capabilities?.speechProvider || '',
   canStream: () => Boolean(machine?.capabilities?.streamingTranscription),
   useDictation,
@@ -1611,7 +1614,6 @@ const voiceOptions = {
   localScope: () => paired && selected && machine?.id && conversationMode === 'codex' &&
     JSON.stringify([voiceMachineId(), machine.id, activeAgent, selected]),
   onLocalEnd: () => updateVoiceButton(),
-  onTiming: speechDiagnostics.record,
   getVoiceFocus,
   canCloudRefine: () => Boolean(machine?.capabilities?.cloudTranscriptionReady),
   canPreviewPolish: () => Boolean(machine?.capabilities?.localSpeechPolish),
@@ -4007,6 +4009,10 @@ function setting(label, key, entries, fallback) {
 const configPage = byId('configuration');
 const configuration = installConfiguration(api, {
   getMachineId: voiceMachineId,
+  useVoice3: () => machine?.capabilities?.voice3 === true,
+  readRoute: () => machine?.capabilities?.voiceRoute,
+  readPhone: () => phoneSpeech?.mode || (useDictation() ? 'system' : 'host'),
+  refreshPhone: route => phoneSpeech?.refreshHost?.(route),
   flushPreferences: flushUiPreferencesToHost,
   onTransferApplied() {
     void syncUiPreferencesFromHost();
@@ -4188,31 +4194,32 @@ voiceTriggerSetting.querySelector('select')?.addEventListener('change', () => {
   if (!byId('settings-menu')?.hidden) renderSettingsMenu();
 });
 const voiceDeliverySetting = setting('语音上屏', 'voice-delivery', [
-  ['hybrid', '预览 + 结束精修（默认 · 实时草稿，结束整段重排/重转）'],
-  ['whole', '整段识别（说完再一次性上屏 · 长句更准）'],
-  ['stream', '实时上屏（边说边逐字上屏）']
+  ['hybrid', '实时预览，结束精修（默认）'],
+  ['whole', '整段识别，说完上屏'],
+  ['stream', '边说边上屏']
 ], 'hybrid');
 voiceDeliverySetting.querySelector('select')?.addEventListener('change', () => {
   if (!byId('settings-menu')?.hidden) renderSettingsMenu();
 });
 const voiceLayoutSetting = setting('语音栏位', 'voice-layout', [
-  ['single', '单语音键（默认 · 点击开/关，停顿自动整理）'],
-  ['bar', '独立一行（输入框居中 · 语音 + 整理组合键）'],
-  ['toolbar', '并入下方工具栏（合并模型与审批）']
+  ['single', '单语音键（默认）'],
+  ['bar', '独立一行，显示语音和整理键'],
+  ['toolbar', '并入下方工具栏']
 ], 'single');
 voiceLayoutSetting.querySelector('select')?.addEventListener('change', () => {
   syncComposerLayout();
   if (!byId('settings-menu')?.hidden) renderSettingsMenu();
 });
-byId('config-browser').append(
+byId('config-appearance').append(
   setting('外观', 'theme', [['light', '浅色'], ['dark', '深色'], ['system', '跟随系统']], 'light'),
   setting('发送方式', 'enter', [['desktop', '电脑上回车发送'], ['send', '回车发送'], ['button', '点击按钮发送']], 'desktop'),
   setting('运行中发送', 'send-behavior', [['queue', '排队模式'], ['immediate', '引导模式']], 'queue'),
-  voiceTriggerSetting,
-  voiceDeliverySetting,
-  voiceLayoutSetting,
   frameRateSetting,
   relayBadgeSetting
+);
+byId('config-voice-input').append(
+  voiceTriggerSetting, voiceDeliverySetting, voiceLayoutSetting,
+  setting('降噪', 'voice-focus', [['standard', '标准'], ['near', '近讲'], ['strong', '强近讲']], 'standard')
 );
 
 function syncComposerLayout() {
@@ -4490,6 +4497,7 @@ function syncQuickControls() {
   byId('quick-show-quota').checked = preferenceFlag('show-quota');
   const quickAutoSpeak = byId('quick-auto-speak');
   if (quickAutoSpeak) quickAutoSpeak.checked = autoSpeakEnabled();
+  byId('config-auto-speak').checked = autoSpeakEnabled();
   const quickNotifySound = byId('quick-notify-sound');
   if (quickNotifySound) quickNotifySound.checked = preference('notify-sound', 'true') !== 'false';
   const quickNotifyBrowser = byId('quick-notify-browser');
@@ -4544,7 +4552,6 @@ async function refreshClients(signal) {
 }
 
 function reconcileClients() {
-  phoneSpeech?.refreshSample?.();
   const entries = visibleClients();
   if (!canOpenClient(activeAgent)) {
     if (entries.length) void switchAgent(entries[0].id);
@@ -4779,6 +4786,7 @@ function syncConfigRoute() {
   );
   if (open) {
     syncQuickControls();
+    byId('config-auto-speak').checked = autoSpeakEnabled();
     voice.cancel();
     pauseTts();
     resetFeedback();
@@ -4788,7 +4796,7 @@ function syncConfigRoute() {
     window.scrollTo(0, 0);
     // The target may have been hidden until the quick settings moved into the page.
     const panel = location.hash && byId(location.hash.slice(1));
-    if (panel && panel.matches('.config-panel')) requestAnimationFrame(() => {
+    if (panel && panel.matches('.config-panel:not(.config-inactive)') && !['config-voice', 'config-speech', 'config-tts'].includes(panel.id)) requestAnimationFrame(() => {
       if (!configPage.hidden && !panel.hidden && location.hash === '#' + panel.id) {
         panel.scrollIntoView({ block: 'start' });
       }
@@ -4920,6 +4928,7 @@ for (const btn of document.querySelectorAll('[data-voice-focus]')) {
   btn.addEventListener('click', () => {
     const mode = btn.dataset.voiceFocus;
     savePreference('voice-focus', mode);
+    byId('config-voice-focus').value = mode;
     renderSettingsMenu();
     if (useDictation() && (!phoneSpeech || phoneSpeech.mode === 'system')) {
       showFeedback('设置已保存。系统离线听写由安卓处理录音，不使用近讲降噪。');
@@ -4974,9 +4983,10 @@ for (const [quickId, configId, key, update] of [
     update();
   });
 }
-byId('quick-auto-speak')?.addEventListener('change', event => {
+for (const toggle of [byId('config-auto-speak'), byId('quick-auto-speak')]) toggle?.addEventListener('change', event => {
   const checked = event.target.checked;
   savePreference('auto-speak', String(checked));
+  byId('config-auto-speak').checked = byId('quick-auto-speak').checked = checked;
   if (checked) claimTtsClient(true);
   else pauseTts();
   showFeedback(checked ? '已开启：收到 AI 回复后自动语音播报。' : '已关闭自动语音播报。');
@@ -4985,10 +4995,10 @@ if (globalThis.moraiPetSounds) {
   byId('quick-notify-sound')?.closest('label')?.remove();
   globalThis.moraiPetSounds.postMessage(JSON.stringify({ action: 'init', enabled: preference('notify-sound', 'true') !== 'false' }));
 }
-if (!openTtsList) byId('quick-tts-list')?.setAttribute('hidden', '');
+if (!openTtsList) byId('config-tts-list').hidden = byId('quick-tts-list').hidden = true;
 const syncQuickPetSize = bindPetSize(byId('quick-pet-size'), byId('quick-pet-size-presets'), floatingPet.getSize(), changePetSize);
 const showQuickPreferences = installQuickSettings();
-byId('quick-tts-list')?.addEventListener('click', () => {
+for (const button of [byId('quick-tts-list'), byId('config-tts-list')]) button?.addEventListener('click', () => {
   closeSettingsMenu();
   openTtsList?.();
 });
@@ -5216,12 +5226,6 @@ byId('config-back').addEventListener('click', event => {
     syncChatPath();
     syncConfigRoute();
   }
-});
-configPage.querySelector('nav').addEventListener('click', event => {
-  const link = event.target.closest('a');
-  if (!link) return;
-  event.preventDefault();
-  document.querySelector(link.hash).scrollIntoView({ block: 'start' });
 });
 window.addEventListener('popstate', syncConfigRoute);
 byId('config-model').addEventListener('click', () => byId('model-trigger').click());
@@ -7148,7 +7152,8 @@ function applySyncedUiPreferences() {
     ['send-behavior', 'queue'],
     ['voice-trigger', 'toggle'],
     ['voice-delivery', 'hybrid'],
-    ['voice-layout', 'single']
+    ['voice-layout', 'single'],
+    ['voice-focus', 'standard']
   ];
   for (const [key, fallback] of selectMap) byId('config-' + key).value = preference(key, fallback);
   if (remoteFrameRate) remoteFrameRate.checked = preference('remote-fps-indicator', 'on') === 'on';

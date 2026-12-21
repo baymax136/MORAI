@@ -182,7 +182,8 @@ def conflict(t):
 
 def hold(t):
     if not isinstance(t,str)or not 7<=len(t)<=5000:return
-    import restated19
+    import restated19,groundedit19
+    if groundedit19.held(t):return t,dict(keepRecord=1,revisionDeferred=1,magnitudeConflict=1)
     if restated19.uncertain(t):return t,dict(keepRecord=1,revisionDeferred=1,uncertainThought=1)
     if HELD.search(t):return t,dict(keepRecord=1,revisionDeferred=1,retainedContext=1)
     if conflict(t):return t,dict(keepRecord=1,revisionDeferred=1,conflictingCount=1)
@@ -191,6 +192,9 @@ def hold(t):
 def review(editor,t,initial):
     """Retraction of an attribute must not replace its own head noun."""
     import turnrules19,dialogrule19,restated19
+    import groundedit19,estimate19
+    if v:=estimate19.match(editor,t,initial,PENDING):return v
+    if v:=groundedit19.consider(editor,t,initial,PENDING):return v
     if v:=restated19.consider(editor,t,initial,PENDING):return v
     if not isinstance(t,str)or not 7<=len(t)<=94 or not RETRACTION.search(t):return
     kept=t,dict(keepRecord=1,revisionDeferred=1,negativeModifier=1)

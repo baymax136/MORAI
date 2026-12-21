@@ -107,7 +107,6 @@ final class SpeechModels {
             .put("version", SpeechArchive.VERSION).put("supported", !engine.abi().isEmpty());
         String job = pending;
         return new JSObject().put("livePcm", true).put("voiceFocus", true).put("speakerFilter", true)
-            .put("speechSample", true)
             .put("models", list).put("engine", runtime).put("busy", job == null ? "" : job)
             .put("received", downloaded).put("limited", PhoneRecognizer.limited(context));
     }

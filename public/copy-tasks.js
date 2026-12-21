@@ -87,8 +87,23 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
   function persist(key, rows) {
     try {
       const serializable = rows.slice(0, MAX_HISTORY).map(({ _onUpdate, ...rest }) => rest);
-      if (serializable.length) localStorage.setItem(key, JSON.stringify(serializable));
-      else localStorage.removeItem(key);
+      if (!serializable.length) return localStorage.removeItem(key);
+      try {
+        localStorage.setItem(key, JSON.stringify(serializable));
+      } catch (error) {
+        if (error.name !== 'QuotaExceededError') throw error;
+        // A large sync can select tens of thousands of paths. Never replace an
+        // interrupted selection with "all" if the browser cannot retain it.
+        for (const row of serializable) {
+          if (!row.retrySpec?.selection?.selectedPaths) continue;
+          if (row.status === 'done') row.retrySpec = { ...row.retrySpec, selection: undefined };
+          else {
+            row.retrySpec = null;
+            row.selectionUnavailable = true;
+          }
+        }
+        localStorage.setItem(key, JSON.stringify(serializable));
+      }
     } catch { /* ignore quota errors */ }
   }
 
@@ -230,7 +245,7 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
         if (result.transport) row.transport = result.transport;
         if (result.endpoint) row.endpoint = result.endpoint;
         if (result.wireBytes != null) row.wireBytes = result.wireBytes;
-        row.currentFile = result?.noChanges ? '两边文件完全一致，无需传输' : '校验通过，已保存';
+        row.currentFile = result?.noChanges ? '所选范围无需同步' : '校验通过，已保存';
         row.updatedAt = Date.now();
         persist(key, rows);
         row._onUpdate?.(row, result);
@@ -437,6 +452,7 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
       if (row.label) card.append(element('div', `在目标电脑「管理客户端」勾选「${row.label}」查看`, 'subtext copy-task-meta'));
     } else {
       card.append(element('div', `${new Date(row.time).toLocaleString()} · ${row.error || statusText(row)}`, 'subtext copy-task-meta'));
+      if (row.selectionUnavailable) card.append(element('div', '浏览器未能保存选择范围，请从已完成的项目重新比对。', 'subtext copy-task-meta'));
     }
 
     return card;

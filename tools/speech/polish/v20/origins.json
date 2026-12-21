@@ -1,0 +1,32 @@
+{
+  "13": {
+    "path": "SPEECHIO_ASR_ZH00013/test-00000-of-00001.parquet",
+    "hash": "8478e5bf91189aee742681752ee8b4fe65b1918bbd5da6d7f067bb7c8b5bef2f",
+    "size": 205032661
+  },
+  "14": {
+    "path": "SPEECHIO_ASR_ZH00014/test-00000-of-00001.parquet",
+    "hash": "dfbb4f778cba2b50ccfb7d5739e057eecfa2458d544b5f0ecc0a326578031f2f",
+    "size": 116476040
+  },
+  "17": {
+    "path": "SPEECHIO_ASR_ZH00017/test-00000-of-00001.parquet",
+    "hash": "82dc2f4fb0fabc30d051f85167ed9462cabe07bd30f5d4c772c544412fde0b94",
+    "size": 207042277
+  },
+  "19": {
+    "path": "SPEECHIO_ASR_ZH00019/test-00000-of-00001.parquet",
+    "hash": "52b112a0dbb8b46e90460932ddf0e02f24a27d8c0e8e5dea48c12c4c991d8e27",
+    "size": 80144905
+  },
+  "21": {
+    "path": "SPEECHIO_ASR_ZH00021/test-00000-of-00001.parquet",
+    "hash": "7fe119b08b6c264188fb1f660690fca45992822f4207bbcbcde00206675c9dec",
+    "size": 200074765
+  },
+  "06": {
+    "path": "SPEECHIO_ASR_ZH00006/test-00000-of-00001.parquet",
+    "hash": "d1fd65d450d22917576894f9c9fbf3cdda07dcd8718e31f195b565e34f1c1f32",
+    "size": 190916933
+  }
+}

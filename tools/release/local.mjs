@@ -91,6 +91,13 @@ export function build(plan,out,temp,startMac) {
   npm('run','dist:win','--','--publish','never','--config.directories.output='+temp,'--config.electronDist=node_modules/electron/dist');
   const app = join(temp,'win-unpacked/resources/app');
   if (json(join(app,'package.json')).version!==versionOf(plan.next.windows) || sha(join(app,'public/download.html'))!==sha('public/download.html')) throw Error('Windows 安装包版本或下载页不同步');
+  run(join(temp, 'win-unpacked/MORAI.exe'), ['tools/release/check-speech.cjs', app, 'x64'],
+    { env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, timeout: 30000 });
+  const voice = join(app, '..', 'voice3');
+  if (!existsSync(join(voice,'MORAI-Input.exe'))) throw Error('未打包 Windows 语音进程');
+  for (const name of ['voice.py','dictation.py','editor.py','speech.py','evidence.py']) {
+    if (sha(join(voice,name)) !== sha(join('tools/speech/voice3',name))) throw Error('语音组件版本不一致 ' + name);
+  }
   for (const name of targets.windows) copyFileSync(join(temp,name),join(out,'windows',name));
 }
 export function manifest(plan,out) {

@@ -1,0 +1,108 @@
+    // Manual insertions are only offered after uninterrupted replay of the
+    // same local source. A cue cannot edit the left pane or verified draft.
+    PointOfInterest heardCue;
+
+    static bool CanLocate(PointOfInterest p) {
+        if(p==null || p.kind!="critical" || p.segment<=0 || p.startMs<0 ||
+           p.endMs<=p.startMs || p.channel!=0 || p.compareMs!=null || p.isolateMs!=null ||
+           String.IsNullOrEmpty(p.sourceCue) || p.sourceCue.Length>9 ||
+           p.cueOffset<2 || p.cueOffset>p.sourceCue.Length-2 ||
+           String.IsNullOrEmpty(p.listenFor) || p.listenFor.Length!=2 ||
+           p.sourceCue.Contains(p.listenFor)) return false;
+        string[] allowed={"我们","咱们","你们","他们","然后","还有","因为","之前","所以","本来","当时","现在"};
+        if(Array.IndexOf(allowed,p.listenFor)<0) return false;
+        foreach(char ch in p.sourceCue) if((ch<'一' || ch>'鿿') && ch!='，' && ch!=',') return false;
+        return p.sourceCue[p.cueOffset]>='一' && p.sourceCue[p.cueOffset]<='鿿';
+    }
+
+    int[] CueSpan(PointOfInterest p) {
+        if(!CanLocate(p) || heardCue!=p || points.SelectedItem!=p ||
+           HasOptions || NeedsReview || verified==null || shown==null || !preserve ||
+           readableMode || explicitMode || fillerMode || shown.revisionBase!=null ||
+           shown.fallback!=0 || shown.spans==null || shown.text!=output.Text ||
+           shown.times==null || shown.markers==null || Array.IndexOf(shown.markers,p)<0 ||
+           p.segment>shown.times.Length) return null;
+        int[] times=shown.times[p.segment-1];
+        if(times==null || times.Length!=2 || p.startMs<times[0] || p.endMs>times[1]+1) return null;
+        foreach(PointOfInterest other in shown.markers)
+            if(other!=p && other!=null && other.segment==p.segment) return null;
+        int start=WordPosition(p.segment,p.sourceCue);
+        if(start<0) return null;
+        int end=start+p.sourceCue.Length,dst=start;
+        foreach(int[] v in shown.spans) {
+            if(v==null || v.Length!=4 || v[1]<v[0] || v[3]<0) return null;
+            if(v[1]<=start) dst+=v[3]-(v[1]-v[0]);
+            else if(v[0]<end) return null;
+        }
+        if(dst<0 || dst+p.sourceCue.Length>shown.text.Length ||
+           shown.text.Substring(dst,p.sourceCue.Length)!=p.sourceCue) return null;
+        int at=start+p.cueOffset;
+        return new[]{at,at,dst+p.cueOffset,p.listenFor.Length};
+    }
+
+    bool InsertCue(PointOfInterest p) {
+        var span=CueSpan(p);
+        if(span==null || busy) return false;
+        var revised=shown.text.Insert(span[2],p.listenFor);
+        var spans=new int[shown.spans.Length+1][];
+        int slot=0;
+        for(int j=0;j<shown.spans.Length;j++) {
+            var old=(int[])shown.spans[j].Clone();
+            if(old[0]<span[0]) {spans[j]=old;slot++;}
+            else {old[2]+=span[3];spans[j+1]=old;}
+        }
+        spans[slot]=span;
+        heardCue=null;
+        Display(new Reply{text=revised,spans=spans,markers=shown.markers,times=shown.times,
+            ms=shown.ms,generated=shown.generated,fallback=shown.fallback,mode="faithful"});
+        SelectChange(slot);
+        info.Text="已按你的选择补入“"+p.listenFor+"”。可以单独还原，更新预览会重新计算。";
+        Sync();
+        return true;
+    }
+
+    void AskCue() {
+        var p=heardCue;
+        if(busy || !ready || CueSpan(p)==null) return;
+        string note="第 "+p.segment+" 段是否确实说了“"+p.listenFor+"”？\r\n\r\n"+
+            "原稿    "+p.sourceCue+"\r\n补入后    "+p.sourceCue.Insert(p.cueOffset,"【"+p.listenFor+"】")+
+            "\r\n\r\n只有你确认听到才补入。请特别留意是谁说的、说的是谁。修改只作用于右侧结果，可单独还原。";
+        if(MessageBox.Show(this,note,"核对原声，确认补字",MessageBoxButtons.YesNo,
+            MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes) InsertCue(p);
+    }
+
+    void CheckCue() {
+        string x="🙂上段有改动。\n然后去看，继续走。";
+        var p=new PointOfInterest{kind="critical",segment=2,startMs=2210,endMs=3580,
+                sourceCue="然后去看",cueOffset=2,listenFor="我们"};
+        int first=x.IndexOf("上段",StringComparison.Ordinal),last=x.Length-1;
+        var reply=new Reply{draft=x,text=x.Insert(first,"在").Insert(last+1,"吧"),verified=x,
+            times=new[]{new[]{0,2200},new[]{2200,4100}},markers=new[]{p},deep=deepMode,
+            spans=new[]{new[]{first,first,first,1},new[]{last,last,last+1,1}}};
+        input.Text=x; Display(reply); LoadPoints(reply); Sync();
+        if(InsertCue(p) || CueSpan(p)!=null) throw new Exception("Cue must be heard first");
+        heardCue=p;
+        if(!InsertCue(p) || input.Text!=x || verified!=x ||
+            output.Text!=reply.text.Replace("然后去看","然后我们去看") ||
+            shown.spans.Length!=3 || current!=1 || shown.spans[2][2]!=last+3)
+            throw new Exception("Cue placement");
+        heardCue=p;
+        if(InsertCue(p)) throw new Exception("Cue inserted twice");
+        RestoreChange();
+        if(output.Text!=reply.text || shown.spans.Length!=2 || shown.spans[1][2]!=last+1)
+            throw new Exception("Cue rollback");
+        heardCue=p; p.cueOffset=-1;
+        if(CueSpan(p)!=null) throw new Exception("Invalid cue offset");
+        p.cueOffset=2; p.listenFor="没有";
+        if(CueSpan(p)!=null) throw new Exception("Unsafe cue");
+        p.listenFor="我们";p.endMs=4200;
+        if(CueSpan(p)!=null) throw new Exception("Cue in other segment");
+        p.endMs=3580;
+        if(CueSpan(p)==null) throw new Exception("Cue validation");
+        points.SelectedIndex=1;
+        if(heardCue!=null || InsertCue(p)) throw new Exception("Stale selection");
+        points.SelectedIndex=0; heardCue=p;
+        input.AppendText("改了");
+        if(InsertCue(p) || verified!=null) throw new Exception("Stale draft");
+        input.Clear();Sync();
+    }

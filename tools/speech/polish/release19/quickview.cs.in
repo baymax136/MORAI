@@ -1,0 +1,39 @@
+    Label interimView;
+    volatile int importing;
+    int firstLines;
+
+    // This label has no edit/selection actions and never becomes the original
+    // or the result. A stale update from a completed import is ignored.
+    void ShowInterim(int token, string phrase, int section, int total) {
+        if(IsDisposed || token!=importing || (token&1)==0 || !busy || input.TextLength!=0) return;
+        if(string.IsNullOrEmpty(phrase)) {
+            info.Text="正在本机核验第 "+section+" / "+total+" 段。";
+            return;
+        }
+        interimView.Text="初稿待核验    "+section+" / "+total+"\n\n"+phrase;
+        interimView.Visible=true;
+        interimView.BringToFront();
+        info.Text="正在核对原声。核验完成后可查看并复制结果。";
+    }
+
+    void StopInterim() {
+        ++importing;
+        interimView.Visible=false;
+        interimView.Text=String.Empty;
+    }
+
+    void CheckInterim() {
+        if(input.TextLength!=0 || busy) throw new Exception("Initial preview state");
+        busy=true;
+        ++importing;
+        int token=importing;
+        var before=output.Text;
+        ShowInterim(token,"甲乙",1,2);
+        if(!interimView.Text.EndsWith("甲乙") || input.TextLength!=0 || output.Text!=before)
+            throw new Exception("Interim draft was committed");
+        StopInterim();
+        ShowInterim(token,"丙丁",2,2);
+        if(interimView.Text.Length!=0 || input.TextLength!=0)
+            throw new Exception("Stale draft");
+        busy=false;
+    }

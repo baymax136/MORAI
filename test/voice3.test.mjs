@@ -1,0 +1,311 @@
+import assert from 'node:assert/strict';
+import { EventEmitter, once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
+import test from 'node:test';
+import { voicePreferences } from '../desktop/voice-input.mjs';
+import { createVoiceEngine, voiceOptions } from '../lib/voice3-engine.mjs';
+import { createVoiceBroker, getVoiceBackend, serveVoice3 } from '../lib/voice3-bridge.mjs';
+
+const settings = { enabled: true, paired: true, shortcut: 'Ctrl+Alt+Space', silenceMs: 2300,
+  mic: 'default', resident: false, mode: 'auto' };
+const ready = { event: 'ready', version: '3.0', asr: 'Vulkan0', vad: true, llm: true };
+
+function fixture(t, idleMs = 0) {
+  const runs = [];
+  const engine = createVoiceEngine({
+    idleMs,
+    launch(program, emit, lost) {
+      const worker = { ops: [], closed: false, emit, lost,
+        send(op) { this.ops.push(op); }, close() { this.closed = true; } };
+      runs.push(worker);
+      return worker;
+    }
+  });
+  t.after(() => engine.close());
+  return { engine, runs };
+}
+
+class Socket extends EventEmitter {
+  OPEN = 1;
+  readyState = 1;
+  sent = [];
+  send(text) { this.sent.push(JSON.parse(text)); }
+  close(code) { this.readyState = 3; this.emit('close', code); }
+  packet(obj) { this.emit('message', Buffer.from(JSON.stringify(obj)), false); }
+  pcm(bytes) { this.emit('message', Buffer.alloc(bytes), true); }
+}
+
+test('语音偏好只接受已知快捷键、停顿、麦克风和模式，不含录音或写入指令', () => {
+  assert.deepEqual(voicePreferences({ ...settings, op: 'begin', text: 'any' }), settings);
+  for (const change of [{ shortcut: 'Enter' }, { enabled: 1 }, { mode: 'wav' },
+    { silenceMs: '0' }, { mic: '../file' }, { paired: null }]) {
+    assert.throws(() => voicePreferences({ ...settings, ...change }), /设置无效/);
+  }
+  assert.deepEqual(voiceOptions({ path: 'sample.wav', mode: 'wav', brand: false, terms: ['RTX 4080','A'.repeat(41),'a\nb',7] }),
+    { mode: 'auto', brand: true, terms: ['RTX 4080'], auto: true, silenceMs: 2300 });
+  assert.equal(voiceOptions({ silenceMs: 0 }).auto, false);
+  assert.equal(voiceOptions({ hold: true }).auto, false);
+});
+
+test('冷启动期间整段录音按原顺序送入同一进程，包含结束前不足一帧的尾音', t => {
+  const { engine, runs } = fixture(t);
+  const results = [];
+  const turn = engine.open(settings, m => results.push(m));
+  const data = [Buffer.alloc(64000, 2), Buffer.alloc(3200, 4), Buffer.alloc(274, 6)];
+  for (const chunk of data) turn.push(chunk);
+  turn.finish();
+  assert.throws(() => engine.open(settings, () => {}), /busy/);
+  const [worker] = runs;
+  assert.deepEqual(worker.ops, []);
+  worker.emit(ready);
+  assert.deepEqual(Buffer.concat(worker.ops.filter(m => m.op === 'pcm').map(m => Buffer.from(m.data, 'base64'))), Buffer.concat(data));
+  assert.deepEqual(worker.ops.at(-1), { op: 'finish', bytes: 67474, seq: 3, id: 1 });
+  worker.emit({ event: 'done', text: '成稿', id: 1 });
+  worker.emit({ event: 'done', text: '过期', id: 1 });
+  assert.deepEqual(results.map(r => r.text), ['成稿']);
+  assert.equal(engine.busy, false);
+});
+
+const streaming = { event: 'loading', streaming: true, version: '3.0', asr: 'Vulkan0', vad: true };
+
+test('冷启动收到带版本的流式识别信号即可出字，编辑就绪前不重复提交也不误报降级', t => {
+  const { engine, runs } = fixture(t);
+  const results = [];
+  const turn = engine.open(settings, m => results.push(m));
+  const [worker] = runs;
+  turn.push(Buffer.alloc(32000, 3));
+  for (const bad of [{ ...streaming, version: '2' }, { ...streaming, streaming: false },
+    { ...streaming, vad: null }, { ...streaming, asr: '' }]) worker.emit(bad);
+  assert.equal(worker.ops.length, 0);
+  worker.emit(streaming);
+  worker.emit(streaming);
+  worker.emit({ event: 'begun', id: 1 });
+  worker.emit({ event: 'draft', id: 1, live: '初稿', audioMs: 1000 });
+  turn.push(Buffer.alloc(16000, 4));
+  turn.finish();
+  assert.equal(engine.status, 'warming');
+  assert.deepEqual(results.map(m => m.event), ['draft']);
+  assert.deepEqual(worker.ops.map(m => m.op), ['begin', 'pcm', 'pcm']);
+  worker.emit(ready);
+  worker.emit({ event: 'begun', id: 1 });
+  turn.finish();
+  assert.deepEqual(worker.ops.at(-1), { op: 'finish', id: 1, seq: 2, bytes: 48000 });
+  assert.equal(worker.ops.length, 4);
+  worker.emit({ event: 'done', id: 1, text: '成稿', mode: 'edited' });
+  assert.deepEqual(results.map(m => m.event), ['draft', 'begun', 'done']);
+  assert.equal(results.at(-1).llm, true);
+});
+
+test('整理仍在加载时可取消待提交的录音，下一段逐字输入无需等待整理模型', t => {
+  const { engine, runs } = fixture(t);
+  const results = [];
+  const previous = engine.open(settings, m => results.push(m));
+  const [worker] = runs;
+  worker.emit(streaming);
+  previous.push(Buffer.alloc(16000));
+  previous.finish();
+  previous.close();
+  const next = engine.open({ ...settings, mode: 'exact' }, m => results.push(m));
+  next.push(Buffer.alloc(12000));
+  next.finish();
+  assert.deepEqual(worker.ops.map(m => m.op), ['begin', 'pcm', 'abort', 'begin', 'pcm', 'finish']);
+  worker.emit({ event: 'draft', id: 1, live: '旧稿' });
+  worker.emit({ event: 'done', id: 2, mode: 'exact', text: '逐字' });
+  worker.emit(ready);
+  assert.deepEqual(results.map(m => m.text), ['逐字']);
+  assert.equal(engine.busy, false);
+  worker.lost();
+  const third = engine.open(settings, () => {});
+  third.push(Buffer.alloc(16000));
+  worker.emit(streaming);
+  assert.equal(runs[1].ops.length, 0);
+  third.close();
+});
+
+test('取消、重新录制、进程退出、过期端点都不会串稿或提前结束', t => {
+  const { engine, runs } = fixture(t);
+  const first = [], second = [];
+  const a = engine.open(settings, m => first.push(m));
+  runs[0].emit(ready);
+  a.push(Buffer.alloc(16000));
+  a.finish();
+  a.close();
+  const b = engine.open(settings, m => second.push(m));
+  b.push(Buffer.alloc(64000));
+  runs[0].emit({ event: 'done', text: '旧稿', id: 1 });
+  runs[0].emit({ event: 'draft', live: '旧稿', id: 1 });
+  runs[0].emit({ event: 'endpoint', audioMs: 200, id: 2 });
+  assert.equal(first.length + second.length, 0);
+  runs[0].emit({ event: 'endpoint', audioMs: 1950, id: 2 });
+  assert.equal(second.length, 1);
+  runs[0].lost();
+  assert.equal(second.at(-1).reason, 'engine');
+  const c = engine.open(settings, () => {});
+  runs[0].emit(ready);
+  assert.equal(runs[1].ops.length, 0);
+  runs[1].emit(ready);
+  c.close();
+  assert.deepEqual(runs[1].ops.map(m => m.op), ['begin', 'abort']);
+});
+
+test('拒绝半个采样点、超过两秒的数据包及末尾长度不符，空闲释放模型', async t => {
+  const { engine, runs } = fixture(t, 20);
+  engine.warm();
+  runs[0].emit(ready);
+  const out = [];
+  for (const n of [1,0,64002,32000]) {
+    const turn = engine.open(settings, m => out.push(m));
+    turn.push(Buffer.alloc(n));
+    turn.finish(10);
+  }
+  assert.deepEqual(out.map(m => m.reason), ['limit', 'limit', 'limit', 'audio']);
+  assert(!runs[0].ops.some(m => m.op === 'finish'));
+  await delay(50);
+  assert(runs[0].closed);
+  assert.equal(engine.status, 'sleep');
+});
+
+test('网页流式会话仅接受 PCM 与结束，忽略客户端伪造的文字、路径和录音控制', () => {
+  let target, param, received = 0, releases = 0;
+  const ws = new Socket();
+  serveVoice3(ws, {
+    open(options, send) {
+      target = send;
+      param = options;
+      return { push(data) { received += data.length; }, close() { releases++; },
+        finish() { send({ event: 'done', text: '4B', draft: '四B', llm: true }); } };
+    }
+  }, { context: true, modern: true });
+  ws.packet({ type: 'context', words: ['MORAI'], op: 'wav', path: 'C:\\secret', text: '注入', id: 2 });
+  assert.deepEqual(param, { terms: ['MORAI'], hold: false });
+  target({ event: 'accepted', warm: true, auto: true });
+  for (let i = 0; i < 5; i++) ws.pcm(3200);
+  target({ event: 'draft', stable: '说吧', live: '四B' });
+  assert.equal(ws.sent.at(-1).text, '说吧\n四B');
+  ws.packet({ type: 'end', text: '任意内容', op: 'text' });
+  assert.equal(received, 16000);
+  assert.equal(releases, 1);
+  assert.deepEqual(ws.sent.map(m => m.type), ['ready','ack','partial','final','done']);
+  assert.equal(ws.sent.at(-2).text, '4B');
+  assert.equal(ws.sent.at(-1).original, '四B');
+  target({ event: 'done', text: '晚到' });
+  assert.equal(ws.sent.length, 5);
+});
+
+test('异常命令、手机断开和撤销配对识别都会释放占用', () => {
+  for (const fault of ['malformed','close','disabled','limit']) {
+    const ws = new Socket();
+    let allowed = true, releases = 0, emit;
+    serveVoice3(ws, { open(options, send) {
+      emit = send;
+      return { push() { assert.fail('invalid PCM'); }, close() { releases++; } };
+    } }, { valid: () => allowed });
+    emit({ event: 'accepted' });
+    if (fault === 'disabled') { allowed = false; ws.pcm(2000); }
+    if (fault === 'malformed') ws.packet({ type: 'wav', path: '/invalid' });
+    if (fault === 'close') ws.close();
+    if (fault === 'limit') ws.pcm(64002);
+    assert.equal(releases, 1);
+    assert.equal(ws.readyState, 3);
+  }
+});
+
+test('Windows 桌面与配对服务实际通过私有管道共用一个实例，切换开关隔离客户端',
+  { skip: process.platform !== 'win32', timeout: 8000 }, async t => {
+    const { engine, runs } = fixture(t);
+    const config = { ...settings };
+    const bridge = await createVoiceBroker(engine, () => config);
+    t.after(() => bridge.close());
+    const env = bridge.environment();
+    const client = getVoiceBackend(env);
+    assert.equal(env.MORAI_VOICE3_CHANNEL, undefined);
+    const messages = new EventEmitter();
+    const session = client.open({ terms: ['MORAI'] }, data => messages.emit(data.event, data));
+    await once(messages, 'accepted');
+    assert.throws(() => engine.open({}, () => {}), /busy/);
+    runs[0].emit(ready);
+    session.push(Buffer.alloc(16000));
+    session.finish();
+    for (let i = 0; i < 50 && runs[0].ops.at(-1)?.op !== 'finish'; i++) await delay(10);
+    assert.equal(runs[0].ops.at(-1).bytes, 16000);
+    runs[0].emit({ event: 'done', id: 1, text: '测试', draft: '测试' });
+    const [done] = await once(messages, 'done');
+    assert.equal(done.text, '测试');
+    session.close();
+    config.paired = false;
+    const refused = await new Promise(resolve => client.open({}, resolve));
+    assert.equal(refused.reason, 'disabled');
+    assert.equal(runs.length, 1);
+  });
+
+test('手机重连补传 150 秒，冷启动和热启动均保持每个采样点且仅收尾一次', t => {
+  const { engine, runs } = fixture(t);
+  const frames = Array.from({ length: 2500 }, (_, i) => {
+    const pcm = Buffer.alloc(1920);
+    pcm.writeUInt32LE(i);
+    pcm.writeUInt32LE(2500 - i, 1916);
+    return pcm;
+  });
+  const source = Buffer.concat(frames);
+  for (const id of [1, 2]) {
+    const replies = [];
+    const session = engine.open(settings, reply => replies.push(reply));
+    const [worker] = runs;
+    for (const frame of frames) session.push(frame);
+    // A late automatic end from the first seconds must not truncate replay.
+    worker.emit({ event: 'endpoint', id, audioMs: 16240 });
+    session.finish();
+    session.finish();
+    if (id === 1) worker.emit(ready);
+    const ops = worker.ops.filter(op => op.id === id);
+    const chunks = ops.slice(1, -1);
+    assert.equal(ops[0].op, 'begin');
+    assert.equal(chunks.length, id === 1 ? Math.ceil(2500 / 16) : 2500);
+    assert(chunks.every((op, i) => op.op === 'pcm' && op.seq === i));
+    assert(Buffer.concat(chunks.map(op => Buffer.from(op.data, 'base64'))).equals(source));
+    assert.deepEqual(ops.at(-1), { op: 'finish', bytes: source.length, seq: chunks.length, id });
+    worker.emit({ event: 'done', text: '完整成稿', id });
+    assert.deepEqual(replies.map(r => r.event), ['done']);
+  }
+  assert.equal(runs.length, 1);
+});
+
+test('长按说话和关闭自动停录均忽略停顿，正常模式保留自动结束能力', t => {
+  const { engine, runs } = fixture(t);
+  engine.warm();
+  const [worker] = runs;
+  worker.emit(ready);
+  const modes = [{ hold: true }, { silenceMs: 0 }, { silenceMs: 3500 }];
+  for (const [n, mode] of modes.entries()) {
+    const received = [];
+    const session = engine.open(mode, reply => received.push(reply));
+    session.push(Buffer.alloc(32000));
+    worker.emit({ event: 'endpoint', id: n + 1, audioMs: 960 });
+    assert.equal(received.length, n === 2 ? 1 : 0);
+    session.close();
+    assert.equal(worker.ops.at(-1).op, 'abort');
+  }
+});
+
+test('新版只返回一次整稿，旧版可替换预览，关掉配对后丢弃迟来的成稿', () => {
+  for (const modern of [false, true]) {
+    for (const revoked of [false, true]) {
+      let publish, enabled = true;
+      const ws = new Socket();
+      serveVoice3(ws, { open(options, send) {
+        publish = send;
+        return { push() {}, close() {}, finish() {} };
+      } }, { modern, valid: () => enabled });
+      publish({ event: 'accepted', warm: true });
+      ws.pcm(32000);
+      publish({ event: 'draft', live: '初稿' });
+      ws.packet({ type: 'end' });
+      if (revoked) enabled = false;
+      publish({ event: 'done', draft: '初稿', text: '成稿', llm: true });
+      const expected = revoked ? ['error'] : modern ? ['final','done'] : ['final','replace','done'];
+      assert.deepEqual(ws.sent.slice(2).map(r => r.type), expected);
+      assert.equal(ws.sent.filter(m => m.type === 'final').length, revoked ? 0 : 1);
+      assert.equal(ws.readyState, 3);
+    }
+  }
+});

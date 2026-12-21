@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { finishPhoneText, listenOnPhone, removeSpeakerInserts } from '../public/phone-speech.js';
 import { polishTranscript, repairPauseText, checkTranscriptRevision } from '../public/speech-format.js';
-import { diagnosticRecord, diagnosticText } from '../public/speech-diagnostics.js';
+import { diagnosticRecord, diagnosticText } from '../lib/speech-diagnostics.mjs';
 import { recoverPhoneEnding } from '../public/speech-recovery.js';
 
 const remark = "There's a lot of code";

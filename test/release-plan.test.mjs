@@ -19,6 +19,8 @@ test('自动判断发布端，文档、测试、发布工具不触发客户端�
   for (const [path,expected] of [
     ['public/guide.html',['web']],['public/app.js',['web','android']],
     ['mobile/android/app/src/main/MainActivity.java',['android']],
+    ['tools/speech/voice3/voice.py',['windows']],['tools/speech/voice3/qa/test_dictation.py',[]],
+    ['public/speech-strategy.js',platforms],
     ['server.mjs',['windows','macos']],['desktop/main.mjs',['windows','macos']],
     ['build/installer.nsh',['windows']],['.github/workflows/desktop-mac.yml',['macos']],
     ['lib/tunnel-mux.mjs',platforms],['test/smoke.mjs',[]],['docs/一键发布.md',[]],

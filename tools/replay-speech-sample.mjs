@@ -3,7 +3,7 @@
 import { moraiData } from '../lib/long-pairing.mjs';
 import { speechTestStore } from '../lib/speech-test.mjs';
 import { createLocalStreamingAsr } from '../lib/local-streaming-asr.mjs';
-import { diagnosticText } from '../public/speech-diagnostics.js';
+import { diagnosticText } from '../lib/speech-diagnostics.mjs';
 import { replaySpeechSample } from '../lib/speech-regression.mjs';
 import { readFileSync } from 'node:fs';
 import { compareReplay } from './speech/compare-replay.mjs';

@@ -4,7 +4,7 @@ import {replaySpeechSample} from '../lib/speech-regression.mjs';
 import {phoneVerification} from '../lib/speech-phone.mjs';
 import {serialDecode} from '../lib/speech-refine.mjs';
 import {parseSpeechTest} from '../lib/speech-test.mjs';
-import {testPacket} from '../public/speech-sample.js';
+import {testPacket} from './fixtures/speech-packet.mjs';
 import {recoverPhoneEnding} from '../public/speech-recovery.js';
 import {adjacentRepair,spellingRestart,consensusPhrases} from '../public/speech-consensus.js';
 import {finishPhoneText,backgroundTailPair,needsPriorityReview} from '../public/phone-speech.js';

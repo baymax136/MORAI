@@ -22,7 +22,7 @@ def edit(file,changes):
 
 def text_policy(home):
     model=home/'model'
-    for name in ('downstream19.py','senseguard19.py','respect19.py','literalspan19.py','echoform19.py','fracture19.py','carry19.py','guardrail19.py','grammar19.py','keepwords19.py','reported19.py'):
+    for name in ('downstream19.py','groundedit19.py','estimate19.py','nounedge19.py','farjoin19.py','senseguard19.py','respect19.py','literalspan19.py','echoform19.py','fracture19.py','carry19.py','guardrail19.py','grammar19.py','keepwords19.py','reported19.py'):
         shutil.copyfile(SRC/name,model/name)
     edit(home/'polish19.py',[(
 """def term_change(text,result,terms):""",
@@ -75,6 +75,11 @@ def _literal_change(text,result,terms):"""),(
                 if context or len(text)>94:
                     import fracture19
                     result=fracture19.review(self,text,context,result)
+                    import nounedge19
+                    result=nounedge19.review(self,text,context,result)
+                    result=nounedge19.replay(self,text,context,result)
+                    import farjoin19
+                    result=farjoin19.review(self,text,context,result)
                 return respect19.check(self,text,context,result)
         return value,stats""")])
 
@@ -204,6 +209,7 @@ import pairaudio19
         if 'turn' not in sources:
             raise ValueError('Readable preview requires the repair module')
         shutil.copyfile(SRC/'response19.py',home/'model/response19.py')
+        shutil.copyfile(SRC/'disputed19.py',home/'model/disputed19.py')
         edit(home/'audio19.py',[(
 """    value,stats=fallback
     return value,details({**trace,**note,**stats},len(raw))""",
@@ -214,6 +220,11 @@ import pairaudio19
         extra=response19.mark(editor,recognizer,raw,track,text,scripts[1:])
         if extra:
             return text,details({**trace,**stats,**extra},len(raw))
+        if crowded and not lost and not note:
+            import disputed19
+            cue=disputed19.mark(editor,recognizer,raw,track,text,scripts,crowded)
+            if cue:
+                return text,details({**trace,**stats,**cue},len(raw))
     return value,details({**trace,**note,**stats},len(raw))""")])
         shutil.copyfile(SRC/'pipeline19.py',home/'model/pipeline19.py')
         edit(home/'audio19.py',[(

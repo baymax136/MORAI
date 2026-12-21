@@ -47,13 +47,15 @@ import { cdpSendUnconfirmed, savedSendFingerprint, savedSendRecorded } from './l
 import { createReferenceCatalog, enabledReferences, publicReference, referenceId, referenceIds, resolveReferences, selectedReferences } from './lib/references.mjs';
 import { readReferenceIcon } from './lib/reference-icons.mjs';
 import { maxRecordingBytes, testCloudSpeech, transcribe } from './lib/speech.mjs';
+import { getVoiceBackend, serveVoice3 } from './lib/voice3-bridge.mjs';
+import { hostRoute, voiceOverrides } from './public/speech-strategy.js';
 import { polishWithLlm, testPolishLlm } from './lib/speech-polish.mjs';
 import { safeSpeechRevision, protectLiterals } from './public/speech-text.js';
 import { projectSpeechTerms, selectHotwords } from './lib/speech-hotwords.mjs';
 import { allowsCloudRefine, canPolishSpeech, isLocalPolish, loadSpeechConfig, normalizeSpeechConfig, publicSpeechConfig, writeSpeechConfig } from './lib/speech-config.mjs';
 import { activeVendor, openVendorUtterance } from './lib/speech-vendors.mjs';
 import { phoneVerification } from './lib/speech-phone.mjs';
-import { speechTestStore, testRecordingLimit } from './lib/speech-test.mjs';
+import { speechTestStore } from './lib/speech-test.mjs';
 import { createLocalStreamingAsr, polishTranscript, stripPunctuationForRepunctuate } from './lib/local-streaming-asr.mjs';
 import { loadTtsConfig, normalizeTtsConfig, publicTtsConfig, writeTtsConfig } from './lib/tts-config.mjs';
 import { createLocalTts, synthesizeAzureTts, synthesizeCloudTts } from './lib/tts-engine.mjs';
@@ -133,10 +135,18 @@ let config = loadConfig(configPath, {
 let configRevision = randomUUID();
 const speechConfigPath = join(moraiData, 'speech-config.json');
 let speechConfig = loadSpeechConfig(speechConfigPath);
+const voice3 = getVoiceBackend();
 const localAsr = createLocalStreamingAsr({ dataDir: moraiData });
-const speechTests = speechTestStore({dataDir:moraiData,decoder:localAsr.testDecoder});
-speechTests.start();
-let receivingSpeechTest = false;
+function speechRoute(config = speechConfig, gpu) {
+  return hostRoute(config, { platform: process.platform, gpu: gpu ?? localAsr.gpuStatus(),
+    installed: Boolean(voice3), available: Boolean(voice3 && voice3.enabled !== false) });
+}
+const useVoice3 = () => speechRoute(speechConfig, {}).engine === 'voice3';
+function speechView(local = localAsr.getStatus(speechConfig.localModel)) {
+  return { ...publicSpeechConfig(speechConfig, local), route: speechRoute(speechConfig, local.gpu) };
+}
+// Expire legacy recordings on schedule without starting a new replay.
+speechTestStore({ dataDir: moraiData }).start();
 const ttsConfigPath = join(moraiData, 'tts-config.json');
 let ttsConfig = loadTtsConfig(ttsConfigPath, speechConfig);
 const localTts = createLocalTts({ dataDir: moraiData });
@@ -760,6 +770,7 @@ const staticFiles = new Map([
   ['/configuration-mcp.js', './public/configuration-mcp.js', 'text/javascript'],
   ['/configuration-transfer.js', './public/configuration-transfer.js', 'text/javascript'],
   ['/workspace-copy.js', './public/workspace-copy.js', 'text/javascript'],
+  ['/copy-selection.js', './public/copy-selection.js', 'text/javascript'],
   ['/copy-tasks.js', './public/copy-tasks.js', 'text/javascript'],
   ['/copy-receiver.html', './public/copy-receiver.html', 'text/html'],
   ['/copy-receiver.js', './public/copy-receiver.js', 'text/javascript'],
@@ -804,12 +815,13 @@ const staticFiles = new Map([
   ['/speech-lite.js', './public/speech-lite.js', 'text/javascript'],
   ['/speech-lite-model.js', './public/speech-lite-model.js', 'text/javascript'],
   ['/speech-format.js', './public/speech-format.js', 'text/javascript'],
-  ['/speech-diagnostics.js', './public/speech-diagnostics.js', 'text/javascript'],
   ['/speech-tools.js', './public/speech-tools.js', 'text/javascript'],
   ['/voice.js', './public/voice.js', 'text/javascript'],
   ['/voice-stream.js', './public/voice-stream.js', 'text/javascript'],
   ['/phone-speech.js', './public/phone-speech.js', 'text/javascript'],
-  ['/speech-sample.js', './public/speech-sample.js', 'text/javascript'],
+  ['/speech-strategy.js', './public/speech-strategy.js', 'text/javascript'],
+  ['/voice-settings.js', './public/voice-settings.js', 'text/javascript'],
+  ['/offline-dictation.js', './public/offline-dictation.js', 'text/javascript'],
   ['/speech-recovery.js', './public/speech-recovery.js', 'text/javascript'],
   ['/voice-focus.js', './public/voice-focus.js', 'text/javascript'],
   ['/voice-worklet.js', './public/voice-worklet.js', 'text/javascript'],
@@ -1883,7 +1895,7 @@ function configurationView() {
       label, origin, pairingCode: longPairing?.enabled ? longPairing.code : ''
     })),
     longPairing: longPairing && { enabled: longPairing.enabled, revision: longPairing.revision },
-    speech: publicSpeechConfig(speechConfig, localAsr.getStatus(speechConfig.localModel)),
+    speech: speechView(),
     tts: publicTtsConfig(ttsConfig, localTts.getStatus(ttsConfig.localModel), speechConfig),
     translation: publicTranslationConfig(translationConfig, { cacheSize: translatorService.getCacheSize(), speechConfig }),
     clientDefaults: publicClientDefaults(clientDefaults, cachedClientModels),
@@ -1979,12 +1991,14 @@ function currentMachine() {
   machine.agents = providerRegistry.summaries();
   machine.capabilities.nativeRemoteCapture = Boolean(remoteDesktop && windowsCaptureBinary());
   const localReady = speechConfig.mode === 'local-stream' && localAsr.isReady(speechConfig.localModel);
-  machine.capabilities.streamingTranscription = localReady;
+  const route = machine.capabilities.voiceRoute = speechRoute();
+  const enabled = route.engine !== 'unavailable';
+  machine.capabilities.voice3 = route.engine === 'voice3';
+  machine.capabilities.streamingTranscription = enabled && (useVoice3() || localReady);
   machine.capabilities.phoneStream = localReady;
-  machine.capabilities.speechSample = localReady && localAsr.testDecoder.available();
-  machine.capabilities.speechProvider = localReady && activeVendor(speechConfig) || '';
-  machine.capabilities.cloudTranscriptionReady = speechConfig.mode === 'cloud' || allowsCloudRefine(speechConfig);
-  machine.capabilities.localSpeechPolish = Boolean(canPolishSpeech(speechConfig) && isLocalPolish(speechConfig));
+  machine.capabilities.speechProvider = !useVoice3() && localReady && activeVendor(speechConfig) || '';
+  machine.capabilities.cloudTranscriptionReady = !useVoice3() && (speechConfig.mode === 'cloud' || allowsCloudRefine(speechConfig));
+  machine.capabilities.localSpeechPolish = !useVoice3() && Boolean(canPolishSpeech(speechConfig) && isLocalPolish(speechConfig));
   machine.capabilities.dictationFormat = {
     autoClean: speechConfig.autoCleanSpeech !== false,
     normalizeNumbers: speechConfig.normalizeNumbers !== false,
@@ -1992,9 +2006,9 @@ function currentMachine() {
     autoFormat: speechConfig.autoFormat !== false,
     autoFixTypos: speechConfig.autoFixTypos !== false
   };
-  machine.capabilities.serverTranscription = localReady || speechConfig.mode === 'cloud' ||
-    (process.platform === 'win32' && speechConfig.mode !== 'disabled');
-  machine.capabilities.speechPolish = Boolean(canPolishSpeech(speechConfig));
+  machine.capabilities.serverTranscription = enabled && (useVoice3() || localReady || speechConfig.mode === 'cloud' ||
+    (process.platform === 'win32' && speechConfig.mode !== 'disabled'));
+  machine.capabilities.speechPolish = !useVoice3() && Boolean(canPolishSpeech(speechConfig));
   const localTtsReady = ttsConfig.mode === 'local' && localTts.isReady(ttsConfig.localModel);
   machine.capabilities.ttsMode = ttsConfig.mode === 'local' && !localTtsReady ? 'browser' : ttsConfig.mode;
   machine.capabilities.ttsReady = ttsConfig.mode === 'browser' || ttsConfig.mode === 'cloud' || ttsConfig.mode === 'azure' || localTtsReady;
@@ -2394,8 +2408,11 @@ function planBackupRestore(backup, devices, remote) {
     }
     const speech = { ...keys.speech, revision: randomUUID() };
     if (speech.mode === 'windows-offline' && process.platform !== 'win32' ||
-        speech.mode === 'local-stream' && !modelAvailability.asrReady(speech.localModel)) {
-      Object.assign(speech, { mode: speechConfig.mode, localModel: speechConfig.localModel });
+        speech.mode === 'local-stream' && (speechRoute(speech).engine === 'unavailable' ||
+          speechRoute(speech).engine !== 'voice3' && !modelAvailability.asrReady(speech.localModel))) {
+      Object.assign(speech, { mode: speechConfig.mode, localModel: speechConfig.localModel,
+          localEngine: speechConfig.localEngine, refineMode: speechConfig.refineMode, localOnly: speechConfig.localOnly,
+          voice3Mode: speechConfig.voice3Mode, voice3SilenceMs: speechConfig.voice3SilenceMs });
       if (speech.mode === 'cloud') {
         Object.assign(speech, { baseUrl: speechConfig.baseUrl, model: speechConfig.model, apiKey: speechConfig.apiKey });
       }
@@ -2557,9 +2574,9 @@ async function configure(request, response, endpoint, pathname, searchParams) {
   const hasAccess = () => hasManagementAccess(cookies, endpoint, request);
   const locked = () => json(response, 401, { error: '请打开启动窗口中的管理链接，或输入当前启用的长效配对码。' });
   if (!hasAccess()) return locked();
-  const copyRoute = post && pathname.match(/^\/api\/configuration\/copy\/(prepare|read|targets|folders|begin|write|cancel|push|status|scan-dir)$/);
+  const copyRoute = post && pathname.match(/^\/api\/configuration\/copy\/(prepare|select|read|targets|folders|begin|write|cancel|push|status|scan-dir)$/);
   if (copyRoute) {
-    const maxBody = ['write', 'prepare'].includes(copyRoute[1]) ? 12 * 1024 * 1024 : 65536;
+    const maxBody = ['write', 'prepare', 'select'].includes(copyRoute[1]) ? 12 * 1024 * 1024 : 65536;
     const body = await readJson(request, maxBody);
     if (!hasAccess()) return locked();
     const result = await workspaceCopy.request(copyRoute[1], body);
@@ -2657,7 +2674,7 @@ async function configure(request, response, endpoint, pathname, searchParams) {
   }
   if (request.method === 'GET' && pathname === '/api/configuration/speech/local') {
     return json(response, 200, {
-      speech: publicSpeechConfig(speechConfig, localAsr.getStatus(speechConfig.localModel))
+      speech: speechView()
     });
   }
   if (post && pathname === '/api/configuration/speech') {
@@ -2668,7 +2685,13 @@ async function configure(request, response, endpoint, pathname, searchParams) {
       return json(response, 409, { error: '语音转写配置已变更，请重新载入后编辑。' });
     }
     const next = normalizeSpeechConfig({ ...body, revision: randomUUID() }, previous);
-    if (next.mode === 'local-stream') {
+    const route = speechRoute(next);
+    if (route.engine === 'unavailable') {
+      return json(response, 409, { error: next.localEngine === 'voice3' ?
+        'Voice 3.0 尚未安装或未允许配对。请在 Windows 客户端检查语音设置。' :
+        '未检测到支持的 GPU 识别组件，已保留现有配置。' });
+    }
+    if (next.mode === 'local-stream' && route.engine !== 'voice3') {
       if (!localAsr.isReady(next.localModel)) {
         return json(response, 409, { error: '所选本地流式模型尚未下载完成，请先点击「一键部署并启用」。' });
       }
@@ -2684,14 +2707,14 @@ async function configure(request, response, endpoint, pathname, searchParams) {
     writeSpeechConfig(speechConfigPath, next);
     speechConfig = next;
     currentMachine();
-    if (next.refineMode === 'qwen-gpu') void localAsr.warmup(next.localModel, next);
+    if (route.engine !== 'voice3' && next.refineMode === 'qwen-gpu') void localAsr.warmup(next.localModel, next);
     else if (previous.refineMode === 'qwen-gpu') localAsr.releaseGpu();
-    if (next.mode === 'local-stream' && next.autoPunctuation !== false) void localAsr.ensurePunctuator().catch(() => {});
-    logEvent(endpoint, next.mode === 'local-stream'
+    if (next.mode === 'local-stream' && route.engine !== 'voice3' && next.autoPunctuation !== false) void localAsr.ensurePunctuator().catch(() => {});
+    logEvent(endpoint, route.engine === 'voice3' ? '已启用配对电脑 Voice 3.0' : next.mode === 'local-stream'
       ? `已切换本地开源流式语音 · ${next.localModel}`
       : next.mode === 'cloud' ? `已启用云端语音转写 · ${next.model}`
         : next.mode === 'windows-offline' ? '已切换为 Windows 离线语音' : '已停用语音转写');
-    return json(response, 200, { speech: publicSpeechConfig(speechConfig, localAsr.getStatus(speechConfig.localModel)) });
+    return json(response, 200, { speech: speechView() });
   }
   if (post && pathname === '/api/configuration/speech/local/install') {
     const body = await readJson(request);
@@ -2701,11 +2724,13 @@ async function configure(request, response, endpoint, pathname, searchParams) {
     const includePunctuation = typeof body?.includePunctuation === 'boolean'
       ? body.includePunctuation
       : speechConfig.autoPunctuation !== false;
+    const revision = speechConfig.revision;
     const status = localAsr.startInstall(modelId, {
       includePunctuation,
       onComplete(installedId) {
-        if (!autoEnable) return;
+        if (!autoEnable || revision !== speechConfig.revision) return;
         const next = normalizeSpeechConfig({
+          localEngine: 'cpu', localOnly: true, refineMode: 'off',
           mode: 'local-stream',
           localModel: installedId,
           revision: randomUUID()
@@ -2716,7 +2741,7 @@ async function configure(request, response, endpoint, pathname, searchParams) {
         logEvent(endpoint, `本地开源流式语音部署完成并已启用 · ${installedId}`);
       }
     });
-    return json(response, 202, { speech: publicSpeechConfig(speechConfig, status) });
+    return json(response, 202, { speech: speechView(status) });
   }
   if (post && pathname === '/api/configuration/speech/local/refine-install') {
     const body = await readJson(request);
@@ -2724,7 +2749,7 @@ async function configure(request, response, endpoint, pathname, searchParams) {
     const id = body?.modelId ?? 'sensevoice';
     if (!['sensevoice', 'qwen3', 'silero'].includes(id)) return json(response, 400, { error: '无效的语音模型。' });
     const status = localAsr.startInstall(speechConfig.localModel, { refine: id });
-    return json(response, 202, { speech: publicSpeechConfig(speechConfig, status) });
+    return json(response, 202, { speech: speechView(status) });
   }
   if (post && pathname === '/api/configuration/speech/local/refine-delete') {
     const body = await readJson(request);
@@ -2737,7 +2762,7 @@ async function configure(request, response, endpoint, pathname, searchParams) {
       speechConfig = next;
       currentMachine();
     }
-    return json(response, 200, { speech: publicSpeechConfig(speechConfig, localAsr.getStatus(speechConfig.localModel)) });
+    return json(response, 200, { speech: speechView() });
   }
   if (post && pathname === '/api/configuration/speech/local/punct-install') {
     await readJson(request);
@@ -2752,34 +2777,34 @@ async function configure(request, response, endpoint, pathname, searchParams) {
         logEvent(endpoint, '本地自动标点模型（CT-Transformer）部署完成');
       }
     });
-    return json(response, 202, { speech: publicSpeechConfig(speechConfig, status) });
+    return json(response, 202, { speech: speechView(status) });
   }
   if (post && pathname === '/api/configuration/speech/local/punct-delete') {
     await readJson(request);
     if (!hasAccess()) return locked();
     localAsr.deletePunctuationModel();
     logEvent(endpoint, '已删除本地自动标点模型');
-    return json(response, 200, { speech: publicSpeechConfig(speechConfig, localAsr.getStatus(speechConfig.localModel)) });
+    return json(response, 200, { speech: speechView() });
   }
   if (post && pathname === '/api/configuration/speech/local/cancel') {
     await readJson(request);
     if (!hasAccess()) return locked();
     localAsr.cancelInstall();
-    return json(response, 200, { speech: publicSpeechConfig(speechConfig, localAsr.getStatus(speechConfig.localModel)) });
+    return json(response, 200, { speech: speechView() });
   }
   if (post && pathname === '/api/configuration/speech/local/delete') {
     const body = await readJson(request);
     if (!hasAccess()) return locked();
     const modelId = typeof body?.modelId === 'string' && body.modelId.trim() ? body.modelId.trim() : speechConfig.localModel;
     localAsr.deleteModel(modelId);
-    if (speechConfig.mode === 'local-stream' && speechConfig.localModel === modelId) {
+    if (speechConfig.mode === 'local-stream' && !useVoice3() && speechConfig.localModel === modelId) {
       const fallbackMode = 'windows-offline';
       const next = normalizeSpeechConfig({ mode: fallbackMode, revision: randomUUID() }, speechConfig);
       writeSpeechConfig(speechConfigPath, next);
       speechConfig = next;
       currentMachine();
     }
-    return json(response, 200, { speech: publicSpeechConfig(speechConfig, localAsr.getStatus(speechConfig.localModel)) });
+    return json(response, 200, { speech: speechView() });
   }
   if (post && pathname === '/api/configuration/speech/test') {
     const body = await readJson(request);
@@ -3382,7 +3407,7 @@ async function handleRequest(request, response) {
   const [, api, resource, threadId, action, fileId, ...extra] = pathname.split('/');
   const threadRoute = api === 'api' && resource === 'threads' && threadIdPattern.test(threadId) && !extra.length;
   const agentUpload = Boolean(routedAgent && routedAgent !== 'codex' && /^\/threads\/[^/]+\/upload$/.test(agentSubPath));
-  const binary = pathname === '/api/transcribe' || pathname === '/api/transcribe/sample' || pathname === '/api/pets/live2d/file' || pathname === '/api/chatgpt/upload' || (threadRoute && action === 'upload' && fileId === undefined) || agentUpload;
+  const binary = pathname === '/api/transcribe' || pathname === '/api/pets/live2d/file' || pathname === '/api/chatgpt/upload' || (threadRoute && action === 'upload' && fileId === undefined) || agentUpload;
   const contentType = request.headers['content-type']?.split(';', 1)[0].trim().toLowerCase();
   if (request.method === 'POST' && (request.headers.origin !== endpoint.origin ||
       contentType !== (binary ? 'application/octet-stream' : 'application/json'))) {
@@ -3834,30 +3859,6 @@ async function handleRequest(request, response) {
         : await createConversation(codexProviderDescriptor, body);
       return json(response, 201, result);
     }
-    if (request.method === 'POST' && ['/api/transcribe/sample','/api/transcribe/sample/remove','/api/transcribe/sample/report'].includes(pathname)) {
-      if (!fromRelay) return json(response,403,{error:'仅限当前加密配对连接。'});
-      if (pathname.endsWith('/report')) {
-        const body=await readJson(request,256);
-        const counts=speechTests.summary(body?.id);
-        return counts ? json(response,200,counts) : json(response,404,{error:'测试录音已过期或被替换。'});
-      }
-      if (pathname.endsWith('/remove')) {
-        const body = await readJson(request,256);
-        speechTests.discard(body?.id);
-        return json(response,200,{ok:true});
-      }
-      if (receivingSpeechTest) return json(response,429,{error:'正在接收另一次语音测试。'});
-      const config = speechConfig;
-      if (config.mode !== 'local-stream' || !localAsr.testDecoder.available())
-        return json(response,409,{error:'请启用配对电脑本地识别并安装本地精修模型。'});
-      receivingSpeechTest = true;
-      try {
-        const bytes = await readBody(request,testRecordingLimit);
-        if (config !== speechConfig || response.destroyed) return json(response,409,{error:'语音配置或连接已改变。'});
-        const {id,expires} = speechTests.save(bytes);
-        return json(response,201,{id,expires});
-      } finally { receivingSpeechTest = false; }
-    }
     if (request.method === 'POST' && pathname === '/api/transcribe') {
       if (speechConfig.mode === 'disabled') return json(response, 409, { error: '请先在配置中心启用语音转写。' });
       const limit = speechConfig.enabled ? 3 : 1;
@@ -3870,7 +3871,8 @@ async function handleRequest(request, response) {
       try {
         const audio = await readBody(request, maxRecordingBytes);
         const config = speechConfig;
-        if (config.mode === 'disabled') return json(response, 409, { error: '语音转写已停用。' });
+        if (speechRoute(config).engine === 'unavailable') return json(response, 409, { error: '所选的本地引擎不可用，请检查电脑识别设置。' });
+      if (config.mode === 'disabled') return json(response, 409, { error: '语音转写已停用。' });
         if (refine && config.mode !== 'cloud' && !allowsCloudRefine(config)) {
           return json(response, 409, { error: '未授权云端录音精修，已保留本地草稿。' });
         }
@@ -4201,6 +4203,22 @@ function attachSpeechStreamingUpgrade(server) {
       // Wait for an opt-in context frame. Do not expose project names,
       // transcripts or dictionary entries in the handshake URL or logs.
       const wantsContext = searchParams.get('context') === '1';
+      // Only paired dictation uses the shared worker. Legacy per-segment phone
+      // checks have a different binary framing and a separate permission grant.
+      const modern = searchParams.get('voice3') === '1';
+      const dictation = !aligned && !searchParams.has('verify') && !searchParams.has('enhance');
+      if (useVoice3() && dictation) {
+        const config = speechConfig;
+        return serveVoice3(ws, voice3, {
+          modern, context: wantsContext, delivery, hold: searchParams.get('hold') === '1',
+        preferences: voiceOverrides(config),
+          valid: () => config === speechConfig && useVoice3()
+        });
+      }
+      if (modern || dictation && speechRoute().engine === 'unavailable') {
+        sendJson({ type: 'error', error: '配对电脑的语音配置已变化，请刷新后重试。' });
+        return ws.close(1008, 'Voice settings changed');
+      }
       async function prepare(context) {
         if (speechConfig.mode !== 'local-stream' || !localAsr.isReady(speechConfig.localModel)) {
           throw new Error('本地开源流式模型尚未部署或未启用，请在配置中心一键部署。');
@@ -4405,9 +4423,9 @@ if (antigravity) {
 if (kimi) {
   console.log(`Kimi Code 连接方式 ${kimi.modeLabel()}（数据目录 ${kimi.home}）`);
 }
-if (speechConfig.mode === 'local-stream' && localAsr.isReady(speechConfig.localModel)) {
+if (['cpu', 'gpu'].includes(speechRoute().engine) && localAsr.isReady(speechConfig.localModel)) {
   const warmupTimer = setTimeout(() => {
-    if (speechConfig.mode === 'local-stream') void localAsr.warmup(speechConfig.localModel, speechConfig);
+    if (['cpu', 'gpu'].includes(speechRoute().engine)) void localAsr.warmup(speechConfig.localModel, speechConfig);
   }, 600);
   warmupTimer.unref?.();
 }

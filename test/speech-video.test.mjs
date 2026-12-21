@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { polishTranscript, repairPauseText, checkTranscriptRevision } from '../public/speech-format.js';
 import { finishPhoneText, listenOnPhone, removeSpeakerInserts } from '../public/phone-speech.js';
-import { diagnosticRecord, diagnosticText } from '../public/speech-diagnostics.js';
+import { diagnosticRecord, diagnosticText } from '../lib/speech-diagnostics.mjs';
 import { collectUtterances } from '../lib/speech-refine.mjs';
 import { phoneVerification } from '../lib/speech-phone.mjs';
 

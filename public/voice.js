@@ -1,5 +1,5 @@
 import { openVoiceStream } from './voice-stream.js';
-import { finishPhoneText, listenOnPhone, phoneModels } from './phone-speech.js';
+import { finishPhoneText, listenOnPhone, phoneModels } from './phone-speech.js?v=voice-center-4';
 import { writeSpeechRange } from './speech-tools.js';
 import { finalNumberChoices } from './speech-numbers.js';
 import { invalidSpeechPorts, repairPauseText, checkTranscriptRevision, polishTranscript, shouldStartNewParagraph } from './speech-format.js';
@@ -264,6 +264,7 @@ export function installVoice(button, input, feedback, transcribe, {
   getDictationFormat = () => undefined,
   getVoiceFocus = () => 'standard',
   canStream = () => false,
+  useVoice3 = () => false,
   canCloudRefine = () => false,
   getSpeechProvider = () => '',
   canPreviewPolish = () => false,
@@ -448,7 +449,11 @@ export function installVoice(button, input, feedback, transcribe, {
     pendingRevision?.controller.abort();
     pendingRevision = undefined;
   }
-  input.addEventListener('compositionstart', () => { composing = true; discardRevision(); });
+  input.addEventListener('compositionstart', () => {
+    composing = true;
+    discardRevision();
+    if (active?.voice3) active.manualEdited = true;
+  });
   input.addEventListener('compositionend', () => {
     composing = false;
     flushPendingInserts();
@@ -561,7 +566,14 @@ export function installVoice(button, input, feedback, transcribe, {
     }[state] || idleLabel;
     button.setAttribute('aria-pressed', String(Boolean(state)));
     button.setAttribute('aria-label', label);
-    button.title = label;
+    button.title = useVoice3() && !useDictation() ? 'MORAI Voice 3.0 · ' + label : label;
+    // Touch screens have no hover interval. Prepare just the processor while
+    // the paired composer is visible. Only a recording gesture can open a mic.
+    if (!state && !sharedAudioCtx && button.isConnected && useVoice3() && !useDictation() &&
+        window.isSecureContext && typeof window.AudioWorkletNode === 'function' &&
+        !document.hidden && button.getClientRects().length) {
+      void ensureWorkletLoaded(ensureSharedAudioContext(false));
+    }
     button.dataset.voiceState = state || '';
     button.dataset.triggerMode = mode;
     if (labelNode) {
@@ -578,6 +590,15 @@ export function installVoice(button, input, feedback, transcribe, {
     const isHold = session.triggerMode === 'hold';
     const endCue = isHold ? '松开结束' : '再点结束';
     const delivery = session.deliveryMode || 'stream';
+    if (session.voice3) {
+      setStatus(session.stopping ? 'processing' : 'recording');
+      const label = delivery === 'whole' ? '整段录音' : '实时初稿';
+      const cue = session.autoStop && !isHold ? '停顿自动完成，也可再点结束' : endCue;
+      const hint = session.stopping ? '正在整理成稿…' :
+        session.warming ? '模型加载中，已保留开头的录音' : label + ' · ' + cue;
+      feedback('MORAI Voice 3.0 · ' + hint, false, true);
+      return;
+    }
     if (session.streaming) {
       if (session.stopping) {
         setStatus('processing');
@@ -650,7 +671,7 @@ export function installVoice(button, input, feedback, transcribe, {
     }
   }
 
-  function ensureSharedAudioContext() {
+  function ensureSharedAudioContext(resume = true) {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return undefined;
     if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
@@ -662,7 +683,9 @@ export function installVoice(button, input, feedback, transcribe, {
         return undefined;
       }
     }
-    if (sharedAudioCtx.state === 'suspended') {
+    if (!resume && sharedAudioCtx.state === 'running') {
+      void sharedAudioCtx.suspend().catch(() => {});
+    } else if (resume && sharedAudioCtx.state === 'suspended') {
       void sharedAudioCtx.resume().catch(() => {});
     }
     return sharedAudioCtx;
@@ -679,6 +702,22 @@ export function installVoice(button, input, feedback, transcribe, {
         });
     }
     return sharedWorkletPromise;
+  }
+
+  function sameVoiceTarget(session) {
+    return useVoice3() && !useDictation() && (!session.scope || session.scope === localScope());
+  }
+
+  async function preparePairedRecorder(session, ready) {
+    let timer;
+    try {
+      // Do not claim to be recording while the worklet module is opening.
+      // A slow or unsupported webview still has a bounded fallback.
+      return await Promise.race([ready, new Promise(resolve => {
+        timer = setTimeout(() => resolve(false), 2400);
+        session.controller.signal.addEventListener('abort', () => resolve(false), { once: true });
+      })]);
+    } finally { clearTimeout(timer); }
   }
 
   function releaseWarmStream() {
@@ -742,6 +781,10 @@ export function installVoice(button, input, feedback, transcribe, {
   }
 
   function teardownAudio(session, { keepWarm = false } = {}) {
+    if (session.voice3) {
+      keepWarm = false;
+      input.removeAttribute?.('data-voice-draft');
+    }
     session.openingStream?.getTracks().forEach(track => track.stop());
     session.openingStream = null;
     clearInterval(session.vadTimer);
@@ -998,7 +1041,7 @@ export function installVoice(button, input, feedback, transcribe, {
     if (active !== session) return;
     active = undefined;
     clearCheckpoint(session);
-    if (session.dictation) onLocalEnd?.();
+    if (session.dictation || session.voice3) onLocalEnd?.();
     reportTiming(session, outcome || (error ? 'failed' : session.timing.first == null && !session.original ? 'empty' : 'done'));
     if (session.phone) {
       session.controller.abort();
@@ -1013,7 +1056,10 @@ export function installVoice(button, input, feedback, transcribe, {
     stopParallelFullRecorder(session, { discard: error });
     teardownAudio(session, { keepWarm: !error && session.streaming });
     setStatus();
-    if (!error && !session.dictation && session.insertedCount > 0 && !session.manualEdited) {
+    if (!error && session.voice3 && !session.manualEdited && session.original && session.insertedCount) {
+      review(session, session.spanStart, session.spanEnd);
+    }
+    if (!error && !session.voice3 && !session.dictation && session.insertedCount > 0 && !session.manualEdited) {
       const s = session.spanStart;
       const e = session.spanEnd;
       if (s !== null && e !== null && e > s && e <= input.value.length) {
@@ -1049,7 +1095,7 @@ export function installVoice(button, input, feedback, transcribe, {
     if (interrupted) checkpoint(session);
     else clearCheckpoint(session);
     active = undefined;
-    if (session.dictation) onLocalEnd?.();
+    if (session.dictation || session.voice3) onLocalEnd?.();
     cancelPausePolish(session);
     session.cancelled = true;
     reportTiming(session, interrupted ? 'interrupted' : 'cancelled');
@@ -1085,6 +1131,77 @@ export function installVoice(button, input, feedback, transcribe, {
     // arrive after the next partial or even another final has been inserted.
     const ranges = new Map();
     const stable = stableSpeechPreview();
+    // Voice 3 sends complete, revisable hypotheses. Keep a single owned span
+    // and never run the old cloud recorder, pause polisher or rewriter on it.
+    let expected, from, to;
+    if (session.voice3) {
+      expected = input.value;
+      const focused = document.activeElement === input || session.hadFocus;
+      from = focused ? input.selectionStart ?? expected.length : expected.length;
+      to = focused ? input.selectionEnd ?? from : from;
+    }
+    function voice3Message(msg) {
+      if (!sameVoiceTarget(session)) return cancel({ releaseMic: true });
+      if (msg.type === 'error') return finishSession(session, { message: msg.error || '语音服务不可用。', error: true });
+      if (msg.type === 'ready' || msg.type === 'voiceReady') {
+        if (msg.type === 'ready' && !msg.voice3) return finishSession(session, { message: '电脑语音设置已变化，请刷新后重试。', error: true });
+        session.reconnecting = false;
+        session.warming = !!msg.warming;
+        if (msg.type === 'ready') session.autoStop = msg.autoStop;
+        if (msg.vad === false) session.autoStop = false;
+        if (session.started) updateLiveHint(session);
+        return;
+      }
+      if (msg.type === 'voiceEndpoint') {
+        if (session.started && !session.stopping && session.triggerMode !== 'hold' &&
+            session.sentBytes / 32 - msg.audioMs <= 550) stopGracefully(session);
+        return;
+      }
+      if (msg.type === 'refining') {
+        if (session.stopping) armFinishTimeout(session, 60000);
+        return;
+      }
+      if (msg.type === 'done') {
+        session.original = msg.original;
+        const ok = session.committed || session.manualEdited;
+        const hint = session.manualEdited ? '已保留你的手动编辑。' :
+          session.overflow ? '输入框空间不足，已保留原有文字。' :
+          !session.committed ? '没有听清，请再说一次。' :
+          msg.degraded ? '本地整理模型暂不可用，已保留识别结果。' :
+          msg.mode === 'review' ? '原声有歧义，已保留初稿，请核对。' :
+          'MORAI Voice 3.0 · 已完成，可编辑后发送。';
+        return finishSession(session, { message: hint, error: !ok, outcome: ok ? 'done' : 'empty' });
+      }
+      const final = msg.type === 'final';
+      if ((!final && (msg.type !== 'partial' || delivery === 'whole')) || !msg.text) return;
+      if (session.manualEdited || composing || input.disabled || input.value !== expected) {
+        session.manualEdited = true;
+        return;
+      }
+      if (!final && stable(msg.text) === null) return;
+      const text = msg.text.trim();
+      if (!text) return;
+      const left = /[A-Za-z0-9]$/.test(expected.slice(0, from)) && /^[A-Za-z0-9]/.test(text) ? ' ' : '';
+      const right = /[A-Za-z0-9]$/.test(text) && /^[A-Za-z0-9]/.test(expected.slice(to)) ? ' ' : '';
+      const piece = left + text + right;
+      if (expected.length - (to - from) + piece.length > 6000) {
+        session.overflow = true;
+        return;
+      }
+      programmatic = true;
+      try {
+        if (piece !== expected.slice(from, to)) writeSpeechRange(input, piece, from, to);
+      } finally { programmatic = false; }
+      expected = input.value;
+      to = from + piece.length;
+      session.spanStart = from;
+      session.spanEnd = to;
+      session.insertedCount = 1;
+      session.overflow = false;
+      session.committed = final;
+      session.timing.first ??= Math.round(performance.now() - session.timing.start);
+      if (!final) input.setAttribute?.('data-voice-draft', '');
+    }
     function reviseUtterance(msg) {
       const range = ranges.get(msg.frame);
       if (!session.phone) ranges.delete(msg.frame);
@@ -1148,6 +1265,7 @@ export function installVoice(button, input, feedback, transcribe, {
     }
     function message(msg) {
       if (active !== session || session.cancelled) return;
+      if (session.voice3) return voice3Message(msg);
       if (msg.type === 'partial' || msg.type === 'final') {
         if (msg.type === 'final') stable('');
         if (session.skipEditedPartial) {
@@ -1345,7 +1463,10 @@ export function installVoice(button, input, feedback, transcribe, {
     const wsScheme = location.protocol === 'https:' ? 'wss://' : 'ws://';
     const params = new URLSearchParams();
     if (delivery !== 'stream') params.set('delivery', delivery);
-    if (delivery === 'hybrid' && getSpeechProvider()) {
+    if (session.voice3) {
+      params.set('voice3', '1');
+      if (session.triggerMode === 'hold') params.set('hold', '1');
+    } else if (delivery === 'hybrid' && getSpeechProvider()) {
       session.provider = getSpeechProvider();
       params.set('enhance', session.provider);
     }
@@ -1356,6 +1477,14 @@ export function installVoice(button, input, feedback, transcribe, {
     if (!audioCtx) throw new Error('当前浏览器不支持 Web Audio 实时采集。');
     let loaded = false;
     const workletPromise = ensureWorkletLoaded(audioCtx).then(ok => (loaded = ok));
+    // If getUserMedia wins the cold-start race, a ScriptProcessor would run
+    // for the entire turn. UI stalls then replay its two buffers as speech.
+    if (session.voice3 && audioCtx.audioWorklet) {
+      const ready = await preparePairedRecorder(session, workletPromise);
+      if (active !== session || session.cancelled) return;
+      if (!sameVoiceTarget(session)) return cancel({ releaseMic: true });
+      if (!ready && !audioCtx.createScriptProcessor) throw new Error('音频模块未就绪，请重试。');
+    }
     const capture = acquireMicStream(session, true);
     session.transport = openVoiceStream(url, context, {
       message,
@@ -1372,10 +1501,10 @@ export function installVoice(button, input, feedback, transcribe, {
         if (session.tailDrained) armFinishTimeout(session, 12000);
         feedback('正在重新连接，未确认的录音会自动补传…', false, true);
       },
-      sentEnd: () => armFinishTimeout(session, prefix || session.reconnecting ? 12000 : 6000),
+      sentEnd: () => armFinishTimeout(session, session.voice3 ? 95000 : prefix || session.reconnecting ? 12000 : 6000),
       fail: reason => finishSession(session, { message: reason, error: true })
     });
-    // Do not wait for a cold worklet download before connecting the mic.
+    // Other speech modes keep their existing immediate cold capture.
     const stream = await capture;
     const workletReady = loaded || (!audioCtx.createScriptProcessor && await workletPromise);
     if (active !== session || session.cancelled) {
@@ -1383,7 +1512,7 @@ export function installVoice(button, input, feedback, transcribe, {
       return;
     }
     session.stream = stream;
-    if (delivery === 'hybrid' && canCloudRefine()) {
+    if (!session.voice3 && delivery === 'hybrid' && canCloudRefine()) {
       startParallelFullRecorder(session, stream);
     }
 
@@ -1397,6 +1526,14 @@ export function installVoice(button, input, feedback, transcribe, {
 
     const sendPcm = arrayBuffer => {
       if (active !== session || (session.stopping && !session.drainingTail) || session.cancelled) return;
+      if (session.voice3) {
+        if (!sameVoiceTarget(session)) return cancel({ releaseMic: true });
+        const room = 300 * 32000 - session.sentBytes;
+        if (room <= 0) return;
+        if (arrayBuffer.byteLength > room) arrayBuffer = arrayBuffer.slice(0, room);
+        session.sentBytes += arrayBuffer.byteLength;
+        if (!session.stopping && session.sentBytes >= 299 * 32000) stopGracefully(session);
+      }
       const samples = new Int16Array(arrayBuffer);
       let energy = 0;
       for (let i = 0; i < samples.length; i++) energy += samples[i] ** 2;
@@ -1424,8 +1561,25 @@ export function installVoice(button, input, feedback, transcribe, {
 
     if (!attachedWorklet) {
       const processor = audioCtx.createScriptProcessor(2048, 1, 1);
+      let older, newer, repeats = 0, previousAt = performance.now(), checkUntil = 0;
       processor.onaudioprocess = event => {
+        if (active !== session || session.cancelled) return;
         const pcm = downsampleToInt16(event.inputBuffer.getChannelData(0), audioCtx.sampleRate, 16000);
+        if (session.voice3) {
+          const now = performance.now();
+          if (now - previousAt > 4 * 2048 * 1000 / audioCtx.sampleRate) checkUntil = now + 1000;
+          previousAt = now;
+          // A real pause or a sustained vowel is valid. Only reject a backlog
+          // replaying two non-silent, bit-identical blocks over multiple cycles.
+          const replayed = now < checkUntil && older?.length === pcm.length &&
+            pcm.some(v => Math.abs(v - pcm[0]) > 64) && pcm.every((v, i) => v === older[i]);
+          repeats = replayed ? repeats + 1 : 0;
+          older = newer;
+          newer = pcm;
+          if (repeats >= 4) return finishSession(session, {
+            error: true, message: '页面卡顿，录音不完整。请核对当前文字，补说缺失的内容。'
+          });
+        }
         if (pcm.byteLength) sendPcm(pcm.buffer);
       };
       source.connect(processor);
@@ -1692,8 +1846,14 @@ export function installVoice(button, input, feedback, transcribe, {
       return;
     }
 
+    const voice3 = useVoice3();
+    if (voice3 && !useStreaming) {
+      feedback('MORAI Voice 3.0 需要支持实时音频的浏览器。', true);
+      return;
+    }
+    if (voice3) timing.engine = 'MORAI Voice 3.0';
     const session = {
-      terms, timing,
+      terms, timing, voice3, scope: voice3 ? localScope() : undefined, sentBytes: 0, hadFocus: startedInInput,
       controller: new AbortController(),
       queue: [],
       draining: false,
@@ -1852,7 +2012,9 @@ export function installVoice(button, input, feedback, transcribe, {
   }
   button.addEventListener('pointerenter', prepareCapture);
   button.addEventListener('focus', prepareCapture);
+  let startedInInput = false;
   button.addEventListener('pointerdown', event => {
+    startedInInput = document.activeElement === input;
     prepareCapture();
     if (triggerMode() !== 'hold') return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
@@ -1901,7 +2063,10 @@ export function installVoice(button, input, feedback, transcribe, {
   return {
     cancel, syncTriggerMode, restoreDraft,
     get localActive() {
-      return Boolean(active?.dictation && active.scope && active.scope === localScope());
+      // A transient history refresh for this exact chat is independent of
+      // its microphone socket. Switching a host/account/thread still cancels.
+      return Boolean(active?.scope && active.scope === localScope() &&
+        (active.dictation || (active.voice3 && sameVoiceTarget(active))));
     }
   };
 }

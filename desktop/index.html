@@ -19,6 +19,13 @@
           <span id="platform" class="brand-platform"></span>
         </div>
         <div class="titlebar-right">
+          <button id="voice-open" class="icon-pill-btn" type="button" title="语音中心">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.7" aria-hidden="true">
+              <rect x="7" y="2" width="6" height="10" rx="3"/>
+              <path d="M4 9a6 6 0 0 0 12 0M10 15v3M7.5 18h5"/>
+            </svg>
+            <span id="voice-label">语音中心</span>
+          </button>
           <span id="server-status" class="status" data-state="stopped">未启动</span>
           <button id="settings-open" class="icon-pill-btn" type="button" title="打开设置">
             <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -232,9 +239,10 @@
           <h2>设置</h2>
           <div class="settings-tabs" role="tablist" aria-label="设置分类">
             <button class="settings-tab is-active" type="button" role="tab" aria-selected="true" data-settings-tab="general">常规</button>
-            <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="relay">公网中继</button>
+            <button class="settings-tab" id="voice-tab" type="button" role="tab" aria-selected="false" data-settings-tab="voice">语音中心</button>
+            <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="relay">中继服务</button>
             <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="network">网络入口</button>
-            <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="pairing">配对与二维码</button>
+            <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="pairing">设备配对</button>
           </div>
         </div>
         <button id="settings-close" class="win-btn" type="button" aria-label="关闭设置" title="关闭设置">
@@ -252,6 +260,73 @@
             <label><input type="radio" name="close-action" value="quit"><span><strong>直接退出</strong><small>关闭窗口并停止 MORAI 服务，下次需要重新启动。</small></span></label>
           </div>
           <p id="settings-status" class="settings-status"></p>
+        </section>
+
+        <section class="settings-pane" data-settings-pane="voice" hidden>
+          <section class="host-profile">
+            <div class="voice-heading">
+              <h3>手机与网页识别</h3>
+              <span class="muted" id="host-profile-current"></span>
+            </div>
+            <div id="host-profile-tiers" role="group" aria-label="电脑识别档位"></div>
+            <p class="muted" id="host-profile-hint" role="status"></p>
+            <div class="host-profile-actions">
+              <button class="primary" type="button" id="host-profile-save" disabled>应用档位</button>
+              <button class="secondary" type="button" id="host-profile-open">自定义与模型下载 ↗</button>
+              <button class="secondary" type="button" id="host-tts-open">语音朗读 ↗</button>
+              <button class="secondary" type="button" id="host-profile-refresh">刷新</button>
+            </div>
+          </section>
+          <div id="voice-global" hidden>
+          <div class="voice-heading">
+            <div>
+              <h3>Windows 全局听写 · Voice 3.0</h3>
+              <p class="muted" id="voice-models">Qwen3-ASR 1.7B · Qwen3.5 9B</p>
+            </div>
+            <span id="voice-health" role="status"></span>
+          </div>
+          <div class="voice-options">
+            <label><input type="checkbox" id="voice-enabled">
+              <span><strong>启用全局快捷键</strong><small>点选输入框，按快捷键开始。虚线显示初稿，结束后写入成稿，Esc 取消。</small></span>
+            </label>
+            <label><input type="checkbox" id="voice-paired">
+              <span><strong>允许安卓和网页调用 Voice 3.0</strong><small>开启后，可在电脑识别方案中选择 Voice 3.0。手机客户端请选择配对电脑。</small></span>
+            </label>
+          </div>
+          <div class="voice-fields">
+            <label>听写快捷键
+              <select id="voice-shortcut">
+                <option value="Ctrl+Alt+Space">Ctrl + Alt + 空格</option>
+                <option value="Ctrl+Shift+F8">Ctrl + Shift + F8</option>
+                <option value="Alt+F8">Alt + F8</option>
+                <option value="Ctrl+Alt+M">Ctrl + Alt + M</option>
+                <option value="Ctrl+Alt+V">Ctrl + Alt + V</option>
+                <option value="F8">F8</option>
+              </select>
+            </label>
+            <label>电脑麦克风<select id="voice-mic"></select></label>
+            <label>停顿多久后结束
+              <select id="voice-silence">
+                <option value="1200">1.2 秒 · 短句</option>
+                <option value="2300">2.3 秒 · 日常听写</option>
+                <option value="3500">3.5 秒 · 长段口述</option>
+                <option value="0">手动结束</option>
+              </select>
+            </label>
+            <label>成稿方式
+              <select id="voice-mode">
+                <option value="auto">智能整理 · 短句直出</option>
+                <option value="edit">整段整理 · 适合文稿</option>
+                <option value="exact">原文转写 · 保留口语</option>
+              </select>
+            </label>
+          </div>
+          <label class="voice-resident"><input id="voice-resident" type="checkbox">保持模型常驻显存<span>关闭后空闲 10 分钟自动释放</span></label>
+          <div class="voice-bottom">
+            <p id="voice-result" role="status">只写入文字，不自动发送。切换输入框后需再次按快捷键确认。</p>
+            <button class="primary" type="button" id="voice-apply">保存全局听写</button>
+          </div>
+          </div>
         </section>
 
         <section class="settings-pane" data-settings-pane="relay" hidden>
