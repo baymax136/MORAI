@@ -3,7 +3,7 @@ import { finishPhoneText, listenOnPhone, phoneModels } from './phone-speech.js?v
 import { writeSpeechRange } from './speech-tools.js';
 import { finalNumberChoices } from './speech-numbers.js';
 import { invalidSpeechPorts, repairPauseText, checkTranscriptRevision, polishTranscript, shouldStartNewParagraph } from './speech-format.js';
-import { focusMicrophone, prepareVoiceFocus, voiceConstraints } from './voice-focus.js';
+import { focusMicrophone, prepareVoiceFocus, voiceConstraints } from './voice-focus.js?v=voice-focus-6';
 import { localizeError, microphonePermissionMessage } from './error-text.js';
 
 const VAD_INTERVAL_MS = 60;
@@ -17,6 +17,17 @@ const FALLBACK_MAX_RECORDING_MS = 60_000;
 const WHOLE_MAX_RECORDING_MS = 120_000;
 const WARM_MIC_IDLE_MS = 20_000;
 const PAUSE_POLISH_DELAY_MS = 1_100;
+
+// The paired Voice 3.0 socket does not depend on a conversation subscription.
+// Let the user dictate a draft while history loads, without changing the
+// sending rules or enabling any cloud provider during connection recovery.
+export function canDraftWhileConnecting(state, thread, capabilities) {
+  return Boolean(thread && ['connecting', 'history'].includes(state?.connection) &&
+    (!state.threadId || state.threadId === thread) && !state.readOnly && !state.error &&
+    !state.desktopPrompt && state.canSend !== false && !capabilities?.speechProvider &&
+    capabilities?.voice3 === true && capabilities.streamingTranscription === true &&
+    capabilities.serverTranscription === true);
+}
 
 function joinBufferedSegments(parts, paragraphBreak = false) {
   let out = '';
@@ -762,13 +773,13 @@ export function installVoice(button, input, feedback, transcribe, {
       return raw;
     }
     session.openingStream = raw;
-    const capture = await focusMicrophone(raw, mode, session.audioCtx);
+    const capture = await focusMicrophone(raw, mode, session.audioCtx, { direct: session.voice3 });
     session.openingStream = null;
     if (active !== session || session.cancelled) {
       capture.dispose();
       raw.getTracks().forEach(track => track.stop());
     } else {
-      session.capture = { raw, gain, dispose: capture.dispose };
+      session.capture = { raw, gain, node: capture.node, dispose: capture.dispose };
       if (capture.fallback) feedback('当前设备不支持近讲处理，已使用标准降噪。', false);
     }
     return capture.stream;
@@ -816,7 +827,7 @@ export function installVoice(button, input, feedback, transcribe, {
       void session.audioCtx.close().catch(() => {});
     }
     session.audioCtx = undefined;
-    if (session.stream) {
+    if (session.stream || session.capture) {
       const capture = session.capture;
       const stream = capture?.raw || session.stream;
       session.stream = session.capture = undefined;
@@ -1548,7 +1559,7 @@ export function installVoice(button, input, feedback, transcribe, {
 
     if (audioCtx.state === 'suspended') await audioCtx.resume().catch(() => {});
     if (active !== session || session.cancelled) return;
-    const source = audioCtx.createMediaStreamSource(stream);
+    const source = session.capture?.node ?? audioCtx.createMediaStreamSource(stream);
     const muteGain = audioCtx.createGain();
     muteGain.gain.value = 0;
     session.source = source;
@@ -2091,7 +2102,7 @@ export function installVoice(button, input, feedback, transcribe, {
   }
   setStatus();
   return {
-    cancel, syncTriggerMode, restoreDraft,
+    cancel, syncTriggerMode, restoreDraft, canDraftWhileConnecting,
     get localActive() {
       // A transient history refresh for this exact chat is independent of
       // its microphone socket. Switching a host/account/thread still cancels.

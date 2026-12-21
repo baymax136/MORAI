@@ -127,6 +127,20 @@ def booking(rec,raw,line,m):
     return expected
 
 
+def verification_audio(raw):
+    """Limit surplus *leading* quiet in one cross-sentence decoding view.
+
+    The mic gate, a file and a browser can put different amounts of silence
+    before the identical phrase. Keep 240 ms for quiet consonants. Do not
+    alter the saved waveform, its time coordinates or the original ASR pass.
+    """
+    samples = np.frombuffer(raw, dtype='<i2').astype(np.int32)
+    active = np.flatnonzero(np.abs(samples) > 150)
+    if not active.size:
+        return raw
+    return raw[max(0, int(active[0])*2 - 240*32):]
+
+
 def corroborate_boundary(turn, lines, i, m):
     """A VAD split can turn an assertion into a question. A missing
     question mark in just one decode is insufficient corroboration."""
@@ -148,7 +162,7 @@ def corroborate_boundary(turn, lines, i, m):
     active = np.flatnonzero(np.abs(samples) > 150)
     if active.size and active[-1]*2 > following-lo:
         raw = raw[:(int(active[-1])+1)*2+int(.18*BPS)]
-    full = utter(turn.rec, raw)
+    full = utter(turn.rec, verification_audio(raw))
     if compact(full) != compact(text) or re.search('[?？]', full):
         return None
     prefix = compact(line[:m.start()])
@@ -158,7 +172,7 @@ def corroborate_boundary(turn, lines, i, m):
     for cut in sorted(pauses(raw[:hi-lo]), key=lambda p: abs(p-target))[:2]:
         if abs(cut-target) > max(BPS, .13*(hi-lo)):
             continue
-        suffix = utter(turn.rec, raw[cut:])
+        suffix = utter(turn.rec, verification_audio(raw[cut:]))
         if compact(suffix) == compact(text[m.start():]) and not re.search('[?？]', suffix):
             return line[:m.end()]+'。'
     return None

@@ -13,7 +13,23 @@ import { selectHotwords, projectSpeechTerms, zipformerBias } from '../lib/speech
 import { polishWithLlm } from '../lib/speech-polish.mjs';
 import { checkedSpeechRevision, normalizeSpokenNumbers, safeSpeechRevision } from '../public/speech-text.js';
 import { confirmedSpeechTerms, correctionPair, projectCorrector, installSpeechTools, technicalTerms } from '../public/speech-tools.js';
-import { installVoice } from '../public/voice.js';
+import { canDraftWhileConnecting, installVoice } from '../public/voice.js';
+
+test('配对 Voice 3.0 可在载入会话时先写草稿，只读、异常、其他会话和云转写仍等待', () => {
+  const ready = { voice3: true, streamingTranscription: true, serverTranscription: true };
+  const history = { connection: 'history', threadId: 'a' };
+  assert.equal(canDraftWhileConnecting({ connection: 'connecting' }, 'a', ready), true);
+  assert.equal(canDraftWhileConnecting(history, 'a', ready), true);
+  for (const state of [undefined, { connection: 'waiting' }, { ...history, readOnly: true },
+    { ...history, desktopPrompt: true }, { ...history, canSend: false }, { ...history, error: '失效' }]) {
+    assert.equal(canDraftWhileConnecting(state, 'a', ready), false);
+  }
+  for (const thread of [undefined, '', 'b']) assert.equal(canDraftWhileConnecting(history, thread, ready), false);
+  for (const capabilities of [null, {}, { ...ready, speechProvider: 'cloud' },
+    ...Object.keys(ready).map(key => ({ ...ready, [key]: false }))]) {
+    assert.equal(canDraftWhileConnecting(history, 'a', capabilities), false);
+  }
+});
 
 test('本地识别不会复用旧录音授权，纯本地禁止远端纠错', async () => {
   const cloud = normalizeSpeechConfig({ mode: 'cloud', apiKey: 'demo-key', polishEnabled: true, polishApiKey: 'example' });

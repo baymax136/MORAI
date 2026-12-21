@@ -9,7 +9,7 @@ import { copyText, element, formatTime, transcriptSearchContent } from './messag
 import { installPairing } from './pairing.js?v=pwa-colors-1';
 import { installSpeechTools, writeSpeechRange } from './speech-tools.js';
 import { installPhoneSpeech } from './phone-speech.js?v=voice-center-4';
-import { installVoice } from './voice.js?v=voice-preview-5';
+import { installVoice } from './voice.js?v=voice-focus-6';
 import { installOfflineDictation } from './offline-dictation.js';
 import { createAutoSpeakTracker, createTtsPlayer, markSpokenRows, selectAutoSpeakReplies, speechFingerprint } from './tts-player.js';
 import { installTtsControls } from './tts-controls.js';
@@ -20,7 +20,7 @@ import { filterReferences, installReferenceSuggestions } from './reference-sugge
 import { installQuestions, numberedOption, optionNumber } from './questions.js?v=collapse-1';
 import { installConfiguration } from './configuration.js?v=voice-center-4';
 import { installMachines } from './machines.js?v=activity-1';
-import { installChatgpt } from './chatgpt.js?v=voice-preview-5';
+import { installChatgpt } from './chatgpt.js?v=voice-focus-6';
 import { defaultConversationId } from './conversation-selection.js';
 import { showRemoteControl } from './remote-control.js';
 import { createSendQueue, reconcileOptimisticRows } from './send-queue.js';
@@ -1560,8 +1560,12 @@ const useDictation = () => phoneSpeech ? phoneSpeech.mode !== 'host'
   : Boolean(dictationToggle?.checked && window.__moraiAndroid?.dictate);
 function updateVoiceButton(live = state?.connection === 'live') {
   phoneSpeech?.refreshHost?.();
-  byId('voice').disabled = !voice.localActive &&
-    (!live || (!useDictation() && machine?.capabilities?.serverTranscription === false));
+  const onDevice = useDictation();
+  // Earlier Android direct connections may supply their bundled voice.js.
+  const early = !live && paired && machine?.id && conversationMode === 'codex' && !onDevice &&
+    voice.canDraftWhileConnecting?.(state, selected, machine.capabilities);
+  byId('voice').disabled = input.disabled || (!voice.localActive && !early &&
+    (!live || (!onDevice && machine?.capabilities?.serverTranscription === false)));
 }
 function syncVoiceAvailability() {
   updateVoiceButton();

@@ -240,7 +240,7 @@
 .voice-select-grid select { min-height: 44px; }
 #config-speech-tier-box { padding-top: 13px; }
 .voice-tiers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-block: 12px; }
-.voice-tiers button { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; padding: 14px; border: 1px solid var(--line); border-radius: 12px; text-align: left; color: var(--text); background: var(--page); }
+.voice-tiers button { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; padding: 14px; border: 1px solid var(--line); border-radius: 12px; text-align: left; color: var(--ink); background: var(--page); }
 .voice-tiers button:hover:not(:disabled) { border-color: var(--blue); }
 .voice-tiers button strong { font-size: 15px; }
 .voice-tiers button span { color: var(--muted); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
@@ -541,7 +541,7 @@
 #config-voice .config-subpanel { margin-top: 20px; }
 #phone-speech.voice-source { padding-bottom: 16px; margin-bottom: 20px; border-bottom: 1px solid var(--line); }
 #phone-speech .config-title h3 { font-size: 18px; margin: 0; }
-#phone-preset-note { margin: 0 0 10px; }
+#phone-preset-note { margin: 14px 0 6px; color: var(--ink); font-weight: 550; }
 #phone-speech-hint:empty, #phone-speech-status:empty { display: none; }
 .voice-expander > summary { font-size: 15px; font-weight: 600; line-height: 1.5; padding-block: 5px; }
 .voice-expander[open] > summary { margin-bottom: 10px; }

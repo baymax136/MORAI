@@ -467,7 +467,7 @@ export const ZH_TO_EN = Object.freeze({
   '自动选择已下载的模型': 'Choose an installed model',
   '管理引擎和模型': 'Manage engine and models',
   '手机独立识别档位': 'On-device quality',
-  '选档后仅在手机识别。要用电脑复核，可在上方选择组合方式。': 'These presets keep speech on the phone. Choose a combined route above for host review.',
+  '仅手机识别 · 点选下方档位立即切换': 'Phone only · Tap a preset below to switch immediately',
   '实时预览，结束精修（默认）': 'Preview, then refine (default)',
   '整段识别，说完上屏': 'Insert when finished',
   '边说边上屏': 'Insert while speaking',

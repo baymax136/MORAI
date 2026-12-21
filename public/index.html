@@ -10,10 +10,10 @@
   <link rel="apple-touch-icon" href="/morai-icon-192.png">
   <title>MORAI · 用手机继续桌面 AI 会话</title>
   <link rel="stylesheet" href="/app.css?v=voice-center-4">
-  <link rel="stylesheet" href="/configuration.css?v=voice-center-4">
+  <link rel="stylesheet" href="/configuration.css?v=voice-focus-6">
   <link rel="stylesheet" href="/quick-settings.css?v=voice-center-4">
   <link rel="stylesheet" href="/landing.css?v=pwa-colors-1">
-  <script src="/app.js?v=voice-preview-5" type="module"></script>
+  <script src="/app.js?v=voice-focus-6" type="module"></script>
 </head>
 <body>
   <div id="app-toast-stack" class="app-toast-stack" aria-live="polite" aria-atomic="false"></div>
@@ -1038,9 +1038,9 @@
                 <option value="server" disabled>独立语音服务器（规划中）</option>
               </select>
             </label>
-            <div id="phone-presets" class="voice-tiers" role="group" aria-label="手机独立识别档位"></div>
-            <p class="config-hint" id="phone-preset-note">选档后仅在手机识别。要用电脑复核，可在上方选择组合方式。</p>
             <p class="config-hint" id="phone-speech-hint"></p>
+            <p class="config-hint" id="phone-preset-note">仅手机识别 · 点选下方档位立即切换</p>
+            <div id="phone-presets" class="voice-tiers" role="group" aria-label="手机独立识别档位" aria-describedby="phone-preset-note"></div>
             <div id="phone-speech-remember-option" hidden>
               <div class="setting-toggles">
                 <label><input id="phone-speech-remember" type="checkbox" aria-describedby="phone-speech-remember-hint">记住这台配对电脑的本地语音复核授权</label>

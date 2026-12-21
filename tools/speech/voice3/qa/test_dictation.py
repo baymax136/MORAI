@@ -10,7 +10,7 @@ from unittest.mock import patch
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from editor import Editor
-from evidence import verify
+from evidence import verification_audio, verify
 from speech import BPS
 from voice import Voice
 
@@ -102,6 +102,13 @@ class ScopeChecks(TestCase):
                 r = self.edit(key)
                 self.assertNotIn(r['mode'], ('edited', 'layout'))
                 self.assertEqual(r['text'], SAMPLES[key])
+
+    def test_boundary_padding_keeps_quiet_onsets_and_all_following_audio(self):
+        phrase = b'\x00\x80' + bytes(BPS) + b'\x00\x20'
+        onset = b'\x60\x00' * (16000 * 240 // 1000)
+        self.assertEqual(verification_audio(bytes(BPS) + onset + phrase), onset + phrase)
+        for short in (b'', bytes(BPS), phrase, onset + phrase, onset[:320] + phrase):
+            self.assertEqual(verification_audio(short), short)
 
     def test_acoustic_confirmation_requires_two_complete_agreements(self):
         a, b = SAMPLES['U03'].split('。资料')
