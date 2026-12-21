@@ -1,5 +1,6 @@
 import { localizeError, localizeErrorMessage } from '../public/error-text.js';
 import { engineCatalog, launcherModeFor } from '../lib/engine-selection.mjs';
+import { shortcutFromEvent, shortcutLabel } from './voice-shortcuts.js';
 
 const $ = id => document.getElementById(id);
 const elements = Object.fromEntries([
@@ -256,6 +257,99 @@ for (const [id, section] of [['host-profile-open', 'speech'], ['host-tts-open', 
   });
 }
 
+const shortcutField = $('voice-shortcut');
+const bindButton = $('voice-bind');
+let bindingTimeout;
+function showShortcut(value) {
+  shortcutField.querySelector('[data-custom]')?.remove();
+  if (![...shortcutField.options].some(o => o.value === value)) {
+    const custom = new Option(shortcutLabel(value).replaceAll('+', ' + '), value);
+    custom.dataset.custom = 'true';
+    shortcutField.append(custom);
+  }
+  shortcutField.value = value;
+}
+function shortcutHint() {
+  const hold = $('voice-trigger').value === 'hold';
+  $('voice-silence-field').hidden = hold;
+  const hint = $('voice-key-hint');
+  const key = shortcutField.value;
+  const mouse = ['Mouse4', 'Mouse5'].includes(key);
+  const win = key === 'Ctrl+Win';
+  hint.dataset.warn = String(mouse || win);
+  const gesture = hold ? '按住期间停顿不会结束，松开即整理。' : '可以手动结束，也可以设置停顿自动结束。';
+  hint.textContent = gesture + (mouse ? '启用后会占用该侧键的' + (key === 'Mouse4' ? '后退' : '前进') + '功能。'
+    : win ? '同时按住 Ctrl 和 Win。其他输入法如占用同一组合，请换键。'
+    : '点「自定义」录入按键，也可在列表里选鼠标侧键。');
+}
+function stopBinding() {
+  clearTimeout(bindingTimeout);
+  bindingTimeout = undefined;
+  bindButton.textContent = '自定义';
+  bindButton.setAttribute('aria-pressed', 'false');
+  shortcutHint();
+}
+bindButton.addEventListener('click', () => {
+  if (bindingTimeout) return stopBinding();
+  bindButton.focus();
+  bindButton.textContent = '请按键';
+  bindButton.setAttribute('aria-pressed', 'true');
+  $('voice-key-hint').dataset.warn = 'false';
+  $('voice-key-hint').textContent = '在窗口内按鼠标侧键，或按 Ctrl / Alt 加字母、数字、空格，也可用功能键（F12 除外）。Esc 取消。';
+  bindingTimeout = setTimeout(stopBinding, 12000);
+});
+function chooseShortcut(key) {
+  showShortcut(key);
+  stopBinding();
+  $('voice-result').dataset.kind = '';
+  $('voice-result').textContent = '已选择 ' + shortcutLabel(key) + '，点击「保存全局听写」生效。';
+}
+// The recorder only sees clicks in the focused settings dialog. Keep the
+// dropdown available for mouse drivers that consume side buttons themselves.
+let capturedButton;
+$('settings-dialog').addEventListener('mousedown', event => {
+  if (!bindingTimeout || document.activeElement !== bindButton) return;
+  const key = shortcutFromEvent(event);
+  if (!key) return;
+  event.preventDefault();
+  event.stopPropagation();
+  capturedButton = event.button;
+  chooseShortcut(key);
+}, true);
+// Chromium performs history navigation on button up, after the recorder has
+// already closed. Consume just the matching release, even outside the button.
+window.addEventListener('mouseup', event => {
+  if (event.button !== capturedButton) return;
+  capturedButton = undefined;
+  event.preventDefault();
+  event.stopPropagation();
+}, true);
+bindButton.addEventListener('keydown', event => {
+  if (!bindingTimeout || event.key === 'Tab') return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.key === 'Escape') return stopBinding();
+  if (event.repeat || event.isComposing) return;
+  const key = shortcutFromEvent(event);
+  if (key) {
+    chooseShortcut(key);
+  } else if (!['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)) {
+    $('voice-key-hint').dataset.warn = 'true';
+    $('voice-key-hint').textContent = '此按键不适合全局听写，请换一个组合，例如 Ctrl + Shift + K。Esc 取消。';
+  }
+});
+bindButton.addEventListener('blur', stopBinding);
+window.addEventListener('blur', () => {
+  capturedButton = undefined;
+  if (bindingTimeout) stopBinding();
+});
+$('settings-dialog').addEventListener('close', stopBinding);
+for (const select of [shortcutField, $('voice-trigger')]) select.addEventListener('change', () => {
+  stopBinding();
+  $('voice-result').dataset.kind = '';
+  $('voice-result').textContent = '点击「保存全局听写」生效。手机和网页的触发方式不变。';
+});
+
 let savedVoice, savedDevices;
 function renderVoice(data, reset = false) {
   $('voice-global').hidden = !data;
@@ -265,8 +359,8 @@ function renderVoice(data, reset = false) {
     $('voice-open').title = '手机与网页语音设置';
     return;
   }
-  const { enabled, paired, mode, mic, shortcut, silenceMs, resident, activity, registered, worker, issue } = data;
-  const signature = JSON.stringify([enabled, paired, mode, mic, shortcut, silenceMs, resident]);
+  const { enabled, paired, mode, mic, shortcut, trigger = 'toggle', silenceMs, resident, activity, registered, worker, issue } = data;
+  const signature = JSON.stringify([enabled, paired, mode, mic, shortcut, trigger, silenceMs, resident]);
   const changed = savedVoice !== signature || reset;
   if (changed) {
     savedVoice = signature;
@@ -274,7 +368,9 @@ function renderVoice(data, reset = false) {
     $('voice-paired').checked = paired;
     $('voice-resident').checked = resident;
     $('voice-mode').value = mode;
-    $('voice-shortcut').value = shortcut;
+    showShortcut(shortcut);
+    $('voice-trigger').value = trigger;
+    stopBinding();
     $('voice-silence').value = String(silenceMs);
   }
   const devices = JSON.stringify(data.devices);
@@ -297,12 +393,13 @@ function renderVoice(data, reset = false) {
     worker.status === 'ready' && (registered || paired) ? 'ready' : 'idle';
   $('voice-health').dataset.kind = $('voice-open').dataset.kind = kind;
   $('voice-health').textContent = health;
-  $('voice-label').textContent = live || (kind === 'error' ? '语音异常' : registered ? shortcut.replace('Space', '空格') : '语音输入');
-  $('voice-open').title = '语音输入设置 · ' + (issue || health);
+  $('voice-label').textContent = live || (kind === 'error' ? '语音异常' : registered ? shortcutLabel(shortcut) : '语音输入');
+  $('voice-open').title = '语音输入设置 · ' + (issue || health) +
+    (registered ? (trigger === 'hold' ? ' · 按住说话，松开整理' : ' · 点按听写') : '');
   $('voice-models').textContent = issue || (worker.status === 'occupied' ? '请关闭独立版后重新保存设置。' :
     worker.status === 'failed' ? '请检查模型和可用显存后重新保存。' :
     'Qwen3-ASR 1.7B · ' + (worker.status === 'ready' && !worker.llm ? '整理模型不可用' : 'Qwen3.5 9B') +
-    (worker.status === 'ready' && !worker.vad ? ' · 需手动结束' : ''));
+    (worker.status === 'ready' && !worker.vad && trigger !== 'hold' ? ' · 需手动结束' : ''));
   $('voice-apply').disabled = Boolean(live) || voiceSaving;
 }
 
@@ -317,7 +414,7 @@ $('voice-apply').addEventListener('click', async () => {
   try {
     const data = await window.morai.saveVoiceInput({
       paired, enabled: $('voice-enabled').checked, resident: $('voice-resident').checked,
-      mode: $('voice-mode').value, shortcut: $('voice-shortcut').value, mic: $('voice-mic').value,
+      mode: $('voice-mode').value, shortcut: shortcutField.value, trigger: $('voice-trigger').value, mic: $('voice-mic').value,
       silenceMs: Number($('voice-silence').value)
     });
     renderVoice(data, true);

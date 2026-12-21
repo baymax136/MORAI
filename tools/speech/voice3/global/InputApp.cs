@@ -19,18 +19,14 @@ namespace MoraiVoice {
         static extern bool WTSUnRegisterSessionNotification(IntPtr hwnd);
 
         const int CancelId=13;
-        static readonly Dictionary<string,uint[]> keys=new Dictionary<string,uint[]> {
-            {"Ctrl+Alt+Space",new uint[]{3,32}}, {"Ctrl+Shift+F8",new uint[]{6,119}},
-            {"Ctrl+Alt+V",new uint[]{3,86}}, {"Alt+F8",new uint[]{1,119}}, {"F8",new uint[]{0,119}},
-            {"Ctrl+Alt+M",new uint[]{3,77}}
-        };
         readonly Application app;
         readonly ParentPipe pipe=new ParentPipe();
         readonly Overlay overlay;
+        readonly DictationBinding binding;
         readonly DispatcherTimer tick=new DispatcherTimer(DispatcherPriority.Normal);
         readonly DispatcherTimer hide=new DispatcherTimer();
-        string shortcut="",mic="default",phase="idle",finished="";
-        int keyId=1,sequence,turn,bytes;
+        string mic="default",phase="idle",finished="";
+        int sequence,turn,bytes;
         bool listening,escape,changed,checking,disposed,autoStop,hasEditor=true;
         DateTime nextCheck,deadline;
         Target target;
@@ -61,24 +57,17 @@ namespace MoraiVoice {
         }
         void Configure(Dictionary<string,object> msg) {
             string next=Yes(msg,"enabled")?Str(msg,"shortcut"):"", device=Str(msg,"mic");
+            string trigger=msg.ContainsKey("trigger")?Str(msg,"trigger"):"toggle";
             string error="";
             if(phase!="idle")error="active";
-            else if(Yes(msg,"enabled") && !keys.ContainsKey(next))error="invalid";
+            else if((Yes(msg,"enabled") && next=="") || (trigger!="hold" && trigger!="toggle"))error="invalid";
             else if(next!="" && !Capture.Devices().Any(item=>DeviceKey(item)==device))error="device";
-            else if(next!=shortcut) {
-                int nextId=3-keyId;
-                if(next!="" && !RegisterHotKey(overlay.Handle,nextId,keys[next][0]|0x4000,keys[next][1]))error="conflict";
-                else {
-                    if(shortcut!="")UnregisterHotKey(overlay.Handle,keyId);
-                    keyId=nextId;
-                    shortcut=next;
-                }
-            }
+            else error=binding.Configure(next,trigger=="hold");
             if(error=="") {
                 mic=device;
-                autoStop=Num(msg,"silenceMs")>0;
+                autoStop=!binding.Hold && Num(msg,"silenceMs")>0;
             }
-            pipe.Write(new { @event="configured", request=Num(msg,"request"), error=error });
+            pipe.Write(new { @event="configured", request=Num(msg,"request"), error=error, hold=binding.Hold });
         }
         void Command(Dictionary<string,object> msg) {
             if(disposed)return;
@@ -98,10 +87,11 @@ namespace MoraiVoice {
                 handled=true;
                 int hot=w.ToInt32();
                 if(hot==CancelId && escape)Cancel();
-                else if(hot==keyId && shortcut!="")Trigger();
+                else if(binding!=null)binding.Hotkey(hot);
             }
-            if((message==0x2b1 && (w.ToInt32()==7 || w.ToInt32()==4)) ||
-               (message==0x218 && w.ToInt32()==4)) {
+            if(binding!=null && ((message==0x2b1 && (w.ToInt32()==7 || w.ToInt32()==4)) ||
+               (message==0x218 && w.ToInt32()==4))) {
+                binding.Suspend();
                 Reset(true);
                 overlay.Hide();
             }
@@ -111,6 +101,7 @@ namespace MoraiVoice {
         internal InputApp(Application owner) {
             app=owner;
             overlay=new Overlay(Hook,Finish,Cancel);
+            binding=new DictationBinding(overlay.Handle,Trigger,Released);
             WTSRegisterSessionNotification(overlay.Handle,0);
             tick.Interval=TimeSpan.FromMilliseconds(35);
             tick.Tick+=delegate { Poll(); };
@@ -118,8 +109,9 @@ namespace MoraiVoice {
             pipe.Listen(Command,()=>app.Shutdown());
             Devices();
         }
-        string KeyName { get { return shortcut.Replace("Space","空格"); } }
+        string KeyName { get { return binding.Label; } }
         string Cue() {
+            if(binding.Hold)return "松开 "+KeyName+" 整理成稿"+(escape?"  ·  Esc 取消":"");
             string end=autoStop?"停顿自动完成，或再按 ":"结束请再按 ";
             return end+KeyName+(escape?"  ·  Esc 取消":"");
         }
@@ -161,8 +153,15 @@ namespace MoraiVoice {
             Reset(true);
             overlay.Hide();
         }
+        void Released() {
+            // The focus check can still be pending when a key is released.
+            // Invalidate that turn before it can open the microphone.
+            if(phase=="checking")Cancel();
+            else if(phase=="listening")Finish();
+        }
         async void Trigger() {
-            if(phase=="listening") { Finish(); return; }
+            if(disposed)return;
+            if(phase=="listening") { if(!binding.Hold)Finish(); return; }
             if(phase=="pending") { await Deliver(true); return; }
             if(phase!="idle")return;
             hide.Stop();
@@ -173,6 +172,7 @@ namespace MoraiVoice {
             SetPhase("checking");
             string error=await target.Check(true);
             if(id!=turn || disposed)return;
+            if(binding.Hold && !binding.Pressed) { Cancel();return; }
             if(error!=null || !target.Foreground()) { Error(error??Target.Moved);return; }
             try {
                 capture=new Capture();
@@ -239,7 +239,11 @@ namespace MoraiVoice {
                 capture.Read(Audio,true);
                 ReleaseCapture();
             } catch(Exception) { Error("未能完整读取录音");return; }
-            if(bytes<9600) {Error("语音太短，请重试");return;}
+            if(bytes<9600) {
+                if(binding.Hold)Cancel();
+                else Error("语音太短，请重试");
+                return;
+            }
             SetPhase("finishing");
             deadline=DateTime.UtcNow.AddSeconds(95);
             overlay.State("正在核对原声",escape?"按 Esc 可取消本次输入":"正在处理最后一句",false,true);
@@ -277,12 +281,12 @@ namespace MoraiVoice {
             if(!listening)return;
             switch(Str(msg,"event")) {
                 case "warming":
-                    if(phase=="listening")overlay.State("正在预热","已开始录音，模型就绪后自动补转",true,true);
+                    if(phase=="listening")overlay.State("正在预热",binding.Hold?"已开始录音，松开后自动整理":"已开始录音，模型就绪后自动补转",true,true);
                     break;
                 case "begun":
                     hasEditor=Yes(msg,"llm");
                     if(phase=="listening")overlay.State(hasEditor?"正在听写":"仅识别",
-                        !Yes(msg,"vad")?"请再按 "+KeyName+" 结束":Cue(),true,true);
+                        !binding.Hold && !Yes(msg,"vad")?"请再按 "+KeyName+" 结束":Cue(),true,true);
                     break;
                 case "draft":
                     if(!changed)overlay.Draft(Str(msg,"stable"),Str(msg,"live"));
@@ -315,7 +319,7 @@ namespace MoraiVoice {
             disposed=true;
             Reset(false);
             WTSUnRegisterSessionNotification(overlay.Handle);
-            if(shortcut!="")UnregisterHotKey(overlay.Handle,keyId);
+            binding.Dispose();
         }
         [STAThread]
         static int Main(string[] args) {

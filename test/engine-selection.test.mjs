@@ -77,7 +77,8 @@ const chrome = [chromium.executablePath(), 'C:/Program Files/Google/Chrome/Appli
 async function launcherFixture(t) {
   const server = createServer(async (req, res) => {
     const path = new URL(req.url, 'http://127.0.0.1').pathname.slice(1);
-    if (!['desktop/index.html','desktop/renderer.js','desktop/styles.css','lib/engine-selection.mjs','public/error-text.js'].includes(path)) {
+    if (!['desktop/index.html','desktop/renderer.js','desktop/voice-shortcuts.js','desktop/styles.css',
+      'lib/engine-selection.mjs','public/error-text.js'].includes(path)) {
       return res.writeHead(404).end();
     }
     const type = path.endsWith('.html') ? 'html' : path.endsWith('.css') ? 'css' : 'javascript';
@@ -155,6 +156,53 @@ test('启动器自动发现不自动添加，保存后只展示所选引擎', {s
   await page.click('#engine-save');
   await page.locator('#engine-empty').waitFor();
   assert.equal(await page.locator('#engine-list article:visible').count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test('全局听写支持侧键、键盘录入与按住说话，切换时保留配对和原停顿设置', {skip: !chrome}, async t => {
+  const { page, errors } = await launcherFixture(t);
+  await page.setViewportSize({ width: 740, height: 620 });
+  await page.evaluate(() => {
+    const voiceInput = { enabled: true, paired: true, registered: true, activity: 'idle', resident: false, mode: 'auto',
+      shortcut: 'Ctrl+Alt+Space', silenceMs: 2300, devices: [], mic: 'default', worker: { status: 'sleep' } };
+    window.morai.speechPlans = async () => ({ plans: [] });
+    window.morai.saveVoiceInput = async settings => {
+      window.saved = settings;
+      window.simulateState({ voiceInput: { ...voiceInput, ...settings } });
+      return { ...voiceInput, ...settings };
+    };
+    window.simulateState({ voiceInput });
+  });
+  await page.click('#voice-open');
+  assert.equal(await page.inputValue('#voice-trigger'), 'toggle');
+  await page.selectOption('#voice-trigger', 'hold');
+  assert.equal(await page.isVisible('#voice-silence-field'), false);
+  await page.selectOption('#voice-shortcut', 'Mouse5');
+  assert.match(await page.textContent('#voice-key-hint'), /前进/);
+  await page.click('#voice-bind');
+  await page.keyboard.press('a');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.inputValue('#voice-shortcut'), 'Mouse5');
+  await page.click('#voice-bind');
+  await page.keyboard.press('Control+Shift+K');
+  assert.equal(await page.inputValue('#voice-shortcut'), 'Ctrl+Shift+K');
+  await page.click('#voice-bind');
+  const box = await page.locator('#voice-bind').boundingBox();
+  const cdp = await page.context().newCDPSession(page);
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await cdp.send('Input.dispatchMouseEvent', { type, button: 'back', x: box.x + 8, y: box.y + 8,
+      buttons: type === 'mousePressed' ? 8 : 0, clickCount: 1 });
+  }
+  assert.equal(await page.inputValue('#voice-shortcut'), 'Mouse4');
+  assert.match(await page.textContent('#voice-key-hint'), /后退/);
+  await page.click('#voice-apply');
+  assert.deepEqual(await page.evaluate(() => window.saved), {
+    paired: true, enabled: true, resident: false, mode: 'auto', shortcut: 'Mouse4', trigger: 'hold',
+    mic: 'default', silenceMs: 2300
+  });
+  assert.match(await page.textContent('#voice-label'), /鼠标侧键 1/);
+  await page.selectOption('#voice-trigger', 'toggle');
+  assert.equal(await page.isVisible('#voice-silence-field'), true);
   assert.deepEqual(errors, []);
 });
 

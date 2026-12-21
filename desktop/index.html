@@ -287,25 +287,44 @@
           </div>
           <div class="voice-options">
             <label><input type="checkbox" id="voice-enabled">
-              <span><strong>启用全局快捷键</strong><small>点选输入框，按快捷键开始。虚线显示初稿，结束后写入成稿，Esc 取消。</small></span>
+              <span><strong>启用全局听写</strong><small>在可编辑输入框中使用。浮窗显示初稿，Esc 取消，成稿只写入一次。</small></span>
             </label>
             <label><input type="checkbox" id="voice-paired">
               <span><strong>允许安卓和网页调用 Voice 3.0</strong><small>开启后，可在电脑识别方案中选择 Voice 3.0。手机客户端请选择配对电脑。</small></span>
             </label>
           </div>
           <div class="voice-fields">
-            <label>听写快捷键
-              <select id="voice-shortcut">
-                <option value="Ctrl+Alt+Space">Ctrl + Alt + 空格</option>
-                <option value="Ctrl+Shift+F8">Ctrl + Shift + F8</option>
-                <option value="Alt+F8">Alt + F8</option>
-                <option value="Ctrl+Alt+M">Ctrl + Alt + M</option>
-                <option value="Ctrl+Alt+V">Ctrl + Alt + V</option>
-                <option value="F8">F8</option>
+            <div class="voice-binding">
+              <label for="voice-shortcut">听写快捷键</label>
+              <div class="voice-key-controls">
+                <select id="voice-shortcut" aria-describedby="voice-key-hint">
+                  <optgroup label="鼠标侧键">
+                    <option value="Mouse4">侧键 1 · 后退</option>
+                    <option value="Mouse5">侧键 2 · 前进</option>
+                  </optgroup>
+                  <optgroup label="键盘">
+                    <option value="Ctrl+Win">Ctrl + Win</option>
+                    <option value="Ctrl+Alt+Space" selected>Ctrl + Alt + 空格</option>
+                    <option value="Ctrl+Shift+F8">Ctrl + Shift + F8</option>
+                    <option value="Alt+F8">Alt + F8</option>
+                    <option value="Ctrl+Alt+M">Ctrl + Alt + M</option>
+                    <option value="Ctrl+Alt+V">Ctrl + Alt + V</option>
+                    <option value="F8">F8</option>
+                  </optgroup>
+                </select>
+                <button id="voice-bind" class="secondary" type="button" aria-pressed="false"
+                  aria-describedby="voice-key-hint">自定义</button>
+              </div>
+            </div>
+            <label>触发方式
+              <select id="voice-trigger">
+                <option value="hold">按住说话，松开整理</option>
+                <option value="toggle" selected>按一下开始，再按结束</option>
               </select>
             </label>
+            <p id="voice-key-hint" class="muted" role="status"></p>
             <label>电脑麦克风<select id="voice-mic"></select></label>
-            <label>停顿多久后结束
+            <label id="voice-silence-field">停顿多久后结束
               <select id="voice-silence">
                 <option value="1200">1.2 秒 · 短句</option>
                 <option value="2300">2.3 秒 · 日常听写</option>

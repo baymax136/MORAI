@@ -36,7 +36,7 @@ class Socket extends EventEmitter {
 }
 
 test('语音偏好只接受已知快捷键、停顿、麦克风和模式，不含录音或写入指令', () => {
-  assert.deepEqual(voicePreferences({ ...settings, op: 'begin', text: 'any' }), settings);
+  assert.deepEqual(voicePreferences({ ...settings, op: 'begin', text: 'any' }), { ...settings, trigger: 'toggle' });
   for (const change of [{ shortcut: 'Enter' }, { enabled: 1 }, { mode: 'wav' },
     { silenceMs: '0' }, { mic: '../file' }, { paired: null }]) {
     assert.throws(() => voicePreferences({ ...settings, ...change }), /设置无效/);

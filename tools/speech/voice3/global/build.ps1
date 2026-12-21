@@ -12,7 +12,7 @@ $opts=@('/nologo','/platform:x64','/target:winexe','/codepage:65001','/utf8outpu
     "/r:$framework\System.Xaml.dll","/resource:$PSScriptRoot\Overlay.xaml,Overlay.xaml",
     "/win32manifest:$PSScriptRoot\input.manifest")
 if(Test-Path -LiteralPath $icon -PathType Leaf){$opts+="/win32icon:$icon"}
-$files=@("$src\Engine.cs","$src\Capture.cs","$PSScriptRoot\Target.cs","$PSScriptRoot\InputApp.cs",
+$files=@("$src\Engine.cs","$src\Capture.cs","$PSScriptRoot\Target.cs","$PSScriptRoot\InputApp.cs","$PSScriptRoot\Shortcut.cs",
     "$PSScriptRoot\TextDelivery.cs","$PSScriptRoot\EngineHost.cs","$PSScriptRoot\Overlay.cs")
 $output=Join-Path $folder 'MORAI-Input.exe'
 & $csc @opts /out:$output @files

@@ -4,18 +4,23 @@
 
 ## 开始使用
 
-- **Windows**　点一下普通输入框，按 **Ctrl + Alt + 空格**。看到「正在听写」再说话。光标附近的虚线浮窗会显示初稿。停顿约 2.3 秒，或再按一次快捷键，成稿会写入原位置并替换选区。按 **Esc** 或点「取消」放弃本次输入。不会按回车或使用剪贴板。
+- **Windows**　点选普通输入框，用自己设置的键盘组合或鼠标侧键开始听写。光标附近的浮窗显示初稿，整理后一次写入原位置并替换选区。按 **Esc** 或点「取消」可以放弃本次输入。不会按回车或使用剪贴板。
 - **安卓**　连接这台电脑，在语音设置里选 **配对电脑 · MORAI Voice 3.0**。已有的手机离线、系统听写和分段复核选择会保留。使用「配对电脑」时，手机把录音送到配对电脑，无需在手机上下载两个模型。
 - **网页**　刷新已配对的 MORAI 页面，允许麦克风权限，点聊天输入框旁边的语音键。用 HTTPS 或 MORAI 加密中继打开页面。普通局域网 HTTP 页面可能没有录音权限。
 - **手机和网页**　点按模式支持自动判停，再点一次可立即结束。按住说话时松手结束。实时模式在输入框内更新这次听写的文字，整段上屏模式只写入成稿。手动改动文字会停止覆盖。成稿可以继续编辑，发送仍由用户决定。
 
 ## 调整习惯
 
-点击桌面顶部的快捷键标记，或打开「设置 → 语音中心」。按需勾选「启用全局快捷键」和「允许安卓和网页调用 Voice 3.0」，点「保存全局听写」。配对端请在「电脑识别」选「电脑本地识别」，再选 Voice 3.0 和成稿方式。
+点击桌面顶部的快捷键标记，或打开「设置 → 语音中心 → Windows 全局听写」。勾选「启用全局听写」，选好按键和触发方式后点「保存全局听写」。修改桌面按键不会改变手机和网页的判停方式。配对端需要勾选「允许安卓和网页调用 Voice 3.0」，在「电脑识别」选「电脑本地识别」，再选 Voice 3.0 和成稿方式。
+
+- **按住说话，松开整理**　按住听写键，看到「正在听写」或「正在预热」后说话。中间可以停顿。松开侧键或组合键中的任意一键就结束录音，读完尾音后自动处理。录音不足 0.3 秒会取消。预热期间已录下的内容会等待模型就绪。
+- **按一下开始，再按结束**　适合长时间口述。可以设为手动结束，也可以让停顿触发整理，原有设置缺少触发方式时沿用点按。默认组合为 Ctrl + Alt + 空格。
+- **鼠标侧键**　从列表选择侧键 1（通常为后退）或侧键 2（通常为前进），也可以点「自定义」后在设置窗口内按下侧键。启用时选中的侧键由听写占用，另一枚保留原功能。如果鼠标驱动已将侧键改为键盘组合，请按实际组合设置。
+- **键盘**　可以选 Ctrl + Win，或点「自定义」后录入 Ctrl 或 Alt 加字母、数字或空格，还可叠加 Shift。支持 F1 至 F24，排除 F12 和带 Alt 的 F4。按 Esc 放弃录入。Ctrl + Win 需持续按住约 0.17 秒，其他输入法同时使用这个组合时请换键，避免两边同时触发。
 
 | 想做什么 | 可用设置 |
 | --- | --- |
-| 边想边说，避免提前断句 | 停顿 3.5 秒或手动结束 |
+| 边想边说，避免提前断句 | 按住说话，或点按模式下手动结束 |
 | 说短句，尽快上屏 | 停顿 1.2 秒，或说完再按快捷键 |
 | 处理改口和工作安排 | 智能整理，短句直出，复杂内容整段处理 |
 | 更积极地分段成文 | 整段整理 |
@@ -26,7 +31,9 @@
 
 ## Windows 兼容性
 
-全局快捷键使用 [RegisterHotKey](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerhotkey)。冲突时在设置里改为 Ctrl + Shift + F8 等组合。桌面初稿显示在浮窗里，确认后只提交一次。标准编辑框通过 [EM_REPLACESEL](https://learn.microsoft.com/en-us/windows/win32/controls/em-replacesel) 替换选区，其他可验证的编辑框使用 [SendInput](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput) 写入 Unicode。浏览器等场景用 U+2028 表示换行，少数编辑器对此显示不同。密码框、只读控件、管理员窗口、控制台和无法验证的自绘控件不支持写入。此功能不会在安卓的其他应用里注册系统输入法。
+常规组合使用 [RegisterHotKey](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerhotkey) 注册，冲突时保留原有设置。按住时检查组合是否松开。Ctrl + Win 仅检查组合与系统快捷键冲突状态。只有选用鼠标侧键并启用听写时才安装 [Windows 鼠标钩子](https://learn.microsoft.com/en-us/windows/win32/winmsg/lowlevelmouseproc)，仅处理所选侧键。禁用、换键和退出都会释放绑定。
+
+标准编辑框通过 [EM_REPLACESEL](https://learn.microsoft.com/en-us/windows/win32/controls/em-replacesel) 替换选区，其他可验证的编辑框使用 [SendInput](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput) 写入 Unicode。浏览器等场景用 U+2028 表示换行，少数编辑器对此显示不同。密码框、只读控件、管理员窗口、控制台和无法验证的自绘控件不支持写入。此功能不会在安卓的其他应用里注册系统输入法。
 
 ## 部署与验证
 
@@ -34,7 +41,7 @@
 
 ```powershell
 .\tools\speech\voice3\global\install.ps1 -ModelRoot D:\MORAI-Models
-node --test test/voice3.test.mjs test/speech-input.test.mjs
+node --test test/voice-shortcuts.test.mjs test/voice3.test.mjs test/engine-selection.test.mjs test/speech-input.test.mjs
 ```
 
 桌面主进程创建每次启动独有的本机管道。快捷键与麦克风进程仅与父进程通信。网页和安卓沿用经过配对鉴权的 `/api/transcribe/stream`，只提交词表、音频和结束标志。客户端不能通过这条通道指定桌面目标、触发按键或读取文件。共享推理进程按录音编号与字节数核对，取消后忽略迟到结果。集中补传时由管道读取线程等待队列腾空，避免阻塞浮窗和丢弃音频。

@@ -1081,6 +1081,14 @@ html.is-maximized .settings-dialog::backdrop {
 .voice-fields { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 13px 18px; }
 .voice-fields label { color: var(--text-soft); font-size: 12.5px; display: grid; gap: 7px; min-width: 0; }
 .voice-fields select { max-width: 100%; min-width: 0; width: 100%; text-overflow: ellipsis; }
+.voice-binding { display: grid; gap: 7px; min-width: 0; }
+.voice-key-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+#voice-bind { padding: 0 12px; white-space: nowrap; }
+#voice-bind[aria-pressed="true"] { background: var(--accent-soft); color: #a9c7ff; box-shadow: inset 0 0 0 1px var(--accent); }
+#voice-key-hint { grid-column: 1 / -1; margin: -3px 0 0; font-size: 12px; line-height: 1.65; }
+#voice-key-hint[data-warn="true"] { color: var(--amber); }
+#voice-silence-field[hidden] { display: none; }
+#voice-silence-field:not([hidden]) + label { grid-column: 1 / -1; }
 .voice-resident { align-items: center; margin-top: 18px; }
 .voice-resident input { margin-top: 0; }
 .voice-bottom { margin-top: 18px; padding-top: 15px; border-top: 1px solid var(--line); }

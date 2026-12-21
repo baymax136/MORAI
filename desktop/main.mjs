@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createVoiceInput } from './voice-input.mjs';
+import { shortcutLabel } from './voice-shortcuts.js';
 import { promisify } from 'node:util';
 import { defaultLauncherMode, launcherModes, launcherScript, parseLauncherLine } from './launcher-utils.mjs';
 import { closeActionForDialog, validCloseAction } from './close-action.mjs';
@@ -54,7 +55,8 @@ const voiceInput = createVoiceInput({
   publish(value) {
     const previous = state.voiceInput;
     state.voiceInput = value;
-    if (tray && (previous?.shortcut !== value.shortcut || previous?.registered !== value.registered)) setTrayMenu();
+    if (tray && (previous?.shortcut !== value.shortcut || previous?.trigger !== value.trigger ||
+        previous?.registered !== value.registered)) setTrayMenu();
     publish();
   }
 });
@@ -572,7 +574,8 @@ function setTrayMenu() {
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '显示 MORAI', click: () => createWindow() },
     ...(input ? [{
-      label: input.registered ? '语音输入设置    ' + input.shortcut : '语音输入设置',
+      label: input.registered ? '语音输入设置    ' + (input.trigger === 'hold' ? '按住 ' : '') +
+        shortcutLabel(input.shortcut) : '语音输入设置',
       click() {
         createWindow();
         const contents = mainWindow.webContents;

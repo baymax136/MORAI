@@ -3,7 +3,8 @@
 param(
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$ManifestHash,
     [switch]$Check,
-    [switch]$Undo
+    [switch]$Undo,
+    [switch]$PushToTalk
 )
 $ErrorActionPreference='Stop'
 $base='C:\Program Files\MORAI\resources\app'
@@ -12,6 +13,18 @@ $allowed=@(
     'desktop/preload.cjs','desktop/voice-input.mjs','lib/voice3-engine.mjs','lib/voice3-bridge.mjs',
     'server.mjs','public/voice.js','public/app.js','public/configuration.js','public/app.css','public/phone-speech.js'
 )
+$directories=@('C:\Program Files\MORAI','C:\Program Files\MORAI\resources',$base,"$base\desktop","$base\public","$base\lib")
+$additions=@('desktop/voice-input.mjs','lib/voice3-engine.mjs','lib/voice3-bridge.mjs')
+if($PushToTalk) {
+    $base='C:\Program Files\MORAI\resources'
+    $directories+="$base\voice3"
+    $allowed=@(
+        'app/desktop/index.html','app/desktop/main.mjs','app/desktop/renderer.js','app/desktop/styles.css',
+        'app/desktop/voice-input.mjs','app/desktop/voice-shortcuts.js','app/lib/voice3-engine.mjs',
+        'voice3/MORAI-Input.exe'
+    )
+    $additions=@('app/desktop/voice-shortcuts.js')
+}
 function Get-ContentDigest([byte[]]$Bytes){
     $sha=[System.Security.Cryptography.SHA256]::Create()
     try {return [BitConverter]::ToString($sha.ComputeHash($Bytes)).Replace('-','').ToLowerInvariant()}
@@ -30,7 +43,7 @@ try {
     if((Get-ContentDigest $raw) -ne $ManifestHash){throw 'Manifest changed'}
     $entries=([Text.Encoding]::UTF8.GetString($raw)|ConvertFrom-Json)
     if($entries.Count -ne $allowed.Count){throw 'Unexpected patch size'}
-    foreach($dir in @('C:\Program Files\MORAI','C:\Program Files\MORAI\resources',$base,"$base\desktop","$base\public","$base\lib")){
+    foreach($dir in $directories){
         if((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Linked target'}
     }
     foreach($rel in $allowed) {
@@ -38,6 +51,9 @@ try {
         if($entry.Count -ne 1){throw "Missing entry $rel"}
         $from=$entry[0].old
         $to=$entry[0].new
+        if($to -notmatch '^[a-fA-F0-9]{64}$' -or
+            ($from -and $from -notmatch '^[a-fA-F0-9]{64}$') -or
+            (!$from -and $rel -notin $additions)){throw "Unexpected digest: $rel"}
         $folder='next'
         if($Undo){ $folder='previous'; $from=$entry[0].new; $to=$entry[0].old }
         $target=Join-Path $base $rel
@@ -51,7 +67,7 @@ try {
             if(!(Test-ResourceFile $source $to)){throw "Patch file changed: $rel"}
             $bytes=[IO.File]::ReadAllBytes($source)
             if((Get-ContentDigest $bytes) -ne $to){throw 'Source changed during preflight'}
-        } elseif(!$Undo -or $rel -notin @('desktop/voice-input.mjs','lib/voice3-engine.mjs','lib/voice3-bridge.mjs')){
+        } elseif(!$Undo -or $rel -notin $additions){
             throw 'Unexpected resource removal'
         }
         $plan+=[pscustomobject]@{path=$target;bytes=$bytes;original=$backup;old=$from;new=$to}
@@ -61,6 +77,9 @@ if($Check){Write-Output ("Validated "+$plan.Count+" changes");exit 0}
 if(!$plan.Count){exit 0}
 $principal=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 if(!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){exit 22}
+if($PushToTalk -and (Get-Process -Name MORAI,MORAI-Input -ErrorAction SilentlyContinue | Where-Object {
+    $_.Path -eq 'C:\Program Files\MORAI\MORAI.exe' -or $_.Path -eq "$base\voice3\MORAI-Input.exe"
+})){exit 25}
 $done=New-Object System.Collections.ArrayList
 try {
     foreach($task in $plan) {
