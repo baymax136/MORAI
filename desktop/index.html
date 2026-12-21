@@ -292,6 +292,13 @@
             <label><input type="checkbox" id="voice-paired">
               <span><strong>允许安卓和网页调用 Voice 3.0</strong><small>开启后，可在电脑识别方案中选择 Voice 3.0。手机客户端请选择配对电脑。</small></span>
             </label>
+            <label class="voice-terms"><input type="checkbox" id="voice-online-terms">
+              <span><strong>疑难词联网核对</strong>
+                <small>说完后，用疑难词的拼音、类别、品牌或型号查询百度和必应搜索建议。两家服务可能保留查询记录。录音和整段原文不会发给搜索服务。</small>
+                <small>全局听写和配对端共用。原文转写和配对端的「仅本地」模式跳过查询。</small>
+                <small id="voice-term-result" role="status" hidden></small>
+              </span>
+            </label>
           </div>
           <div class="voice-fields">
             <div class="voice-binding">

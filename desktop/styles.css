@@ -1078,6 +1078,13 @@ html.is-maximized .settings-dialog::backdrop {
 .voice-options strong { font-weight: 600; color: var(--text); }
 .voice-options small, .voice-resident span, #voice-result { font-size: 12px; color: var(--muted); line-height: 1.65; }
 .voice-options small { display: block; margin-top: 3px; }
+.voice-options small[hidden] { display: none; }
+#voice-term-result { color: var(--emerald); }
+@media (min-width: 661px) {
+  .voice-options { display: grid; grid-template-columns: 1fr 1fr; }
+  .voice-options label:nth-child(2) { border-top: none; border-left: 1px solid var(--line); }
+  .voice-terms { grid-column: 1 / -1; }
+}
 .voice-fields { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 13px 18px; }
 .voice-fields label { color: var(--text-soft); font-size: 12.5px; display: grid; gap: 7px; min-width: 0; }
 .voice-fields select { max-width: 100%; min-width: 0; width: 100%; text-overflow: ellipsis; }
@@ -1091,7 +1098,13 @@ html.is-maximized .settings-dialog::backdrop {
 #voice-silence-field:not([hidden]) + label { grid-column: 1 / -1; }
 .voice-resident { align-items: center; margin-top: 18px; }
 .voice-resident input { margin-top: 0; }
-.voice-bottom { margin-top: 18px; padding-top: 15px; border-top: 1px solid var(--line); }
+.voice-bottom {
+  position: sticky; bottom: 0; z-index: 1; padding-top: 13px; margin-top: 12px;
+  border-top: 1px solid var(--line); background: #11141d;
+  box-shadow: 0 25px #11141d, 0 -7px 12px -6px rgba(0,0,0,.35);
+}
+#voice-global :is(input, button, select) { scroll-margin-bottom: 86px; }
+#voice-apply { flex: none; }
 #voice-result { margin: 0; }
 #voice-result[data-kind="error"] { color: var(--amber); }
 #voice-result[data-kind="ok"] { color: var(--emerald); }

@@ -26,6 +26,9 @@ from review import token as audio_key, inspect_audio
 import hashlib
 from notation import read_terms
 from speech import Audio, Turn, MAX_BYTES
+import chipnames
+from spelling import Lexicon
+from termsearch import TermLookup, eligible, replay_span
 
 VERSION = '3.0'
 
@@ -64,8 +67,26 @@ class Voice:
         self.audit=None
         self.reedit=False
         self.excerpts=False
+        self.online=False
+        self.partials=[]
+        self.lookup=None
+
+    def display(self, text):
+        if (not text or self.opts.get('mode')=='exact' or not self.opts.get('brand')
+                or protected(text) or any(t in text for t in self.opts['terms'])):
+            return text
+        return chipnames.render(text,speech=True)
 
     def emit(self, event, **values):
+        if event=='draft':
+            # Only the tail of a few distinct hypotheses, never persisted.
+            live=values.get('live')
+            if self.online and live and (not self.partials or self.partials[-1]!=live[-160:]):
+                self.partials.append(live[-160:])
+                del self.partials[:-4]
+            for key in ('stable','live'):
+                if key in values:
+                    values[key]=self.display(values[key])
         # The editor can finish loading while a turn is producing partials.
         # Never interleave bytes on stdout or attach readiness to that turn.
         with self.output_lock:
@@ -123,10 +144,15 @@ class Voice:
         self.excerpts=False
         self.seq=0
         self.opts={}
+        self.online=False
+        self.partials.clear()
 
     def close(self):
         try:
             self.clear()
+            if self.lookup:
+                self.lookup.close()
+                self.lookup=None
             self.speculator.shutdown(wait=True,cancel_futures=True)
             if self.audio:
                 self.audio.close()
@@ -158,20 +184,60 @@ class Voice:
         if self.active is job:
             self.active=None
 
-    def _finish(self, source, audio, before, original=None, acoustic="", unsure=False, **meta):
+    def _terms(self):
+        if self.lookup is None:
+            self.lookup=TermLookup(self.editor.dictionary() or Lexicon(self.root))
+        return self.lookup
+
+    def _relisten(self,source):
+        # Two short local re-decodes only for an uncertain technical name.
+        # Neither view is ever sent to a provider or saved in the cache.
+        if (not self.online or len(self.turn.spans)!=1 or len(self.turn.buf)>7*32000
+                or protected(source) or not eligible(source,self.opts['terms'])):
+            return ()
+        try:
+            lookup=self._terms()
+            item=replay_span(source,lookup.lexicon)
+            if not item or lookup.known(item):
+                return ()
+            from audio18 import views
+            from speech import utter
+            return tuple(utter(self.turn.rec,view) for i,view in enumerate(views(self.turn.buf)) if i)
+        except (OSError,ValueError,RuntimeError,KeyError,TypeError):
+            return ()
+
+    def _finish(self, source, audio, before, original=None, acoustic="", unsure=False, heard=(), **meta):
         draft=source if original is None else original
         asr_ms=round((time.perf_counter()-before)*1000)
-        self.emit('writing',draft=draft,asrMs=asr_ms)
+        self.emit('writing',draft=self.display(draft) if audio and not unsure else draft,asrMs=asr_ms)
         if self.warming is not None and self.opts['mode']!='exact':
             self.warming.result()
+        opts=self.opts
+        # No lookup on provisional audio, typed text, audit, or conflicting
+        # acoustic evidence. Check both ASR passes before deriving a query.
+        if (audio and self.online and not unsure and len(opts['terms'])<=78
+                and all(not protected(s) and eligible(s,opts['terms']) for s in (draft,source))):
+            try:
+                fixed,anchors,stats=self._terms().resolve(source,opts['terms'],self.partials,heard)
+                if heard:
+                    meta['termReplays']=len(heard)
+                if stats['searched'] or stats['cached']:
+                    meta['termCheck']=stats
+                if anchors:
+                    opts=dict(opts,terms=tuple(dict.fromkeys(opts['terms']+anchors)))
+                source=fixed
+            except (OSError,ValueError,RuntimeError,KeyError,TypeError):
+                # Local dictation must work with a missing reading index or
+                # failed search adapter. No transcript or query in diagnostics.
+                pass
         if unsure:
             result=dict(text=draft,editMs=0,mode='review',model={},reason=acoustic+'，保留初稿')
-        elif audio and self.cached and self.cached[0]==source:
+        elif audio and self.cached and self.cached[0]==source and opts is self.opts:
             result=dict(self.cached[1].result())
             meta.update(prefetched=True,computeMs=result['editMs'])
             result['editMs']=max(0,round((time.perf_counter()-before)*1000)-asr_ms)
         else:
-            result=self.editor.write(source,speech=audio,**self.opts)
+            result=self.editor.write(source,speech=audio,**opts)
         if acoustic:
             meta.update(acoustic=acoustic)
         self.emit('done',draft=draft,asrMs=asr_ms,
@@ -186,6 +252,8 @@ class Voice:
                 raise ValueError('请先结束当前录音')
             self.token=obj['id']
             self.opts=options(obj)
+            self.online=(cmd in ('begin','wav') and obj.get('onlineTerms') is True
+                         and self.opts['mode']!='exact' and self.opts['brand'] and not obj.get('audit'))
             if obj.get('audit') is True:
                 self.audit=obj.get('draft')
                 self.reedit=obj.get('reedit') is True
@@ -290,8 +358,9 @@ class Voice:
             if self.opts['mode']!='exact' and checkable and needs_recheck(source):
                 source,note,unsure=verify(self.turn,source,self.opts['terms'],self.opts['brand'])
                 meta.update(acoustic=note,unsure=unsure)
+            heard=self._relisten(source) if source==original and not meta.get('unsure') else ()
             self.turn.clear()
-            self._finish(source,True,before,original=original,**meta)
+            self._finish(source,True,before,original=original,heard=heard,**meta)
         finally:
             self.clear()
 

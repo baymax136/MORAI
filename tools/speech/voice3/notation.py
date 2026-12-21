@@ -7,6 +7,7 @@ from unicodedata import normalize
 here = Path(__file__).resolve().parent
 sys.path.insert(0, str(here/'asr' if (here/'asr').is_dir() else here.parent/'polish/v20'))
 import notation20 as legacy
+import chipnames
 
 NUMBER = r'[0-9一二两三四五六七八九零〇十百千万亿幺]+'
 PERSON = r'(?:[小老阿][\u4e00-\u9fff]|[\u4e00-\u9fff](?:老师|经理|主任|师傅|总监|同学|姐|哥))'
@@ -57,6 +58,10 @@ def surface(source, *, speech, terms=(), brand=True):
         return m['join']+'说吧 '+number(m['size'])+'B'
 
     text = BRAND.sub(repair, source)
+    # Parse model numbers before the older number-then-unit conversion can
+    # split a suffix such as RTL 八一二五 B into two unrelated tokens.
+    if brand:
+        text = chipnames.render(text, speech=speech)
     def gpu(m):
         digits = ''.join(m[2].split())
         value = number(digits)
@@ -91,6 +96,7 @@ class Names:
         self.mapping = {}
         active = {t for t in terms if t in text}
         active.update(m[0] for m in NAME.finditer(text))
+        active.update(chipnames.identifiers(text))
         if active and re.search(r'ZXQ\s*\d+\s*B', text, re.I):
             raise ValueError('文本已含保留代号')
         if active:

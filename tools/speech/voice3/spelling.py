@@ -34,6 +34,7 @@ class Lexicon:
             raise ValueError('词表校验失败')
         db=json.loads(gzip.decompress(payload))
         self.words=db['words']
+        self.primary={c:v.partition(',')[0] for c,v in db['phones'].items()}
         self.phones={x:frozenset(v.split(',')) for x,v in db['phones'].items()}
 
     def same_sound(self,a,b):

@@ -15,7 +15,7 @@ import { isVoiceShortcut, shortcutLabel, shortcutFromEvent, voiceShortcuts } fro
 
 const legacy = { enabled: true, paired: false, shortcut: 'Ctrl+Alt+Space', mic: 'default',
   silenceMs: 2300, mode: 'auto', resident: false };
-const hold = { ...legacy, trigger: 'hold', shortcut: 'Mouse5' };
+const hold = { ...legacy, trigger: 'hold', shortcut: 'Mouse5', onlineTerms: true };
 
 const framework = join(process.env.SystemRoot || '', 'Microsoft.NET', 'Framework64', 'v4.0.30319');
 const compiler = join(framework, 'csc.exe');
@@ -39,7 +39,7 @@ test('原生按住听写在检查位置、录音、成稿及待写入阶段都�
 });
 
 test('桌面快捷键保留旧偏好，区分按住和点按，拒绝无效或危险按键', () => {
-  assert.deepEqual(voicePreferences(legacy), { ...legacy, trigger: 'toggle' });
+  assert.deepEqual(voicePreferences(legacy), { ...legacy, trigger: 'toggle', onlineTerms: false });
   for (const key of [...voiceShortcuts, 'Ctrl+Shift+K', 'Alt+2', 'Ctrl+Alt+Shift+F24', 'Ctrl+F', 'F10']) {
     assert.equal(voicePreferences({ ...hold, shortcut: key }).shortcut, key);
   }
@@ -120,6 +120,7 @@ test('按住时忽略停顿，松手保全尾音，只提交一次，切回点�
   send({ event: 'start', id: 51 });
   assert.equal(ops[0].op, 'begin');
   assert.equal(ops[0].auto, false);
+  assert.equal(ops[0].onlineTerms, true);
   for (const size of [32000, 32000, 32000, 258]) send({ event: 'pcm', id: 51, data: Buffer.alloc(size, 4).toString('base64') });
   engine({ event: 'draft', id: 1, live: '初稿', stable: '' });
   engine({ event: 'endpoint', id: 1, audioMs: 3000 });
@@ -130,12 +131,16 @@ test('按住时忽略停顿，松手保全尾音，只提交一次，切回点�
   send({ event: 'finish', id: 51, bytes: 96258 });
   assert.equal(ops.filter(x => x.op === 'finish').length, 1);
   assert.equal(ops.at(-1).bytes, 96258);
-  engine({ event: 'done', id: 1, text: '成稿' });
+  const counts = { searched: 1, cached: 0, corrected: 1, unconfirmed: 0, ms: 230 };
+  engine({ event: 'done', id: 1, text: '成稿', termCheck: { ...counts, query: '不可外传' } });
+  assert.deepEqual(input.snapshot().worker.termCheck, counts);
+  assert(!JSON.stringify(logs).includes('不可外传'));
   engine({ event: 'done', id: 1, text: '重复结果' });
   assert.deepEqual(logs.filter(x => x.event === 'done').map(x => x.text), ['成稿']);
   await input.save({ ...legacy, trigger: 'toggle' });
   send({ event: 'start', id: 52 });
   assert.equal(ops.at(-1).auto, true);
+  assert.equal(ops.at(-1).onlineTerms, undefined);
   engine({ event: 'endpoint', id: 2, audioMs: 0 });
   assert(logs.some(x => x.id === 52 && x.event === 'endpoint'));
   send({ event: 'cancel', id: 52 });

@@ -4211,7 +4211,7 @@ function attachSpeechStreamingUpgrade(server) {
         const config = speechConfig;
         return serveVoice3(ws, voice3, {
           modern, context: wantsContext, delivery, hold: searchParams.get('hold') === '1',
-        preferences: voiceOverrides(config),
+          preferences: { ...voiceOverrides(config), allowTermSearch: config.localOnly === false },
           valid: () => config === speechConfig && useVoice3()
         });
       }

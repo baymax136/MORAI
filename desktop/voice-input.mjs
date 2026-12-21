@@ -8,7 +8,7 @@ import { isVoiceShortcut, voiceShortcuts } from './voice-shortcuts.js';
 
 export { voiceShortcuts };
 const defaults = { enabled: false, paired: false, shortcut: voiceShortcuts[0], trigger: 'toggle', mode: 'auto',
-  silenceMs: 2300, mic: 'default', resident: false };
+  silenceMs: 2300, mic: 'default', resident: false, onlineTerms: false };
 const issues = {
   invalid: '语音设置无效，请重新选择。',
   active: '请先完成或取消当前听写。',
@@ -20,12 +20,13 @@ const issues = {
 };
 
 export function voicePreferences(value) {
-  const { enabled, paired, shortcut, trigger = 'toggle', mode, silenceMs, mic, resident } = value || {};
+  const { enabled, paired, shortcut, trigger = 'toggle', mode, silenceMs, mic, resident, onlineTerms = false } = value || {};
   if (typeof enabled !== 'boolean' || typeof paired !== 'boolean' || typeof resident !== 'boolean' ||
+      typeof onlineTerms !== 'boolean' ||
       !isVoiceShortcut(shortcut) || !['hold', 'toggle'].includes(trigger) ||
       !voice3Modes.includes(mode) || !voice3Stops.includes(silenceMs) ||
       typeof mic !== 'string' || !(mic === 'default' || /^\d{1,6}\|[^\p{C}]{1,64}$/u.test(mic))) throw Error(issues.invalid);
-  return { enabled, paired, shortcut, trigger, mode, silenceMs, mic, resident };
+  return { enabled, paired, shortcut, trigger, mode, silenceMs, mic, resident, onlineTerms };
 }
 
 // Only status and device choices reach the renderer. The native side owns

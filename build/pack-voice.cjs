@@ -10,8 +10,8 @@ exports.default = async function packVoice({ electronPlatformName, appOutDir }) 
   const output = join(appOutDir, 'resources', 'voice3');
   mkdirSync(output, { recursive: true });
   for (const module of [
-    'clocks', 'corrections', 'dictation', 'editor', 'evidence', 'facts', 'model',
-    'notation', 'review', 'revision', 'speech', 'spelling', 'voice'
+    'chipnames', 'clocks', 'corrections', 'dictation', 'editor', 'evidence', 'facts', 'model',
+    'notation', 'review', 'revision', 'speech', 'spelling', 'termsearch', 'voice'
   ]) copyFileSync(join(source, module + '.py'), join(output, module + '.py'));
   const shell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const env = { ...process.env };

@@ -36,15 +36,20 @@ class Socket extends EventEmitter {
 }
 
 test('语音偏好只接受已知快捷键、停顿、麦克风和模式，不含录音或写入指令', () => {
-  assert.deepEqual(voicePreferences({ ...settings, op: 'begin', text: 'any' }), { ...settings, trigger: 'toggle' });
+  assert.deepEqual(voicePreferences({ ...settings, op: 'begin', text: 'any' }),
+    { ...settings, trigger: 'toggle', onlineTerms: false });
+  assert.equal(voicePreferences({ ...settings, onlineTerms: true }).onlineTerms, true);
   for (const change of [{ shortcut: 'Enter' }, { enabled: 1 }, { mode: 'wav' },
-    { silenceMs: '0' }, { mic: '../file' }, { paired: null }]) {
+    { silenceMs: '0' }, { mic: '../file' }, { paired: null }, { onlineTerms: 1 }, { onlineTerms: 'true' }]) {
     assert.throws(() => voicePreferences({ ...settings, ...change }), /设置无效/);
   }
   assert.deepEqual(voiceOptions({ path: 'sample.wav', mode: 'wav', brand: false, terms: ['RTX 4080','A'.repeat(41),'a\nb',7] }),
     { mode: 'auto', brand: true, terms: ['RTX 4080'], auto: true, silenceMs: 2300 });
   assert.equal(voiceOptions({ silenceMs: 0 }).auto, false);
   assert.equal(voiceOptions({ hold: true }).auto, false);
+  for (const mode of ['exact', 'invalid', undefined]) assert.equal(voiceOptions({ mode, onlineTerms: true }).onlineTerms, undefined);
+  assert.equal(voiceOptions({ mode: 'edit', onlineTerms: 'true' }).onlineTerms, undefined);
+  assert.equal(voiceOptions({ mode: 'auto', onlineTerms: true }).onlineTerms, true);
 });
 
 test('冷启动期间整段录音按原顺序送入同一进程，包含结束前不足一帧的尾音', t => {
@@ -256,7 +261,8 @@ test('网页流式会话仅接受 PCM 与结束，忽略客户端伪造的文字
         finish() { send({ event: 'done', text: '4B', draft: '四B', llm: true }); } };
     }
   }, { context: true, modern: true });
-  ws.packet({ type: 'context', words: ['MORAI'], op: 'wav', path: 'C:\\secret', text: '注入', id: 2 });
+  ws.packet({ type: 'context', words: ['MORAI'], op: 'wav', path: 'C:\\secret', text: '注入', id: 2,
+    onlineTerms: true, allowTermSearch: true });
   assert.deepEqual(param, { terms: ['MORAI'], hold: false });
   target({ event: 'accepted', warm: true, auto: true });
   for (let i = 0; i < 5; i++) ws.pcm(3200);
@@ -316,6 +322,29 @@ test('Windows 桌面与配对服务实际通过私有管道共用一个实例，
     const refused = await new Promise(resolve => client.open({}, resolve));
     assert.equal(refused.reason, 'disabled');
     assert.equal(runs.length, 1);
+  });
+
+test('联网核对须由电脑启用，并受配对服务的本地限制和逐字模式约束',
+  { skip: process.platform !== 'win32', timeout: 8000 }, async t => {
+    const config = { ...settings };
+    const opened = [];
+    const bridge = await createVoiceBroker({
+      open(options) { opened.push(options); return { close() {} }; }
+    }, () => config);
+    t.after(() => bridge.close());
+    const client = getVoiceBackend(bridge.environment());
+    for (const [enabled, allow, mode, expected] of [
+      [false, true, 'auto', false], [true, false, 'auto', false], [true, undefined, 'auto', false],
+      [true, true, 'exact', false], [true, true, 'edit', true], [true, true, 'auto', true]
+    ]) {
+      config.onlineTerms = enabled;
+      const messages = new EventEmitter();
+      const session = client.open({ mode, onlineTerms: true, allowTermSearch: allow },
+        msg => messages.emit(msg.event, msg));
+      await once(messages, 'accepted');
+      assert.equal(opened.at(-1).onlineTerms === true, expected);
+      session.close();
+    }
   });
 
 test('手机重连补传 150 秒，冷启动和热启动均保持每个采样点且仅收尾一次', t => {

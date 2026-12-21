@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$ManifestHash,
     [switch]$Check,
     [switch]$Undo,
-    [switch]$PushToTalk
+    [switch]$PushToTalk,
+    [switch]$TermLookup
 )
 $ErrorActionPreference='Stop'
 $base='C:\Program Files\MORAI\resources\app'
@@ -15,6 +16,18 @@ $allowed=@(
 )
 $directories=@('C:\Program Files\MORAI','C:\Program Files\MORAI\resources',$base,"$base\desktop","$base\public","$base\lib")
 $additions=@('desktop/voice-input.mjs','lib/voice3-engine.mjs','lib/voice3-bridge.mjs')
+if($TermLookup) {
+    if($PushToTalk){throw 'Choose a single resource patch'}
+    $base='C:\Program Files\MORAI\resources'
+    $directories+="$base\voice3"
+    $allowed=@(
+        'app/desktop/index.html','app/desktop/renderer.js','app/desktop/styles.css','app/desktop/voice-input.mjs',
+        'app/lib/voice3-engine.mjs','app/lib/voice3-bridge.mjs','app/server.mjs',
+        'voice3/chipnames.py','voice3/termsearch.py','voice3/notation.py','voice3/spelling.py',
+        'voice3/dictation.py','voice3/editor.py','voice3/voice.py'
+    )
+    $additions=@('voice3/chipnames.py','voice3/termsearch.py')
+}
 if($PushToTalk) {
     $base='C:\Program Files\MORAI\resources'
     $directories+="$base\voice3"
@@ -77,7 +90,7 @@ if($Check){Write-Output ("Validated "+$plan.Count+" changes");exit 0}
 if(!$plan.Count){exit 0}
 $principal=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 if(!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){exit 22}
-if($PushToTalk -and (Get-Process -Name MORAI,MORAI-Input -ErrorAction SilentlyContinue | Where-Object {
+if(($PushToTalk -or $TermLookup) -and (Get-Process -Name MORAI,MORAI-Input -ErrorAction SilentlyContinue | Where-Object {
     $_.Path -eq 'C:\Program Files\MORAI\MORAI.exe' -or $_.Path -eq "$base\voice3\MORAI-Input.exe"
 })){exit 25}
 $done=New-Object System.Collections.ArrayList

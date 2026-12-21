@@ -7,6 +7,7 @@ from clocks import Schedule, DELAY
 import corrections
 import dictation
 import revision
+import chipnames
 from spelling import Lexicon, SHORT_PROMPT
 from facts import inspect, CORRECTION, QUANTITY, complete_room
 from notation import LITERAL, QUOTED, PERSON, Names, compact, legacy, quantities, read_terms, surface
@@ -234,15 +235,27 @@ class Editor:
         terms = read_terms(terms)
         started=time.perf_counter()
         info={}
+        models=()
         def deliver(text, kind, reason=''):
+            if models and text!=clean:
+                bound=chipnames.JOINED.sub(r'\1',text)
+                if chipnames.identifiers(bound)!=models:
+                    text,kind,reason=clean,'review','芯片型号或顺序发生变化，保留原稿'
+                elif all(clean.count(t)==bound.count(t) for t in terms):
+                    text=bound
             return dict(text=text, mode=kind, reason=reason,
                         editMs=round(1000*(time.perf_counter()-started)), model=info)
 
         if mode == 'exact':
             return deliver(source, 'exact')
         if protected(source):
+            if speech and brand and '“' in source and not protected(source.replace('“','').replace('”','')):
+                formatted=chipnames.quoted_code(source)
+                if formatted!=source and all(formatted.count(t)==source.count(t) for t in terms):
+                    return deliver(formatted,'direct')
             return deliver(source, 'exact', '引用、逐字内容或敏感字段，保留原稿')
         clean = surface(source,speech=speech,terms=terms,brand=brand)
+        models = chipnames.identifiers(clean)
         if speech and mode=='auto' and len(compact(clean))<=58:
             # A forecast of a substitution isn't a change of mind. Nor can
             # a clipped correction with no preceding clause be reconstructed.
@@ -360,7 +373,10 @@ class Editor:
             result=names.restore(result)
             result=preserve_approver(evidence,restore_context(evidence,result))
             result=format_result(quantities(result))
-            if mode=='auto' and transcription_change(clean,result):
+            # A checked short statement still has its original speaker and
+            # intent. Do not turn "我在讨论…" into an instruction to discuss.
+            short_term=speech and (terms or models) and len(compact(clean))<=58
+            if (mode=='auto' or short_term) and transcription_change(clean,result):
                 return deliver(paragraphs(clean),'layout' if paragraphs(clean)!=clean else 'direct')
             warning=inspect(evidence,result,schedule,terms)
             if warning:

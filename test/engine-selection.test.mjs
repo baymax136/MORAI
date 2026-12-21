@@ -175,6 +175,9 @@ test('全局听写支持侧键、键盘录入与按住说话，切换时保留�
   });
   await page.click('#voice-open');
   assert.equal(await page.inputValue('#voice-trigger'), 'toggle');
+  assert.equal(await page.isChecked('#voice-online-terms'), false);
+  assert.match(await page.textContent('.voice-terms'), /百度和必应/);
+  await page.check('#voice-online-terms');
   await page.selectOption('#voice-trigger', 'hold');
   assert.equal(await page.isVisible('#voice-silence-field'), false);
   await page.selectOption('#voice-shortcut', 'Mouse5');
@@ -198,8 +201,9 @@ test('全局听写支持侧键、键盘录入与按住说话，切换时保留�
   await page.click('#voice-apply');
   assert.deepEqual(await page.evaluate(() => window.saved), {
     paired: true, enabled: true, resident: false, mode: 'auto', shortcut: 'Mouse4', trigger: 'hold',
-    mic: 'default', silenceMs: 2300
+    mic: 'default', silenceMs: 2300, onlineTerms: true
   });
+  assert.equal(await page.isChecked('#voice-online-terms'), true);
   assert.match(await page.textContent('#voice-label'), /鼠标侧键 1/);
   await page.selectOption('#voice-trigger', 'toggle');
   assert.equal(await page.isVisible('#voice-silence-field'), true);

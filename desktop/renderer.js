@@ -359,14 +359,16 @@ function renderVoice(data, reset = false) {
     $('voice-open').title = '手机与网页语音设置';
     return;
   }
-  const { enabled, paired, mode, mic, shortcut, trigger = 'toggle', silenceMs, resident, activity, registered, worker, issue } = data;
-  const signature = JSON.stringify([enabled, paired, mode, mic, shortcut, trigger, silenceMs, resident]);
+  const { enabled, paired, mode, mic, shortcut, trigger = 'toggle', silenceMs, resident, onlineTerms = false,
+    activity, registered, worker, issue } = data;
+  const signature = JSON.stringify([enabled, paired, mode, mic, shortcut, trigger, silenceMs, resident, onlineTerms]);
   const changed = savedVoice !== signature || reset;
   if (changed) {
     savedVoice = signature;
     $('voice-enabled').checked = enabled;
     $('voice-paired').checked = paired;
     $('voice-resident').checked = resident;
+    $('voice-online-terms').checked = onlineTerms;
     $('voice-mode').value = mode;
     showShortcut(shortcut);
     $('voice-trigger').value = trigger;
@@ -400,6 +402,12 @@ function renderVoice(data, reset = false) {
     worker.status === 'failed' ? '请检查模型和可用显存后重新保存。' :
     'Qwen3-ASR 1.7B · ' + (worker.status === 'ready' && !worker.llm ? '整理模型不可用' : 'Qwen3.5 9B') +
     (worker.status === 'ready' && !worker.vad && trigger !== 'hold' ? ' · 需手动结束' : ''));
+  const check = onlineTerms && worker.termCheck;
+  const result = $('voice-term-result');
+  result.hidden = !check;
+  result.textContent = check ? ['最近核对', check.searched && '联网 ' + check.searched + ' 个词',
+    check.cached && '缓存 ' + check.cached + ' 个词', check.corrected && '修正 ' + check.corrected + ' 处',
+    check.unconfirmed && '未确认 ' + check.unconfirmed + ' 个词', check.ms + ' 毫秒'].filter(Boolean).join(' · ') : '';
   $('voice-apply').disabled = Boolean(live) || voiceSaving;
 }
 
@@ -414,6 +422,7 @@ $('voice-apply').addEventListener('click', async () => {
   try {
     const data = await window.morai.saveVoiceInput({
       paired, enabled: $('voice-enabled').checked, resident: $('voice-resident').checked,
+      onlineTerms: $('voice-online-terms').checked,
       mode: $('voice-mode').value, shortcut: shortcutField.value, trigger: $('voice-trigger').value, mic: $('voice-mic').value,
       silenceMs: Number($('voice-silence').value)
     });

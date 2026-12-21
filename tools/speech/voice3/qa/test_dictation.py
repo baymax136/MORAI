@@ -20,6 +20,18 @@ SAMPLES = {row['id']: row['source'] for row in json.loads(
 
 
 class ScopeChecks(TestCase):
+    def test_final_weekday_only_when_explicitly_restated(self):
+        editor=Editor(None)
+        for event,old,final,when,clock in (
+                ('会议','周四','周三','下午两点半','下午 2:30'),
+                ('技术评审','星期二','星期一','上午九点','上午 9:00')):
+            s=event+'改到'+old+'？不对，还是'+final+when+'。'
+            self.assertEqual(editor.write(s,speech=True)['text'],event+'仍定在'+final+clock+'。')
+            self.assertEqual(editor.write(s,speech=True,mode='exact')['text'],s)
+            for unclear in ('如果'+s, '听说'+s, s.replace('还是','可能还是'),
+                            s.replace(when,''), s.replace(when,'下午待定'), s[:-1]+'吗？'):
+                self.assertIn(old,editor.write(unclear,speech=True)['text'])
+
     def edit(self, key, **opts):
         return Editor(None).write(SAMPLES[key], speech=True, **opts)
 

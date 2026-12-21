@@ -95,7 +95,7 @@ export function build(plan,out,temp,startMac) {
     { env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, timeout: 30000 });
   const voice = join(app, '..', 'voice3');
   if (!existsSync(join(voice,'MORAI-Input.exe'))) throw Error('未打包 Windows 语音进程');
-  for (const name of ['voice.py','dictation.py','editor.py','speech.py','evidence.py']) {
+  for (const name of ['voice.py','dictation.py','editor.py','speech.py','evidence.py','notation.py','chipnames.py','spelling.py','termsearch.py']) {
     if (sha(join(voice,name)) !== sha(join('tools/speech/voice3',name))) throw Error('语音组件版本不一致 ' + name);
   }
   for (const name of targets.windows) copyFileSync(join(temp,name),join(out,'windows',name));

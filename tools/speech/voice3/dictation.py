@@ -201,6 +201,25 @@ def retrospective(text):
     return prose(history+'\n\n'+plan, 'paragraphs')
 
 
+# An explicit retraction between an abandoned weekday and a complete final
+# weekday + time. Never infer a week, a relative shift or an unstated clock.
+DAY_REPAIR=re.compile(
+    rf'(?P<event>(?:产品|项目|技术|需求|设计)?(?:会议|评审会?|例会|周会|晨会|讨论会|培训|面试|演示))'
+    rf'(?:改到|改在|换到|定在|调整到|安排在)(?P<old>{DAY})[？?，,。！! ]+'
+    rf'(?:不对|我说错了|口误)[，,。！! ]+(?:最后)?(?:还是|仍然是|还是定在|仍定在|按原定的?)'
+    rf'(?P<final>{DAY})(?P<time>[^，。！？?；;! ]{{2,12}})[。！! ]*')
+
+
+def confirmed_day(m):
+    when=m['time']
+    if not CLOCK.fullmatch(when) or m['old']==m['final']:
+        return None
+    values=clocks(when)
+    if len(values)!=1 or values[0].period not in ('上午','下午','早上','晚上','凌晨','中午','傍晚'):
+        return None
+    return prose(m['event']+'仍定在'+m['final']+values[0].display()+'。','weekday')
+
+
 def resolve(text):
     if len(text) > 600 or HEADING.search(text):
         return None
@@ -210,7 +229,8 @@ def resolve(text):
     m = HANDOFF.search(text)
     if m:
         return assignment(text, m)
-    for pattern, assemble in ((MOVE, deferred), (ROLLBACK, rollback), (BRANCH, conditional)):
+    for pattern, assemble in ((MOVE, deferred), (ROLLBACK, rollback), (BRANCH, conditional),
+                              (DAY_REPAIR, confirmed_day)):
         m = pattern.fullmatch(text)
         if m:
             return assemble(m)
