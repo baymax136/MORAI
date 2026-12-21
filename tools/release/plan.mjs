@@ -38,9 +38,12 @@ export function parseOptions(args) {
   return opts;
 }
 
+function testOnly(path) {
+  return /^(test\/|mobile\/android\/app\/src\/test\/|tools\/speech\/voice3\/qa\/)/.test(path);
+}
+
 export function affected(path) {
-  if (/^(docs\/|test\/|tools\/release\/|\.gitignore|.*\.md$|.*\.cmd$|.*\.command$|LICENSE$)/.test(path)) return [];
-  if (path.startsWith('mobile/android/app/src/test/') || path.startsWith('tools/speech/voice3/qa/')) return [];
+  if (testOnly(path) || /^(docs\/|tools\/release\/|\.gitignore|.*\.md$|.*\.cmd$|.*\.command$|LICENSE$)/.test(path)) return [];
   if (path.startsWith('tools/speech/voice3/')) return ['windows'];
   if (path === 'public/speech-strategy.js') return platforms;
   if (path.startsWith('mobile/')) return ['android'];
@@ -59,7 +62,7 @@ export function makePlan(previous, paths, date, opts={}) {
   for (const path of paths) {
     const hits = affected(path);
     hits.forEach(p=>detected.add(p));
-    if (!hits.length && !/^(mobile\/android\/app\/src\/test\/|docs\/|test\/|tools\/release\/|\.gitignore|.*\.md$|LICENSE$|一键发布 MORAI.cmd$)/.test(path)) unknown.push(path);
+    if (!hits.length && !testOnly(path) && !/^(docs\/|tools\/release\/|\.gitignore|.*\.md$|LICENSE$|一键发布 MORAI.cmd$)/.test(path)) unknown.push(path);
   }
   const selected = new Set(opts.targets || [...detected,...Object.keys(opts.versions || {})]);
   for (const p of selected) platform(p);

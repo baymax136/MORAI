@@ -20,12 +20,17 @@ test('自动判断发布端，文档、测试、发布工具不触发客户端�
     ['public/guide.html',['web']],['public/app.js',['web','android']],
     ['mobile/android/app/src/main/MainActivity.java',['android']],
     ['tools/speech/voice3/voice.py',['windows']],['tools/speech/voice3/qa/test_dictation.py',[]],
+    ['tools/speech/voice3/qa/PushToTalk.cs',[]],['tools/speech/voice3/global/Shortcut.cs',['windows']],
     ['public/speech-strategy.js',platforms],
     ['server.mjs',['windows','macos']],['desktop/main.mjs',['windows','macos']],
     ['build/installer.nsh',['windows']],['.github/workflows/desktop-mac.yml',['macos']],
     ['lib/tunnel-mux.mjs',platforms],['test/smoke.mjs',[]],['docs/一键发布.md',[]],
     ['mobile/android/app/src/test/java/Test.java',[]],['tools/release/publish.mjs',[]]
-  ]) assert.deepEqual(makePlan(previous,[path],date).targets,expected,path);
+  ]) {
+    const plan = makePlan(previous,[path],date);
+    assert.deepEqual(plan.targets,expected,path);
+    assert.deepEqual(plan.unknown,[],path);
+  }
   const server=makePlan(previous,['relay-server/server.mjs'],date);
   assert.deepEqual(server.unknown,['relay-server/server.mjs']);
   assert.deepEqual(server.targets,[]);
