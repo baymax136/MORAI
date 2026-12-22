@@ -1,8 +1,54 @@
+import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { validateEngines } from '../lib/engine-selection.mjs';
+import { validCloseAction } from './close-action.mjs';
+import { voicePreferences } from './voice-input.mjs';
+
 const launchers = {
   cdp: 'start-cdp.mjs',
   'cdp-guard': 'start-cdp-guard.mjs',
   shared: 'start-shared.mjs'
 };
+
+async function entry(path) {
+  try { return await lstat(path); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+}
+
+async function legacyPreference(path) {
+  const info = await entry(path);
+  if (!info?.isFile() || info.size > 65536) return;
+  const data = await readFile(path, 'utf8');
+  try { return JSON.parse(data); } catch {}
+}
+
+// Older builds resolved userData before setting Electron's display name.
+// Import only validated preferences on the first launch in the default profile.
+export async function migrateLauncherPreferences(appData, userData) {
+  if (resolve(userData) !== resolve(appData, 'MORAI')) return false;
+  const current = await entry(userData);
+  const target = join(userData, 'launcher.json');
+  if ((current && !current.isDirectory()) || await entry(target)) return false;
+  const old = join(appData, 'morai-desktop-probe');
+  if (!(await entry(old))?.isDirectory()) return false;
+  const settings = await legacyPreference(join(old, 'launcher.json'));
+  if (!settings || !Object.hasOwn(launchers, settings.mode)) return false;
+  let engines;
+  try { engines = validateEngines(settings.engines ?? []); } catch { return false; }
+  const prefs = { mode: settings.mode, closeAction: validCloseAction(settings.closeAction), engines };
+  await mkdir(userData, { recursive: true });
+  const create = (file, data) => writeFile(file, JSON.stringify(data), { flag: 'wx', mode: 0o600 });
+  try { await create(target, prefs); }
+  catch (error) { if (error.code === 'EEXIST') return false; throw error; }
+  const voicePath = join(userData, 'voice-input.json');
+  if (!(await entry(voicePath))) {
+    const oldVoice = await legacyPreference(join(old, 'voice-input.json'));
+    let voice;
+    try { voice = voicePreferences(oldVoice); } catch {}
+    if (voice) await create(voicePath, voice);
+  }
+  return true;
+}
 
 export function defaultLauncherMode() {
   return 'cdp-guard';

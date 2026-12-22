@@ -1,0 +1,298 @@
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { hostname } from 'node:os';
+import { join } from 'node:path';
+import { createPeerTransport, chunkSize, digestOf, groupCode, makeOffer, parseGroup, publicReport,
+  relayProfile, validOffer } from './update-channel.mjs';
+import { atomicWrite, bundleFile, readRecord, writeRecord } from './update-storage.mjs';
+import { loadPublisher } from './update-publisher.mjs';
+import { newer } from './updates.mjs';
+
+const safeError = error => String(error?.message || '更新未完成。').slice(0, 200);
+const labels = { style: '热更新样式', page: '热更新页面', service: '重启 MORAI 后台服务',
+  desktop: '重启 MORAI 桌面版', same: '确认本机版本', official: '安装正式版并重启 MORAI' };
+
+export function createDesktopUpdates({
+  dir, dataDir, slots, version, platform, name = hostname(), installer, busy, switchService,
+  changePage, relaunch, healthy, transport = createPeerTransport(dataDir), now = Date.now, grace = 15000
+}) {
+  const policyFile = join(dir, 'group.json'), jobFile = join(dir, 'job.json');
+  const offerFile = join(dir, 'offer.json'), membersFile = join(dir, 'members.json');
+  let group = readRecord(policyFile), job = readRecord(jobFile);
+  const started = now();
+  let connection = '', nextPoll = 0, attemptAt = 0, idleSince, nextCheck = 0, failures = 0;
+  let working = false, closed = false, verifying = true, timer;
+  const publisher = () => group?.role === 'publisher';
+  const readOffer = () => readRecord(offerFile);
+  const save = () => writeRecord(jobFile, job);
+  const ready = () => {
+    if (working || closed || job?.phase === 'installing') throw Error('正在处理更新，请稍后重试。');
+  };
+  function collect() {
+    if (!existsSync(dir)) return;
+    const { active, trial, pending } = slots.snapshot();
+    const keep = [active?.id, trial?.id, pending?.id, job?.offer?.id, readOffer()?.id];
+    for (const file of readdirSync(dir)) {
+      const match = /^([a-f0-9]{64})\.morai(?:\.part)?$/.exec(file);
+      if (match && !keep.includes(match[1])) rmSync(join(dir, file), { force: true });
+    }
+  }
+  function setPhase(phase, detail, progress = 0) {
+    const changed = job.phase !== phase || job.detail !== detail;
+    Object.assign(job, { phase, detail, progress });
+    if (changed) { save(); nextPoll = 0; }
+  }
+  function report() {
+    const { active } = slots.snapshot();
+    return publicReport({ name, platform, version, current: active?.title,
+      phase: job?.phase || 'idle', progress: job?.progress, batch: job?.offer?.batch, detail: job?.detail });
+  }
+  async function progressWhile(task) {
+    if (publisher()) return task();
+    let sending = false;
+    const send = async () => {
+      if (closed || sending || !group) return;
+      sending = true;
+      try { await transport.send(group, { report: report() }); }
+      catch { /* The next scheduled synchronization refreshes status. */ }
+      finally { sending = false; }
+    };
+    const pulse = setInterval(send, 8000).unref();
+    try { return await task(); } finally { clearInterval(pulse); }
+  }
+  function status() {
+    const members = publisher() ? readRecord(membersFile, []) : [];
+    return {
+      role: group?.role || 'off', trusted: group?.trusted || '', connection, self: report(),
+      source: publisher() ? group.source || '' : '',
+      members: members.map(item => ({ ...item, online: now() - item.seen < 70000 })),
+      offer: job?.offer?.title, active: job && ['checking', 'receiving', 'waiting', 'installing'].includes(job.phase)
+    };
+  }
+  function forget() {
+    ready();
+    transport.close();
+    group = job = null;
+    connection = '';
+    writeRecord(policyFile, null);
+    for (const path of [jobFile, membersFile, offerFile]) rmSync(path, { force: true });
+    collect();
+  }
+  function enable(code) {
+    ready();
+    if (group) throw Error('请先退出当前更新组。');
+    const { identity } = relayProfile(dataDir);
+    const invitation = code || groupCode(identity, loadPublisher(dataDir).trusted);
+    const parsed = parseGroup(invitation);
+    if (code && parsed.hostId === identity.hostId) throw Error('请在另一台电脑加入更新组。');
+    group = { role: code ? 'member' : 'publisher', ...parsed };
+    writeRecord(policyFile, group);
+    nextPoll = attemptAt = nextCheck = 0;
+    connection = code ? '正在连接发起端…' : '';
+  }
+  function invitation() {
+    if (!publisher()) throw Error('请先将本机设为发起端。');
+    const { identity } = relayProfile(dataDir);
+    if (identity.publicKeyB64 !== group.hostPublicKey || identity.hostId !== group.hostId) {
+      throw Error('主机身份已更换，请重新创建更新组。');
+    }
+    return groupCode(identity, group.trusted, group.token);
+  }
+  function setSource(source) {
+    ready();
+    invitation();
+    group.source = source;
+    writeRecord(policyFile, group);
+  }
+  function enqueue(offer) {
+    job = { offer, phase: 'checking', detail: '正在检查更新', progress: 0 };
+    save();
+    nextPoll = attemptAt = nextCheck = failures = 0;
+    idleSince = undefined;
+  }
+  function publish(bytes) {
+    ready();
+    invitation();
+    const active = slots.snapshot().active;
+    const id = bytes && digestOf(bytes);
+    const title = bytes && (active?.id === id ? active.title : slots.inspect(bytes, group.trusted).title);
+    const offer = makeOffer({ bytes, title, now: Math.max(now(), (readOffer()?.time || 0) + 1) });
+    if (bytes) atomicWrite(bundleFile(dir, offer.id), bytes);
+    writeRecord(offerFile, offer);
+    enqueue(offer);
+    collect();
+  }
+  function retry() {
+    ready();
+    if (!group) throw Error('请先设置更新组。');
+    if (publisher() && job) {
+      const offer = readOffer();
+      publish(offer.kind === 'local' ? readFileSync(bundleFile(dir, offer.id)) : undefined);
+    } else {
+      if (job?.phase === 'error') enqueue(job.offer);
+      nextPoll = nextCheck = attemptAt = 0;
+    }
+  }
+  async function synchronize() {
+    if (now() < nextPoll) return;
+    nextPoll = now() + 20000;
+    try {
+      let offer;
+      if (publisher()) {
+        invitation();
+        offer = readOffer();
+      } else {
+        ({ offer } = await transport.send(group, { report: report() }));
+      }
+      connection = '';
+      if (validOffer(offer) && offer.batch !== job?.offer.batch && offer.time > (job?.offer.time || 0) &&
+          !closed && job?.phase !== 'installing') {
+        enqueue(offer);
+        collect();
+      }
+    } catch (error) {
+      connection = safeError(error) + ' 将自动重连。';
+    }
+  }
+  async function receive(offer) {
+    const file = bundleFile(dir, offer.id);
+    const fine = () => existsSync(file) && statSync(file).size === offer.size && digestOf(readFileSync(file)) === offer.id;
+    if (fine()) return readFileSync(file);
+    if (publisher()) throw Error('本机更新包丢失，请重新选择。');
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const part = file + '.part';
+    let offset = existsSync(part) ? statSync(part).size : 0;
+    if (offset > offer.size || (offset !== offer.size && offset % chunkSize)) {
+      rmSync(part, { force: true });
+      offset = 0;
+    }
+    while (offset < offer.size) {
+      if (closed) throw Error('下次打开时将继续下载。');
+      const { chunk } = await transport.send(group, { batch: offer.batch, offset })
+        .catch(error => { throw Object.assign(Error(safeError(error)), { retryable: true }); });
+      const bytes = Buffer.from(chunk, 'base64');
+      if (bytes.length !== Math.min(chunkSize, offer.size - offset)) throw Error('更新分块不完整。');
+      appendFileSync(part, bytes, { mode: 0o600 });
+      offset += bytes.length;
+      job.progress = Math.floor(offset / offer.size * 99);
+    }
+    const bytes = readFileSync(part);
+    if (digestOf(bytes) !== offer.id) {
+      rmSync(part, { force: true });
+      throw Error('接收内容校验失败。');
+    }
+    renameSync(part, file);
+    return bytes;
+  }
+  const done = message => { setPhase('done', message, 100); collect(); };
+  async function prepare() {
+    const { offer } = job;
+    if (offer.kind === 'official') {
+      setPhase('receiving', '正在检查并下载适用于本机的正式版');
+      job.release = await progressWhile(() => installer.prepare(value => { job.progress = value; }));
+      if (!job.release) return done('已是最新正式版');
+      job.kind = 'official';
+    } else {
+      if (slots.snapshot().active?.id === offer.id) return done('已应用此修复');
+      setPhase('receiving', '正在接收并校验本地修复');
+      const bytes = await progressWhile(() => receive(offer));
+      setPhase('checking', '正在验证签名和运行依赖', 100);
+      const item = slots.inspect(bytes, group.trusted);
+      job.kind = item.kind;
+    }
+    setPhase('waiting', '已校验，等待空闲后' + labels[job.kind], 100);
+    failures = 0;
+    idleSince = undefined;
+    nextCheck = 0;
+  }
+  async function apply() {
+    const { kind, offer, release } = job;
+    if (kind !== 'same' && !healthy()) return setPhase('waiting', '等待本机 MORAI 服务启动', 100);
+    const disruptive = ['desktop', 'service', 'official'].includes(kind);
+    if (kind !== 'same' && kind !== 'style') {
+      if (now() < nextCheck) return;
+      nextCheck = now() + 5000;
+      const reserve = disruptive && idleSince !== undefined && now() - idleSince >= grace;
+      let reason;
+      try { reason = await busy(reserve); }
+      catch { reason = '暂时无法确认后台是否空闲'; }
+      if (closed) return;
+      if (reason) {
+        idleSince = undefined;
+        return setPhase('waiting', reason + '，稍后自动更新', 100);
+      }
+      idleSince ??= now();
+      if (disruptive && !reserve) return setPhase('waiting', '确认空闲后将' + labels[kind], 100);
+    }
+    setPhase('installing', '正在' + labels[kind], 100);
+    if (release) return installer.install(release);
+    const bytes = readFileSync(bundleFile(dir, offer.id));
+    if (digestOf(bytes) !== offer.id) throw Error('更新包已改变，请重新选择。');
+    const item = slots.stage(bytes, group.trusted, offer.batch);
+    if (item.kind === 'desktop') return relaunch();
+    let next;
+    try {
+      next = slots.activate();
+      if (item.kind === 'service') await switchService(next);
+      else if (item.kind !== 'same') await changePage(offer.batch, next);
+      slots.confirm(next);
+      done(item.kind === 'same' ? '本机内容已一致' : labels[item.kind] + '完成');
+    } catch (error) {
+      if (next && next !== slots.snapshot().root) slots.dispose(next);
+      slots.fail(safeError(error));
+      throw error;
+    }
+  }
+  async function verifyStartup() {
+    const { trial, active, failure } = slots.snapshot();
+    if (trial || job?.phase === 'installing') {
+      if (!healthy()) {
+        if (now() - started < 90000) return;
+        if (trial) {
+          slots.fail('新版服务未通过启动检查，已退回旧版。');
+          relaunch();
+          return;
+        }
+        throw Error('服务尚未成功启动，请检查本机状态。');
+      }
+      if (trial) slots.confirm();
+      if (job?.phase === 'installing') {
+        if (job.release && !newer(job.release.version, version)) {
+          await installer.finish(job.release);
+          done('已安装正式版 ' + version);
+        } else if ((trial || active)?.batch === job.offer.batch) done('已启用本地修复');
+        else setPhase('error', failure?.reason || '未检测到新版启动，请检查系统安装提示后重试。');
+      }
+    }
+    verifying = false;
+  }
+  async function tick() {
+    if (working || closed) return;
+    working = true;
+    try {
+      if (verifying) await verifyStartup();
+      if (verifying || !group || job?.phase === 'installing') return;
+      await synchronize();
+      if (closed || !job || now() < attemptAt) return;
+      if (job.phase === 'checking' || job.phase === 'receiving') {
+        if (!publisher() && connection && job.offer.kind === 'local' &&
+            !existsSync(bundleFile(dir, job.offer.id))) return;
+        await prepare();
+      }
+      if (!closed && job.phase === 'waiting') await apply();
+    } catch (error) {
+      if (!job) { connection = safeError(error); return; }
+      if (job.phase === 'receiving' && (error.retryable || error.name === 'TimeoutError' ||
+          ['ECONNRESET', 'ETIMEDOUT', 'UND_ERR_SOCKET'].includes(error.cause?.code))) {
+        failures = Math.min(5, failures + 1);
+        attemptAt = now() + Math.min(60000, 4000 * 2 ** failures);
+        setPhase('receiving', safeError(error) + ' 将自动重试。', job.progress);
+      } else setPhase('error', safeError(error));
+    } finally { working = false; }
+  }
+  function start() {
+    if (!timer) timer = setInterval(() => void tick(), 2500).unref();
+    void tick();
+  }
+  function close() { closed = true; clearInterval(timer); transport.close(); }
+  return { status, enable, forget, invitation, setSource, publish, retry, tick, start, close };
+}

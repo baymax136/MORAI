@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { launchWithCdp } from '../lib/desktop-recovery.mjs';
 import { enabledEngines } from '../lib/engine-selection.mjs';
-import { codexInstall } from '../lib/platform.mjs';
+import { detectCodexInstall } from '../lib/platform.mjs';
 import { desktopExecutable, desktopProcessRunning, runningAppProcess, runningDesktop } from '../lib/desktop-process.mjs';
 import { detectAntigravityInstall } from '../lib/providers/antigravity/platform.mjs';
 import { localServerArgs, portInUse } from './start-local.mjs';
@@ -23,6 +23,10 @@ export async function prepareCdp() {
     if (elevation.trim() === 'True') throw new Error('请用普通权限启动 MORAI CDP 模式。');
   }
 
+  const engines = enabledEngines(process.env);
+  // Package and network discovery are independent and can both be slow on Windows.
+  const codexLookup = engines.includes('codex') ?
+    detectCodexInstall(process.env.MORAI_CODEX_ARCHIVE).catch(() => undefined) : undefined;
   const args = [...await localServerArgs(), '--console-pair-link'];
   if (await portInUse(loopback, Number(args[args.indexOf('--port') + 1]))) {
     throw new Error('MORAI 网页端口已占用，请先关闭正在运行的 MORAI 窗口。');
@@ -33,7 +37,6 @@ export async function prepareCdp() {
   delete env.MORAI_SHARED_APP_SERVER_URL;
   delete env.MORAI_SHARED_APP_SERVER_TOKEN;
 
-  const engines = enabledEngines(env);
   let antigravityEndpoint = engines.includes('antigravity') && env.MORAI_ANTIGRAVITY_CDP_ENDPOINT || '';
   const antigravityInstall = engines.includes('antigravity') && detectAntigravityInstall();
   if (!antigravityEndpoint && antigravityInstall) {
@@ -61,10 +64,8 @@ export async function prepareCdp() {
   }
 
   let endpoint = '';
-  let codexInfo;
-  try {
-    if (engines.includes('codex')) codexInfo = codexInstall(process.env.MORAI_CODEX_ARCHIVE);
-  } catch (error) {
+  const codexInfo = await codexLookup;
+  if (codexLookup && !codexInfo) {
     console.warn('未检测到 Codex 桌面端，可在「选择引擎」中更改接入设置。');
   }
 
@@ -100,6 +101,9 @@ export async function prepareCdp() {
       ...env,
       MORAI_CDP_RECOVERY: '1',
       MORAI_CODEX_RECOVERY: codexInfo ? '1' : '',
+      // Reuse the verified installation. Querying Get-AppxPackage again in
+      // the web process would block all subscriptions on its first read.
+      ...(codexInfo && { MORAI_CODEX_ARCHIVE: codexInfo.archive }),
       MORAI_CDP_ENDPOINT: endpoint,
       MORAI_DESKTOP_CONTROL_ENDPOINT: '',
       MORAI_ANTIGRAVITY_CDP_ENDPOINT: antigravityEndpoint

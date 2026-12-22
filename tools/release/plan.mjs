@@ -24,6 +24,7 @@ export function parseOptions(args) {
   for (const arg of args) {
     if (arg==='--plan') opts.plan=true;
     else if (arg==='--check') opts.check=true;
+    else if (arg==='--sync-desktop') opts.syncDesktop=true;
     else if (arg==='--all' || arg.startsWith('--targets=')) {
       if (opts.targets) throw Error('只能指定一次发布范围');
       opts.targets = arg==='--all' ? platforms : arg.slice(10).split(',').map(platform);
@@ -34,6 +35,9 @@ export function parseOptions(args) {
         opts.versions[name]=validate(v);
       }
     } else throw Error('不支持的发布选项 '+arg);
+  }
+  if (opts.syncDesktop && (opts.targets || Object.keys(opts.versions).length)) {
+    throw Error('同步桌面版自动对齐 Windows 和 macOS 版本，不能同时指定范围或版本。');
   }
   return opts;
 }
@@ -64,7 +68,11 @@ export function makePlan(previous, paths, date, opts={}) {
     hits.forEach(p=>detected.add(p));
     if (!hits.length && !testOnly(path) && !/^(docs\/|tools\/release\/|\.gitignore|.*\.md$|LICENSE$|一键发布 MORAI.cmd$)/.test(path)) unknown.push(path);
   }
-  const selected = new Set(opts.targets || [...detected,...Object.keys(opts.versions || {})]);
+  const selected = opts.syncDesktop ? new Set(['windows','macos']) :
+    new Set(opts.targets || [...detected,...Object.keys(opts.versions || {})]);
+  if (opts.syncDesktop && detected.has('web')) selected.add('web');
+  const desktop = opts.syncDesktop && increment([previous.windows,previous.macos].map(versionOf)
+    .reduce((a,b)=>newer(a,b) ? a : b));
   for (const p of selected) platform(p);
   const targets = platforms.filter(p=>selected.has(p));
   for (const key of Object.keys(opts.versions || {})) {
@@ -76,7 +84,7 @@ export function makePlan(previous, paths, date, opts={}) {
   for (const p of platforms) {
     const old = versionOf(validateId(previous[p]));
     if (!selected.has(p)) { next[p] = previous[p]; continue; }
-    const v = validate(opts.versions?.[p] || increment(old));
+    const v = desktop && ['windows','macos'].includes(p) ? desktop : validate(opts.versions?.[p] || increment(old));
     if (!newer(v,old)) throw Error(labels[p]+' 版本必须高于 '+old);
     next[p]=v+'-'+batch.split('-')[1];
   }

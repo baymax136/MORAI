@@ -1049,6 +1049,50 @@ html.is-maximized .settings-dialog::backdrop {
   font-weight: 600;
 }
 
+.group-heading, .group-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.group-heading { justify-content: space-between; overflow-wrap: anywhere; }
+.group-actions button, .group-heading button { flex-shrink: 0; }
+.group-actions select { min-width: 140px; flex: 1; width: auto; }
+.group-actions input { min-width: 0; }
+#group-source-path { color: var(--text-soft); font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.group-setup { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.group-card, #group-machines {
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+.group-card { padding: 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.group-card > button { align-self: flex-start; margin-top: auto; }
+.group-card .group-actions { margin-top: auto; }
+.group-card p, .group-foot, .group-trust, .group-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-soft);
+}
+#group-overview, .group-foot, .group-trust { margin-top: 14px; }
+.group-foot { color: var(--muted); }
+#group-machines { margin-top: 9px; overflow: hidden; }
+.group-machine { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 12px 16px; }
+.group-machine + .group-machine { border-top: 1px solid var(--line); }
+.group-machine > div { overflow-wrap: anywhere; }
+.group-machine strong, .group-heading strong, .group-card strong { font-size: 13px; font-weight: 600; }
+.group-machine span { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); }
+.group-machine-status { text-align: right; color: #a4beff; }
+.group-machine-status:is([data-phase="done"], [data-phase="idle"]) { color: var(--emerald); }
+.group-machine-status[data-phase="waiting"], #group-connection { color: var(--amber); }
+.group-machine-status[data-phase="offline"] { color: var(--muted); }
+.group-machine-status[data-phase="error"], .group-note[data-kind="error"] { color: var(--rose); }
+.group-machine progress { grid-column: 1 / -1; width: 100%; height: 5px; accent-color: var(--accent); }
+.group-trust summary { cursor: pointer; }
+.group-trust code { overflow-wrap: anywhere; user-select: text; }
+.group-note:not(:empty) { margin-top: 10px; }
+.group-note[data-kind="success"] { color: var(--emerald); }
+
 .settings-body {
   flex: 1;
   min-height: 0;
