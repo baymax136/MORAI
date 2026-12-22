@@ -19,13 +19,15 @@ if (!opener || !/^https?:\/\//.test(source) || new URL(source).origin !== source
     port.onmessage = async ({ data: { id, action, body } }) => {
       if (action === 'close') { port.close(); window.close(); return; }
       try {
-        if (!['targets', 'folders', 'begin', 'write', 'cancel', 'status', 'scan-dir', 'prepare', 'select', 'read', 'push'].includes(action) ||
-            (['write', 'cancel', 'status', 'read', 'push', 'select'].includes(action) && (!job || job !== body.id))) throw new Error('无效的接收或同步操作。');
+        if (!['targets', 'folders', 'workspaces', 'begin', 'write', 'cancel', 'status', 'reconnect', 'verify', 'scan-dir', 'prepare', 'select', 'read', 'push'].includes(action) ||
+            ((['write', 'cancel', 'status', 'read', 'push', 'select'].includes(action) || action === 'verify' && body.id) &&
+             (!job || job !== body.id))) throw new Error('无效的接收或同步操作。');
         const response = await fetch('/api/configuration/copy/' + action, {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
         });
         const result = await response.json();
         if (!response.ok) throw Object.assign(new Error(result.error || '请先配对目标电脑。'), { status: response.status });
+        if (action === 'reconnect' && result.phase && !['missing', 'done'].includes(result.phase)) job = body.id;
         if (action === 'begin' || action === 'prepare') {
           job = result.id;
           if (result.lan?.urls?.length) status.textContent = '已就绪，支持局域网高速直传…';
@@ -33,7 +35,8 @@ if (!opener || !/^https?:\/\//.test(source) || new URL(source).origin !== source
         if (action === 'write') status.textContent = result.dest ? '已保存到 ' + result.dest : '正在接收项目…';
         if (action === 'status' && result.result?.dest) status.textContent = '已保存到 ' + result.result.dest;
         port.postMessage({ id, result });
-        if ((result.dest && action === 'write') || action === 'cancel') port.close();
+        if (action === 'cancel') job = undefined;
+        if (result.dest && action === 'write') port.close();
       } catch (error) {
         status.textContent = error.message;
         port.postMessage({ id, error: error.message, status: error.status });

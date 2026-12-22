@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,6 +10,10 @@ import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import { createAccountStore } from '../lib/accounts.mjs';
+import { createContinuityProvider } from '../lib/providers/continuity.mjs';
+import { loadOrCreateHostIdentity } from '../lib/relay-devices.mjs';
+import { createRelayAuthStore } from '../relay-server/auth-store.mjs';
+import { createRelayServer } from '../relay-server/server.mjs';
 
 const chrome = [chromium.executablePath(), 'C:/Program Files/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
@@ -17,7 +21,7 @@ const chrome = [chromium.executablePath(), 'C:/Program Files/Google/Chrome/Appli
 
 import { randomUUID } from 'node:crypto';
 
-async function host(t, name) {
+async function host(t, name, { relayConfig, legacyCount = 0 } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'morai-copy-ui-'));
   const data = join(dir, 'data');
   const home = join(dir, 'kimi');
@@ -27,8 +31,23 @@ async function host(t, name) {
   const sessionDir = join(home, 'sessions', 'proj1', session);
   await mkdir(cwd);
   await mkdir(data);
+  if (legacyCount) {
+    const legacy = createContinuityProvider({ client: 'kimi', moraiData: data, lookup: () => null });
+    const workspace = join(dir, 'ERP');
+    await mkdir(workspace);
+    await writeFile(join(workspace, 'keep.txt'), 'original');
+    legacy.importConversations(Array.from({ length: legacyCount }, (_, i) => ({
+      title: '旧会话 ' + (i + 1), cwd: workspace,
+      history: { turns: [{ id: 't', status: 'completed' }], items: [
+        { id: 'q', turnId: 't', kind: 'userMessage', text: '历史问答 ' + (i + 1) }
+      ] }
+    })), 'kimi');
+    await legacy.close();
+  }
   await mkdir(join(sessionDir, 'agents', 'main'), { recursive: true });
   await writeFile(join(data, 'machine.json'), JSON.stringify({ id: machineId }));
+  const identity = relayConfig && await loadOrCreateHostIdentity(data, machineId);
+  if (relayConfig) await writeFile(join(data, 'relay-config.json'), JSON.stringify(relayConfig));
   await writeFile(join(cwd, 'hello.txt'), name);
   await writeFile(join(home, 'projects.json'), JSON.stringify({ version: 2,
     projects: { proj1: { root: cwd, name: '示例项目', created_at: 1700000000000, last_opened_at: 1700000005000 } } }));
@@ -70,11 +89,11 @@ async function host(t, name) {
   }
   assert.equal(response?.status, 401, errors);
   const { code } = JSON.parse(await readFile(join(data, 'pairing.json')));
-  return { origin, code, dir, machineId, session, extra, cwd, home };
+  return { origin, code, dir, machineId, session, extra, cwd, home, hostId: identity?.hostId, fingerprint: identity?.fingerprint };
 }
 
-async function pairedPage(t) {
-  const source = await host(t, 'source');
+async function pairedPage(t, options) {
+  const source = await host(t, 'source', options);
   const target = await host(t, 'target');
   const browser = await chromium.launch({ executablePath: chrome, headless: true });
   t.after(() => browser.close());
@@ -96,10 +115,7 @@ async function pairedPage(t) {
   return { source, target, page, errors };
 }
 
-test('两台 MORAI 直连，手机配置 Kimi 聚合并复制项目到指定目录', {
-  skip: !chrome || !['win32', 'darwin'].includes(process.platform), timeout: 50000
-}, async t => {
-  const { source, target, page, errors } = await pairedPage(t);
+async function enablePool(page, source) {
   await page.goto(source.origin + '/settings#config-accounts');
   await page.locator('#kimi-pool-enabled').check();
   await page.locator('#kimi-pool-members input[value=kimi]').check();
@@ -108,6 +124,114 @@ test('两台 MORAI 直连，手机配置 Kimi 聚合并复制项目到指定目�
   await page.locator('#kimi-pool-save').click();
   const poolResponse = await saved;
   assert.ok(poolResponse.ok(), poolResponse.ok() ? '' : await poolResponse.text());
+}
+
+const browserCase = { skip: !chrome || !['win32', 'darwin'].includes(process.platform), timeout: 50000 };
+
+test('公网界面后台直传时切换到另一台电脑或刷新，仍能认回同一任务和接收结果', {
+  ...browserCase, timeout: 75000
+}, async t => {
+  const authStore = await createRelayAuthStore({ sqlitePath: ':memory:', trialDays: 3, allowRegistration: true });
+  t.after(() => authStore.close());
+  const credentials = { email: 'copy-switch@example.com', password: 'switch-test-password' };
+  const { user, relayKey } = await authStore.registerUser(credentials);
+  await authStore.adminUpdateUser(user.id, { plan: 'basic' });
+  const relay = createRelayServer({ authStore, staticDir: '', stunUrls: [], logger: { log() {} } });
+  const { port } = await relay.listen({ host: '127.0.0.1', port: 0 });
+  t.after(() => relay.close());
+  const origin = 'http://127.0.0.1:' + port;
+  const config = { enabled: true, relays: [origin], accessToken: relayKey, enableP2p: false, policy: { allowConfiguration: true } };
+  const source = await host(t, 'source', { relayConfig: config });
+  const target = await host(t, 'target', { relayConfig: config });
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 420, height: 800 } });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(9500);
+  await page.addInitScript(ids => {
+    for (const id of ids) localStorage.setItem('morai:client-list:v1:browser:' + id, '["kimi"]');
+  }, [source.machineId, target.machineId]);
+  await page.goto(origin + '/?view=home');
+  await page.locator('#relay-email').fill(credentials.email);
+  await page.locator('#relay-password').fill(credentials.password);
+  await page.locator('#relay-account-submit').click();
+  await page.locator('#relay-host-list .relay-host-card').filter({ hasText: source.fingerprint }).getByRole('button', { name: '连接' }).click();
+  const waitHost = host => page.waitForFunction(id => window.__moraiRelay?.getStatus?.().hostId === id, host.hostId);
+  await waitHost(source);
+  const key = 'morai:copy-tasks:' + source.machineId;
+  const first = () => page.evaluate(key => JSON.parse(localStorage.getItem(key))[0], key);
+  async function start(name, mode) {
+    await page.goto(origin + '/?agent=kimi&thread=' + source.session + '&relayHost=' + source.hostId);
+    await page.locator('#thread-trigger').click();
+    // Pause only the browser's next control message, leaving both real
+    // servers and the actual encrypted LAN / relay streams running.
+    await page.evaluate(({ mode, id }) => {
+      const relay = window.__moraiRelay;
+      const open = relay.openCopy.bind(relay);
+      relay.openCopy = (...args) => {
+        const conn = open(...args);
+        const call = conn.call.bind(conn);
+        conn.call = async (action, body) => {
+          if (!window.transferGate && (mode === 'lan' ? (args[0] === id && action === 'status') : action === 'write')) {
+            await new Promise(resolve => { window.transferGate = resolve; });
+          }
+          return call(action, body);
+        };
+        return conn;
+      };
+    }, { mode, id: source.hostId });
+    await page.getByRole('button', { name: '项目会话 的选项' }).first().click();
+    await page.getByRole('button', { name: '复制会话到另一台电脑' }).click();
+    await page.locator('#copy-machine').selectOption(target.hostId);
+    await page.getByRole('button', { name: '连接目标电脑' }).click();
+    await page.locator('#copy-mode').selectOption('project');
+    await page.locator('#copy-transport').selectOption(mode);
+    await page.locator('#copy-directory').fill(target.dir);
+    await page.locator('#copy-folder-name').fill(name);
+    await page.getByRole('button', { name: '检查复制内容' }).click();
+    await page.getByRole('button', { name: '确认复制' }).click();
+    await page.waitForFunction(() => !!window.transferGate);
+    const task = await first();
+    assert.deepEqual(Object.keys(task.resume).sort(), ['mode', 'receiverId', 'sourceId']);
+    assert.doesNotMatch(JSON.stringify(task), /sessionToken|relaySessionToken|accessToken|"token"|"key"/);
+    assert.equal(task.status, 'running');
+    return task.id;
+  }
+  async function check(id, name) {
+    await page.waitForFunction(key => JSON.parse(localStorage.getItem(key))[0].status !== 'running', key);
+    const row = await first();
+    assert.equal(row.id, id);
+    assert.equal(row.status, 'done', row.error);
+    assert.equal(row.dest, join(target.dir, name));
+    assert.equal(await readFile(join(row.dest, 'hello.txt'), 'utf8'), 'source');
+    assert.equal(row.sessionCount, 1);
+  }
+  const switching = await start('Switched', 'lan');
+  await page.getByRole('button', { name: /后台运行/ }).click();
+  await page.locator('#machine-trigger').click();
+  await page.locator('.machine-choice[aria-current="false"]').filter({ hasText: target.fingerprint }).click();
+  await waitHost(target);
+  await page.evaluate(() => window.transferGate());
+  await check(switching, 'Switched');
+  await page.locator('#activity-trigger').click();
+  await page.locator('.activity-tabs button[data-tab="transfers"]').click();
+  await page.locator('.copy-task-card[data-status="done"]').filter({ hasText: 'Switched' }).waitFor();
+  assert.equal(await page.evaluate(id => localStorage.getItem('morai:copy-tasks:' + id), target.machineId), null);
+  const reloading = await start('Reloaded', 'lan');
+  await page.reload();
+  await check(reloading, 'Reloaded');
+  const relayed = await start('Relayed', 'relay');
+  await page.reload();
+  await check(relayed, 'Relayed');
+  assert.equal(await page.evaluate(k => JSON.parse(localStorage.getItem(k)).length, key), 3);
+  assert.equal(JSON.parse(await readFile(join(target.dir, 'data', 'kimi-inbox', 'threads.json'))).length, 3);
+  assert.deepEqual(errors, []);
+});
+
+test('两台 MORAI 直连，手机配置 Kimi 聚合并复制项目到指定目录', browserCase, async t => {
+  const { source, target, page, errors } = await pairedPage(t);
+  await enablePool(page, source);
   await page.goto(source.origin + '/?agent=kimi&thread=' + source.session);
   await page.locator('#thread-trigger').click();
   await page.getByRole('button', { name: '项目会话 的选项' }).first().click();
@@ -181,6 +305,108 @@ test('两台 MORAI 直连，手机配置 Kimi 聚合并复制项目到指定目�
   assert.equal(list.threads.length, 2);
   const history = await page.request.get(target.origin + '/api/agents/kimi-inbox/threads/' + list.threads[0].id + '/history');
   assert.match(await history.text(), /跨电脑示例/);
+  const account = await (await page.request.get(target.origin + '/api/agents/kimi/threads')).json();
+  const imports = account.threads.filter(row => row.imported);
+  assert.deepEqual(imports.map(row => row.id).sort(), list.threads.map(row => row.id).sort());
+  const byAccount = await page.request.get(target.origin + '/api/agents/kimi/threads/' + imports[0].id + '/history');
+  assert.match(await byAccount.text(), /跨电脑示例/);
+  const other = target.origin + '/api/agents/' + target.extra.id + '/threads';
+  assert.equal((await (await page.request.get(other)).json()).threads.some(row => row.imported), false);
+  assert.equal((await page.request.get(other + '/' + imports[0].id + '/history')).status(), 404);
+  assert.ok(account.workspaces.some(row => row.path === join(target.dir, 'CopiedRetry')));
+  const projects = JSON.parse(await readFile(join(target.home, 'projects.json'))).projects;
+  assert.equal(projects.proj1.name, '示例项目');
+  assert.ok(Object.values(projects).some(p => p.root === join(target.dir, 'Copied')));
+  assert.deepEqual(errors, []);
+});
+
+test('旧版已接收的 79 条对话原地显示在 Kimi 目标账号，可整组转入聚合并保留原文件', browserCase, async t => {
+  const { source, page, errors } = await pairedPage(t, { legacyCount: 79 });
+  await enablePool(page, source);
+  const index = async agent => (await page.request.get(source.origin + '/api/agents/' + agent + '/threads')).json();
+  const ordinary = await index('kimi');
+  const root = join(source.dir, 'ERP');
+  assert.equal(ordinary.workspaces.find(w => w.path === root).count, 79);
+  assert.equal(ordinary.threads.filter(t => t.imported).length, 79);
+  assert.equal((await index(source.extra.id)).threads.filter(t => t.imported).length, 0);
+  await page.goto(source.origin + '/?agent=kimi&thread=' + ordinary.threads.find(t => t.imported).id);
+  await page.getByText(/^历史问答 \d+$/).first().waitFor();
+  await page.locator('#thread-trigger').click();
+  await page.getByRole('tab', { name: '按工作区' }).click();
+  await page.getByRole('button', { name: 'ERP 的选项' }).first().click();
+  await page.getByRole('button', { name: '转入本机聚合' }).click();
+  await page.locator('#copy-account').waitFor();
+  assert.equal(await page.locator('#copy-directory').inputValue(), root);
+  await page.getByRole('button', { name: '检查复制内容' }).click();
+  await page.getByRole('button', { name: '确认复制' }).click();
+  await page.getByText(/复制完成 · 79 条会话/).waitFor();
+  const group = await index('kimi-pool');
+  assert.equal(group.threads.length, 79);
+  assert.equal(group.workspaces.find(w => w.path === root).count, 79);
+  assert.deepEqual(group.threads.map(t => t.title).sort(), ordinary.threads.filter(t => t.imported).map(t => t.title).sort());
+  assert.equal((await index('kimi-inbox')).threads.length, 79);
+  assert.equal((await index('kimi')).threads.filter(t => t.imported).length, 79);
+  assert.deepEqual(await readdir(root), ['keep.txt']);
+  assert.equal(await readFile(join(root, 'keep.txt'), 'utf8'), 'original');
+  assert.deepEqual(errors, []);
+});
+
+test('远端聚合作为直接目标，本机工作区和单条会话可转入聚合，打开后能看到原始对话', browserCase, async t => {
+  const { source, target, page, errors } = await pairedPage(t);
+  await enablePool(page, target);
+  await enablePool(page, source);
+  async function chooseWorkspace() {
+    await page.goto(source.origin + '/?agent=kimi&thread=' + source.session);
+    await page.locator('#thread-trigger').click();
+    await page.getByRole('tab', { name: '按工作区' }).click();
+    await page.getByRole('button', { name: '示例项目 的选项' }).first().click();
+  }
+  await chooseWorkspace();
+  await page.getByRole('button', { name: '复制工作区到另一台电脑' }).click();
+  const popup = page.waitForEvent('popup');
+  await page.getByRole('button', { name: '连接目标电脑' }).click();
+  await (await popup).locator('#allow').click();
+  await page.locator('#copy-account').selectOption('kimi-pool');
+  await page.locator('#copy-mode').selectOption('project');
+  await page.locator('#copy-directory').fill(target.dir);
+  await page.locator('#copy-folder-name').fill('PoolProject');
+  const confirm = async () => {
+    await page.getByRole('button', { name: '检查复制内容' }).click();
+    await page.getByRole('button', { name: '确认复制' }).click();
+    await page.getByText(/复制完成 · 1 条会话/).waitFor();
+  };
+  await confirm();
+  const poolIndex = async host => (await page.request.get(host.origin + '/api/agents/kimi-pool/threads')).json();
+  const remote = await poolIndex(target);
+  assert.equal(remote.threads.length, 1);
+  assert.equal(remote.workspaces.find(w => w.id === remote.threads[0].workspaceId).path, join(target.dir, 'PoolProject'));
+  assert.equal(await readFile(join(target.dir, 'PoolProject', 'hello.txt'), 'utf8'), 'source');
+  assert.equal(remote.machine.agents.some(a => a.id === 'kimi-inbox'), false);
+  assert.equal((await (await page.request.get(target.origin + '/api/agents/kimi/threads')).json()).threads.length, 1);
+  const before = await readdir(source.cwd);
+  await chooseWorkspace();
+  await page.getByRole('button', { name: '转入本机聚合' }).click();
+  await page.locator('#copy-account').waitFor();
+  await page.getByRole('button', { name: '从已有工作区选择' }).click();
+  await page.locator('#copy-existing-workspace').selectOption(source.cwd);
+  assert.equal(await page.locator('#copy-account').inputValue(), 'kimi-pool');
+  assert.equal(await page.locator('#copy-directory').inputValue(), source.cwd);
+  await confirm();
+  const local = await poolIndex(source);
+  assert.equal(local.threads.length, 1);
+  assert.equal(local.workspaces.find(w => w.id === local.threads[0].workspaceId).path, source.cwd);
+  assert.deepEqual(await readdir(source.cwd), before);
+  await page.getByRole('button', { name: '打开「Kimi Code · 聚合」会话' }).click();
+  await page.waitForFunction(id => location.search.includes(id), local.threads[0].id);
+  await page.getByText('跨电脑示例', { exact: true }).first().waitFor();
+  await page.goto(source.origin + '/?agent=kimi&thread=' + source.session);
+  await page.locator('#thread-trigger').click();
+  await page.getByRole('button', { name: '项目会话 的选项' }).first().click();
+  await page.getByRole('button', { name: '转入本机聚合' }).click();
+  await page.locator('#copy-account').waitFor();
+  await confirm();
+  assert.equal((await poolIndex(source)).threads.length, 2);
+  assert.deepEqual(await readdir(source.cwd), before);
   assert.deepEqual(errors, []);
 });
 

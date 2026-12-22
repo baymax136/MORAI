@@ -1,8 +1,17 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, powerMonitor, shell, Tray } from 'electron';
 import QRCode from 'qrcode';
 import { execFile, spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rmdir, writeFile } from 'node:fs/promises';
 import { checkRelease, downloadRelease, newer, targetFor } from './updates.mjs';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createDesktopUpdates } from './update-controller.mjs';
+import { nativeInstaller } from './update-installer.mjs';
+import { parseGroup } from './update-channel.mjs';
+import { updateDirectory } from './update-storage.mjs';
+import { dataDirectory } from '../lib/platform.mjs';
+import { bundleLimit } from './update-bundle.mjs';
+import { checkSource, packInBackground } from './update-source.mjs';
+import { stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -20,6 +29,8 @@ import { createMacAccessCheck, macSettingsUrl } from './mac-access.mjs';
 
 const execute = promisify(execFile);
 const workspace = fileURLToPath(new URL('../', import.meta.url));
+let serviceRoot = workspace;
+let updates, rendererReady = false;
 const settingsPath = join(app.getPath('userData'), 'launcher.json');
 const relaySiteUrl = 'https://morai.huivos.com/';
 const relayPortalUrl = new URL('/portal', relaySiteUrl).href;
@@ -84,7 +95,7 @@ async function refreshMacAccess() {
 }
 
 async function checkUpdates(manual = false) {
-  if (quitting || state.updating) return;
+  if (quitting || state.updating || updates?.status().active) return;
   const status = label => {
     state.updateLabel = label;
     publish();
@@ -306,15 +317,15 @@ async function startServer(mode) {
   publish();
   await saveMode().catch(() => {});
 
-  const child = spawn(process.execPath, [join(workspace, 'scripts', script)], {
-    cwd: workspace,
+  const child = spawn(process.execPath, [join(serviceRoot, 'scripts', script)], {
+    cwd: serviceRoot,
     env: { ...process.env, ...voiceInput.env(), ELECTRON_RUN_AS_NODE: '1', MORAI_DESKTOP_LAUNCHER: '1',
       MORAI_LAUNCHER_SETTINGS_FILE: settingsPath, MORAI_ENABLED_ENGINES: state.engines.join(',') },
     windowsHide: true,
     detached: process.platform !== 'win32',
     stdio: ['ignore', 'pipe', 'pipe']
   });
-  const current = { child, mode, intentional: false };
+  const current = { child, mode, root: serviceRoot, intentional: false };
   runtime = current;
   appendLog(`正在以「${state.modes.find(item => item.id === mode)?.label}」启动 MORAI。`);
   for (const stream of [child.stdout, child.stderr]) {
@@ -347,6 +358,128 @@ function enqueue(work) {
   const result = operation.then(work, work);
   operation = result.catch(() => {});
   return result.then(() => state);
+}
+
+function desktopHealthy() {
+  return !quitting && rendererReady && state.server === 'running' && Boolean(state.managementUrl);
+}
+
+function switchService(root) {
+  return enqueue(async () => {
+    const previous = serviceRoot;
+    serviceRoot = root;
+    try {
+      await startServer(state.mode);
+      const child = runtime;
+      for (let i = 0; i < 180 && !quitting && runtime === child; i++) {
+        if (desktopHealthy()) {
+          await configuration.desktopUpdate('ready');
+          return;
+        }
+        await delay(250);
+      }
+      throw Error('新版后台服务未能正常启动。');
+    } catch (error) {
+      serviceRoot = previous;
+      if (!quitting) await startServer(state.mode);
+      throw Error('已退回旧版服务。' + error.message);
+    }
+  });
+}
+
+function setupUpdates() {
+  const slots = app[Symbol.for('morai.updateSlots')];
+  if (!slots) return;
+  const dir = updateDirectory(settingsPath);
+  const portable = process.env.PORTABLE_EXECUTABLE_FILE;
+  const relaunch = () => {
+    if (portable) app.relaunch({ execPath: portable, args: [] });
+    else app.relaunch();
+  };
+  const version = state.version;
+  updates = createDesktopUpdates({
+    slots, dir, dataDir: dataDirectory(), version, healthy: desktopHealthy,
+    platform: process.platform === 'darwin' ? 'Mac · ' + (process.arch === 'arm64' ? 'Apple 芯片' : 'Intel')
+      : 'Windows · ' + (portable ? '便携版' : '安装版'),
+    installer: nativeInstaller({ dir, version, relaunch, quit: () => app.quit(), packaged: app.isPackaged }),
+    relaunch() { relaunch(); app.quit(); },
+    switchService,
+    async changePage(batch, next) {
+      const result = await configuration.desktopUpdate('apply', batch);
+      if (!result.style || !result.page) throw Error('服务未确认本次页面切换。');
+      const previous = serviceRoot;
+      serviceRoot = next;
+      if (previous !== workspace && previous !== runtime?.root) {
+        try { slots.dispose(previous); } catch { /* Retry at exit. */ }
+      }
+    },
+    async busy(reserve) {
+      if (!desktopHealthy() || state.updating) return '正在等待桌面服务就绪';
+      if (state.voiceInput?.activity && state.voiceInput.activity !== 'idle') return '语音输入正在使用';
+      if (powerMonitor.getSystemIdleTime() < 30) return '电脑仍在使用';
+      const result = await configuration.desktopUpdate(reserve ? 'reserve' : 'ready');
+      if (typeof result.busy !== 'string') throw Error('旧版服务不支持空闲检测。');
+      return result.busy;
+    }
+  });
+  updates.start();
+}
+
+async function updateAction(action, value) {
+  if (action === 'ready') { rendererReady = true; return; }
+  if (!updates) throw Error('当前桌面版不支持同步更新，请先更新完整安装包。');
+  const confirm = async (message, detail, label) => (await dialog.showMessageBox(mainWindow, {
+    type: 'question', message, detail, buttons: [label, '取消'], defaultId: 1, cancelId: 1
+  })).response === 0;
+  if (action === 'create') {
+    if (await confirm('将本机设为更新发起端？', '加入的同账号电脑会接收你发起的官网正式版和本机签名的修复包，并在空闲时自动安装。邀请只发给自己的电脑。', '创建更新组')) updates.enable();
+  } else if (action === 'join') {
+    const { trusted } = parseGroup(value);
+    if (await confirm('信任此发起端并允许空闲时自动更新？',
+      '请与发起电脑核对完整指纹。发布者可在这台电脑上安装并运行代码。更新时 MORAI 可能重启。\n\n' + trusted,
+      '核对无误，加入')) updates.enable(value);
+  } else if (action === 'copy') {
+    clipboard.writeText(updates.invitation());
+  } else if (action === 'leave') {
+    if (await confirm('退出当前更新组？', '本机将停止同步并取消尚未安装的更新。已生效的修复会保留。发起端退出后，原邀请失效。', '退出更新组')) updates.forget();
+  } else if (action === 'official') {
+    updates.publish();
+  } else if (action === 'directory' || action === 'source') {
+    const before = updates.status();
+    if (before.role !== 'publisher') throw Error('仅发起端可打包本地修复。');
+    let source = before.source;
+    if (!source || action === 'directory') {
+      const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+        title: '选择本机 MORAI 源码仓库', properties: ['openDirectory']
+      });
+      if (canceled) return updates.status();
+      source = checkSource(filePaths[0]).root;
+      if (!await confirm('使用此目录签名并分发代码？', source +
+        '\n\n请只选择你信任的 MORAI 源码仓库。点击「全部更新」会包含当前工作区未提交的运行代码，组内电脑将自动执行。', '信任此目录')) return updates.status();
+      updates.setSource(source);
+    }
+    if (action === 'source') {
+      if (checkSource(source).root !== source) throw Error('源码路径已变化，请重新选择。');
+      const bytes = await packInBackground(source, {
+        dataDir: dataDirectory(), installed: app.isPackaged ? app.getAppPath() : undefined
+      });
+      if (updates.status().source !== source) throw Error('更新组已更改，请重新打包。');
+      updates.publish(bytes);
+    }
+  } else if (action === 'local') {
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+      title: '选择已签名的本地修复包', buttonLabel: '全部更新', properties: ['openFile'],
+      filters: [{ name: 'MORAI 修复包', extensions: ['morai'] }]
+    });
+    if (!canceled) {
+      const file = filePaths[0];
+      if ((await stat(file)).size > bundleLimit) throw Error('修复包过大，请使用完整安装包。');
+      updates.publish(await readFile(file));
+    }
+  } else if (action === 'retry') updates.retry();
+  else if (action !== 'status') throw Error('不支持的更新操作。');
+  if (action !== 'status') void updates.tick();
+  return updates.status();
 }
 
 async function restartToCdp() {
@@ -590,7 +723,7 @@ function setTrayMenu() {
   ]));
 }
 
-const singleInstance = app.requestSingleInstanceLock();
+const singleInstance = app.hasSingleInstanceLock() || app.requestSingleInstanceLock();
 if (!singleInstance) app.quit();
 else {
   app.on('second-instance', () => createWindow());
@@ -600,6 +733,7 @@ else {
     if (quitting) return;
     event.preventDefault();
     quitting = true;
+    updates?.close();
     accessAbort.abort();
     stopCdpPolling();
     if (publishTimer) { clearTimeout(publishTimer); publishTimer = undefined; }
@@ -661,6 +795,11 @@ else {
       await refreshCdp(true);
     }));
     ipcMain.handle('updates:check', () => checkUpdates(true));
+    ipcMain.handle('updates:group', async (event, action, value) => {
+      if (!trustedSettings(event)) throw Error('仅桌面设置窗口可操作同步更新。');
+      try { return await updateAction(action, value); }
+      catch (error) { return { error: error.message }; }
+    });
     ipcMain.handle('mode:set', (_event, mode) => enqueue(() => startServer(mode)));
     ipcMain.handle('server:start', (_event, mode) => enqueue(() => startServer(mode)));
     ipcMain.handle('server:stop', () => enqueue(() => stopServer()));
@@ -717,6 +856,7 @@ else {
     void refreshCdp(true);
     startCdpPolling();
     void enqueue(() => startServer(state.mode));
+    try { setupUpdates(); } catch (error) { appendLog('多电脑更新未启用。' + error.message); }
     if (app.isPackaged) {
       setTimeout(() => void checkUpdates(), 5000).unref();
       setInterval(() => void checkUpdates(), 6 * 3600000).unref();

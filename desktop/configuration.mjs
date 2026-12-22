@@ -41,7 +41,8 @@ export function createConfigurationClient(getManagementUrl) {
     const response = await fetch(origin + path, {
       method: options.method || 'GET',
       headers: { Origin: origin, cookie, ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
-      body: options.body !== undefined ? JSON.stringify(options.body) : undefined
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: options.signal
     });
     if (response.status === 401 && retry) {
       cookie = undefined;
@@ -109,6 +110,9 @@ export function createConfigurationClient(getManagementUrl) {
 
   return {
     view: () => request('/api/configuration').then(withQr),
+    desktopUpdate: (action, batch) => request('/api/configuration/desktop-updates/local', {
+      method: 'POST', body: { action, batch }, signal: AbortSignal.timeout(12000)
+    }),
     async speechPlans() {
       const { speech } = await request('/api/configuration/speech/local');
       return speechSelection(speech);

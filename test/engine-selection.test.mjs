@@ -108,6 +108,44 @@ async function launcherFixture(t) {
   return { page, errors };
 }
 
+test('桌面更新组分别展示本机、忙碌和离线电脑，重试完成后隐藏按钮，无布局溢出', {skip: !chrome}, async t => {
+  const { page, errors } = await launcherFixture(t);
+  await page.setViewportSize({ width: 740, height: 620 });
+  await page.evaluate(() => {
+    const self = { name: '工作电脑', platform: 'Windows', batch: 'one', phase: 'done', version: '1.0.1' };
+    const members = [
+      { ...self, name: '笔记本', online: true, phase: 'waiting', detail: '工作区正在转移' },
+      { ...self, name: '<Mac>', platform: 'Mac', online: false, batch: 'old', seen: Date.now() }
+    ];
+    window.calls = [];
+    window.morai.groupUpdates = async action => {
+      window.calls.push(action);
+      if (action === 'retry') for (const row of members) Object.assign(row, { phase: 'done', online: true, batch: 'one' });
+      return { role: 'publisher', trusted: '1'.repeat(64), source: 'a'.repeat(200), self, members, offer: '样式修复' };
+    };
+  });
+  await page.click('#group-open');
+  await page.waitForSelector('#group-machines article');
+  assert.match(await page.textContent('#group-batch'), /1\/3/);
+  const text = await page.textContent('#group-machines');
+  assert.match(text, /工作区正在转移/);
+  assert.match(text, /离线待补/);
+  assert.match(text, /<Mac>/);
+  assert.ok(await page.evaluate(() => ['.settings-body', '.settings-tabs', '.logs-header'].every(s => {
+    const el = document.querySelector(s);
+    return el.scrollWidth <= el.clientWidth;
+  })));
+  await page.click('#group-retry');
+  assert.match(await page.textContent('#group-batch'), /3\/3/);
+  assert.equal(await page.isHidden('#group-retry'), true);
+  for (const value of ['source', 'official', 'local']) {
+    await page.selectOption('#group-channel', value);
+    await page.click('#group-update');
+    assert.ok(await page.evaluate(v => window.calls.includes(v), value));
+  }
+  assert.deepEqual(errors, []);
+});
+
 test('macOS 启动权限提示支持拒绝、打开对应设置和重新检查，不阻塞引擎选择', {skip: !chrome}, async t => {
   const { page, errors } = await launcherFixture(t);
   assert.ok(await page.locator('#mac-access').isHidden());

@@ -40,7 +40,7 @@ function statusText(row) {
   if (row.status === 'running') return prefix + '中';
   if (row.status === 'done') return '已完成';
   if (row.status === 'cancelled') return '已取消';
-  if (row.status === 'interrupted') return '已中断';
+  if (row.status === 'interrupted') return row.resume ? '待恢复' : '待核对';
   return prefix + '失败';
 }
 
@@ -48,6 +48,15 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
   const events = new EventTarget();
   const byMachine = new Map();
   const activeControllers = new Map(); // id -> { abort, connection, extraClose, row, key }
+  const finishedWhileAway = new Map();
+  const recovery = new Set();
+  // Reload in this tab may resume the controller. A different tab must never
+  // automatically start sending batches on behalf of a live controller.
+  let tabId;
+  try {
+    tabId = sessionStorage.getItem('morai:copy-tab') || crypto.randomUUID();
+    sessionStorage.setItem('morai:copy-tab', tabId);
+  } catch { /* manual recovery remains available without session storage */ }
   let seq = 0;
 
   function storageKey(machineId = getMachineId?.() || '') {
@@ -58,19 +67,32 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
     if (!byMachine.has(key)) {
       let rows = [];
       try {
-        rows = JSON.parse(localStorage.getItem(key) || '[]').map(row =>
-          row.status === 'running' ? { ...row, status: 'interrupted', error: '页面刷新前传输未完成' } : row
-        );
+        rows = JSON.parse(localStorage.getItem(key) || '[]').map(row => {
+          if (row.status !== 'running') return row;
+          if (row.resume && tabId && row.tabId === tabId && row.retrySpec) recovery.add(row.id);
+          return { ...row, status: 'interrupted', error: row.resume
+            ? '页面已切换，点击继续可核对保存结果并恢复传输。'
+            : '页面已切换，尚未确认接收结果，请重试核对。' };
+        });
       } catch { rows = []; }
       byMachine.set(key, rows);
     }
     return byMachine.get(key);
   }
 
-  function loadRows() {
-    const key = storageKey();
+  function loadRows(taskId) {
+    const key = finishedWhileAway.get(taskId)?.key || storageKey();
     const rows = loadRowsForKey(key);
     return { key, rows };
+  }
+
+  function recover() {
+    const { key, rows } = loadRows();
+    for (const [id, item] of finishedWhileAway) if (item.key === key) finishedWhileAway.delete(id);
+    for (const row of [...rows]) {
+      if (!recovery.delete(row.id) || activeControllers.has(row.id)) continue;
+      Promise.resolve(onRetry?.(row, { automatic: true })).catch(() => {});
+    }
   }
 
   // Always include all globally active running tasks even after user switches to another computer
@@ -78,7 +100,7 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
     const { rows } = loadRows();
     const seen = new Set(rows.map(r => r.id));
     const extras = [];
-    for (const ctrl of activeControllers.values()) {
+    for (const ctrl of [...activeControllers.values(), ...finishedWhileAway.values()]) {
       if (!seen.has(ctrl.row.id)) extras.push(ctrl.row);
     }
     return [...extras, ...rows];
@@ -86,7 +108,15 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
 
   function persist(key, rows) {
     try {
-      const serializable = rows.slice(0, MAX_HISTORY).map(({ _onUpdate, ...rest }) => rest);
+      const serializable = rows.slice(0, MAX_HISTORY).map(({ _onUpdate, ...rest }) => {
+        // The host profile is refreshed on retry. Never copy access tokens or
+        // the receiver's LAN descriptor into the transfer history.
+        if (rest.retrySpec) {
+          rest.retrySpec = { ...rest.retrySpec };
+          delete rest.retrySpec.destAccount;
+        }
+        return rest;
+      });
       if (!serializable.length) return localStorage.removeItem(key);
       try {
         localStorage.setItem(key, JSON.stringify(serializable));
@@ -142,6 +172,8 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
   indicator?.addEventListener('click', () => onOpenCenter?.('transfers'));
 
   function startTask({
+    existing,
+    ownerId,
     title,
     targetMachine,
     sourceClient,
@@ -161,11 +193,16 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
     run,
     onUpdate
   }) {
-    const { key, rows } = loadRows();
-    const id = 'copy-' + Date.now() + '-' + (++seq);
+    const { key, rows } = loadRows(existing?.id || ownerId);
+    const index = existing ? rows.findIndex(r => r.id === existing.id) : -1;
+    const id = index >= 0 ? existing.id : 'copy-' + Date.now() + '-' + (++seq);
+    if (activeControllers.has(id)) throw new Error('该任务正在传输中。');
+    finishedWhileAway.delete(id);
     const abort = new AbortController();
     const row = {
       id,
+      tabId,
+      resume: existing?.resume || null,
       title: title || '项目与会话',
       targetMachine: targetMachine || '',
       sourceClient: sourceClient || '',
@@ -179,9 +216,9 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
       phase: 'starting',
       transport: initialTransport,
       endpoint: '',
-      bytes: 0,
+      bytes: existing?.resume ? existing.bytes || 0 : 0,
       totalBytes,
-      files: 0,
+      files: existing?.resume ? existing.files || 0 : 0,
       totalFiles,
       totalThreads,
       speedBps: 0,
@@ -195,10 +232,11 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
       sessionCount: 0,
       error: '',
       retrySpec: retrySpec ? { ...retrySpec } : null,
-      time: Date.now(),
+      time: existing?.time || Date.now(),
       updatedAt: Date.now(),
       _onUpdate: onUpdate
     };
+    if (index >= 0) rows.splice(index, 1);
     rows.unshift(row);
     if (rows.length > MAX_HISTORY) {
       const idx = rows.findLastIndex(item => item.status !== 'running');
@@ -208,6 +246,7 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
     persist(key, rows);
     emitChange({ type: 'start', task: row });
 
+    let lastSaved = 0;
     const promise = (async () => {
       try {
         const result = await run((bytes, detail = {}) => {
@@ -230,17 +269,26 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
           if (detail.fallbackReason !== undefined) row.fallbackReason = detail.fallbackReason;
           if (detail.phase) row.phase = detail.phase;
           row.updatedAt = Date.now();
+          if (detail.resume !== undefined) row.resume = detail.resume;
+          if (detail.resume !== undefined || row.resume && row.updatedAt - lastSaved > 2000) {
+            persist(key, rows);
+            lastSaved = row.updatedAt;
+          }
           row._onUpdate?.(row);
           emitChange({ type: 'progress', task: row });
         }, abort.signal);
 
         row.status = 'done';
         row.phase = 'done';
+        row.resume = null;
+        row.recovered = Boolean(result.recovered || result.verified);
+        row.targetAgent = result.agent || row.retrySpec?.targetAgent;
         row.bytes = row.totalBytes || row.bytes;
         row.files = row.totalFiles || row.files;
         row.etaSeconds = 0;
         row.dest = result.dest || row.dest || '';
         row.label = result.label || '';
+        row.warning = result.warning || '';
         row.sessionCount = result.ids?.length ?? row.totalThreads;
         if (result.transport) row.transport = result.transport;
         if (result.endpoint) row.endpoint = result.endpoint;
@@ -270,8 +318,9 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
         });
         return result;
       } catch (error) {
-        const cancelled = abort.signal.aborted || error?.name === 'AbortError';
-        row.status = cancelled ? 'cancelled' : 'error';
+        const cancelled = abort.signal.aborted || (!row.resume && error?.name === 'AbortError');
+        if (cancelled) row.resume = null;
+        row.status = cancelled ? 'cancelled' : row.resume ? 'interrupted' : 'error';
         row.phase = row.status;
         row.error = cancelled ? '已取消传输。' : (error?.message || '转移失败。');
         row.updatedAt = Date.now();
@@ -279,7 +328,7 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
         row._onUpdate?.(row, null, error);
         emitChange({ type: row.status, task: row, error });
         if (!cancelled) {
-          const failTitle = row.syncDirection === 'pull'
+          const failTitle = row.resume ? '传输待恢复' : row.syncDirection === 'pull'
             ? '增量回传失败'
             : row.syncDirection === 'push'
               ? '增量同步失败'
@@ -296,6 +345,12 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
       } finally {
         const ctrl = activeControllers.get(id);
         activeControllers.delete(id);
+        // Keep a task that finished while viewing another computer visible
+        // there until we return. The history itself stays on the source.
+        if (storageKey() !== key) {
+          finishedWhileAway.set(id, { key, row });
+          if (finishedWhileAway.size > MAX_HISTORY) finishedWhileAway.delete(finishedWhileAway.keys().next().value);
+        }
         try { ctrl?.connection?.close?.(); } catch { /* ignore */ }
         try { ctrl?.extraClose?.(); } catch { /* ignore */ }
         refreshIndicator();
@@ -319,10 +374,11 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
   }
 
   function removeTask(id) {
-    const { key, rows } = loadRows();
+    const { key, rows } = loadRows(id);
     const idx = rows.findIndex(r => r.id === id && r.status !== 'running');
     if (idx < 0) return false;
     rows.splice(idx, 1);
+    finishedWhileAway.delete(id);
     persist(key, rows);
     emitChange({ type: 'remove' });
     return true;
@@ -330,8 +386,10 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
 
   function clearFinished() {
     const { key, rows } = loadRows();
-    const keep = rows.filter(r => r.status === 'running');
-    if (keep.length === rows.length) return false;
+    const keep = rows.filter(r => r.status === 'running' || r.status === 'interrupted');
+    const before = finishedWhileAway.size;
+    for (const [id, item] of finishedWhileAway) if (item.row.status !== 'interrupted') finishedWhileAway.delete(id);
+    if (keep.length === rows.length && before === finishedWhileAway.size) return false;
     rows.splice(0, rows.length, ...keep);
     persist(key, rows);
     emitChange({ type: 'clear' });
@@ -375,7 +433,8 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
       head.append(stopBtn);
     } else if (!compact) {
       if (row.status !== 'done' && row.retrySpec && onRetry) {
-        const retryBtn = element('button', '重试', 'action-button copy-task-action');
+        const retryLabel = row.resume ? '继续' : '重试';
+        const retryBtn = element('button', retryLabel, 'action-button copy-task-action');
         retryBtn.type = 'button';
         retryBtn.onclick = () => {
           if (retryBtn.disabled) return;
@@ -389,7 +448,7 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
             });
           }).finally(() => {
             retryBtn.disabled = false;
-            retryBtn.textContent = '重试';
+            retryBtn.textContent = retryLabel;
           });
         };
         head.append(retryBtn);
@@ -437,6 +496,7 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
       card.append(meter);
     } else if (row.status === 'done') {
       const detailParts = [new Date(row.time).toLocaleString()];
+      if (row.recovered) detailParts.push('已核对接收结果');
       if (row.syncDirection) {
         detailParts.push(`${row.totalFiles || 0} 个变更文件 (${formatCopySize(row.totalBytes)})`);
         if (row.unchangedFiles > 0) detailParts.push(`跳过 ${row.unchangedFiles} 个未变`);
@@ -450,6 +510,7 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
       card.append(element('div', detailParts.join(' · '), 'subtext copy-task-meta'));
       if (row.dest) card.append(element('div', row.dest, 'subtext copy-task-file'));
       if (row.label) card.append(element('div', `在目标电脑「管理客户端」勾选「${row.label}」查看`, 'subtext copy-task-meta'));
+      if (row.warning) card.append(element('div', row.warning, 'subtext copy-task-meta'));
     } else {
       card.append(element('div', `${new Date(row.time).toLocaleString()} · ${row.error || statusText(row)}`, 'subtext copy-task-meta'));
       if (row.selectionUnavailable) card.append(element('div', '浏览器未能保存选择范围，请从已完成的项目重新比对。', 'subtext copy-task-meta'));
@@ -468,7 +529,7 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
     const count = element('span', countText, 'subtext');
     const clear = element('button', '清空已完成', 'action-button');
     clear.type = 'button';
-    clear.disabled = !rows.some(r => r.status !== 'running');
+    clear.disabled = !rows.some(r => r.status !== 'running' && r.status !== 'interrupted');
     clear.onclick = () => clearFinished();
     header.append(count, clear);
 
@@ -483,6 +544,7 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
 
   return {
     startTask,
+    recover,
     cancelTask,
     removeTask,
     clearFinished,

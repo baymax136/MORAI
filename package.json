@@ -8,14 +8,18 @@
     "url": "git+https://github.com/baymax136/MORAI.git"
   },
   "type": "module",
-  "main": "desktop/main.mjs",
+  "main": "desktop/bootstrap.mjs",
+  "desktopRuntime": 1,
   "engines": {
     "node": ">=22.13"
   },
   "scripts": {
     "release:plan": "node tools/release/publish.mjs --plan",
+    "release:desktop:plan": "node tools/release/publish.mjs --sync-desktop --plan",
+    "release:desktop": "node tools/release/publish.mjs --sync-desktop",
     "release": "node tools/release/publish.mjs",
     "release:check": "node tools/release/publish.mjs --check",
+    "update:pack": "node tools/release/update-pack.mjs",
     "start": "node server.mjs",
     "start:local": "node scripts/start-local.mjs",
     "desktop": "electron .",

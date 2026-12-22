@@ -155,6 +155,154 @@ test('desktop effort options take precedence over the full model catalog', () =>
   assert.deepEqual(effortOrder(model, { slider: { index: 0, max: 2, options: ['xhigh', 'max', 'plus'] } }), ['xhigh', 'max', 'plus']);
 });
 
+test('Codex 切换只使用本地会话的主入口并确认最终会话编号', {
+  skip: !executablePath && 'Chromium unavailable'
+}, async t => {
+  const first = '0195f850-dd81-7292-a814-d06f58eeab05';
+  const target = '0195f850-dd81-7292-a814-d06f58eeab06';
+  const browser = await chromium.launch({ executablePath, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const origin = 'https://switch.fixture/';
+  const row = (id, attributes = 'role="button"') => `
+    <div data-app-action-sidebar-thread-row data-app-action-sidebar-thread-id="local:${id}"
+      data-app-action-sidebar-thread-host-id="local" data-app-action-sidebar-thread-kind="local"
+      data-app-action-sidebar-thread-selected="${id === first}" data-app-action-sidebar-thread-title="同名会话"
+      ${attributes}><span>同名会话</span><button>固定</button><button>归档</button></div>`;
+  await page.route(origin, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: `
+    <nav data-sidebar-navigation-root>${row(first)}${row(target)}</nav>
+    <main data-request-input-activity-root>
+      <div data-above-composer-conversation-id="${first}" hidden></div>
+      <div data-thread-opening-skeleton hidden>加载中</div>
+      <div data-local-conversation-final-assistant>测试回复</div>
+      <div data-codex-composer-root><div data-composer-input><textarea></textarea></div></div>
+    </main>` }));
+  const desktop = createCdpDesktop('fixture', { connect: async () => browser, isPage: url => url === origin });
+  async function reset() {
+    await page.goto(origin);
+    await page.evaluate(() => {
+      window.actions = [];
+      window.reads = 0;
+      const message = document.querySelector('[data-local-conversation-final-assistant]');
+      Object.defineProperty(message, 'innerText', { get() { window.reads++; return message.textContent; } });
+      const rows = [...document.querySelector('nav').children];
+      window.display = id => {
+        rows.forEach(row => row.setAttribute('data-app-action-sidebar-thread-selected',
+          String(row.getAttribute('data-app-action-sidebar-thread-id') === 'local:' + id)));
+        document.querySelector('[data-above-composer-conversation-id]').setAttribute('data-above-composer-conversation-id', id);
+      };
+      rows[1].onclick = event => {
+        window.actions.push(event.target.tagName);
+        if (event.target.tagName === 'BUTTON' || window.ignore) return;
+        window.display(rows[1].getAttribute('data-app-action-sidebar-thread-id').slice(6));
+      };
+    });
+  }
+  const destination = page.locator('nav > div').last();
+  const actions = () => page.evaluate(() => window.actions);
+  const openMissing = id => page.evaluate(id => { window.actions.push('native'); window.display(id); }, id);
+  await t.test('整行按钮避开固定和归档，列表和未命中的订阅不读取消息', async () => {
+    await reset();
+    assert.equal((await desktop.index()).threads.length, 2);
+    assert.equal(await desktop.activeThreadId(), first);
+    assert.equal(await desktop.snapshot(target), undefined);
+    await desktop.open(target, { openMissing });
+    await desktop.open(target, { openMissing });
+    assert.deepEqual(await actions(), ['DIV']);
+    assert.equal(await page.evaluate(() => window.reads), 0);
+    assert.equal((await desktop.snapshot(target)).items[0].text, '测试回复');
+    assert.ok(await page.evaluate(() => window.reads));
+  });
+  await t.test('点击后处于加载状态时等待完成，不重复唤起桌面', async () => {
+    await reset();
+    await destination.evaluate(row => row.addEventListener('click', () => {
+      const loader = document.querySelector('[data-thread-opening-skeleton]');
+      loader.hidden = false;
+      setTimeout(() => { loader.hidden = true; }, 400);
+    }));
+    await desktop.open(target, { openMissing });
+    assert.deepEqual(await actions(), ['DIV']);
+    assert.ok(await desktop.snapshot(target));
+  });
+  await t.test('侧栏已选中但编辑区仍属于旧会话时，等待身份一致再返回', async () => {
+    await reset();
+    await page.evaluate(target => {
+      for (const row of document.querySelector('nav').children) {
+        row.setAttribute('data-app-action-sidebar-thread-selected', String(row === row.parentNode.lastElementChild));
+      }
+      setTimeout(() => window.display(target), 180);
+    }, target);
+    await desktop.open(target, { openMissing });
+    assert.deepEqual(await actions(), []);
+    assert.ok(await desktop.snapshot(target));
+  });
+  await t.test('匹配同一编号的原生链接，不点击同名的其他入口', async () => {
+    await reset();
+    await destination.evaluate((row, { first, target }) => {
+      row.removeAttribute('role');
+      row.innerHTML = '<a href="codex://threads/' + first + '">同名会话</a>' +
+        '<a href="codex://threads/' + target + '">同名会话</a>';
+      row.addEventListener('click', event => {
+        event.preventDefault();
+        window.actions.push(event.target.getAttribute('href'));
+      });
+    }, { first, target });
+    await desktop.open(target, { openMissing });
+    assert.deepEqual(await actions(), ['A', 'codex://threads/' + target]);
+  });
+  await t.test('侧栏折叠、入口失效或点击无响应时按编号补开一次', async () => {
+    for (const kind of ['collapsed', 'missing', 'disabled', 'ignored']) {
+      await reset();
+      await destination.evaluate((row, kind) => {
+        if (kind === 'collapsed') row.hidden = true;
+        if (kind === 'missing') row.removeAttribute('role');
+        if (kind === 'disabled') row.setAttribute('aria-disabled', 'true');
+        if (kind === 'ignored') window.ignore = true;
+      }, kind);
+      if (kind !== 'ignored') await assert.rejects(desktop.open(target), { code: 'THREAD_NOT_VISIBLE' });
+      await desktop.open(target, { openMissing });
+      assert.equal(await desktop.activeThreadId(), target);
+      assert.deepEqual(await actions(), kind === 'ignored' ? ['DIV', 'native'] : ['native']);
+    }
+  });
+  await t.test('取消、弹窗和多窗口歧义均不触发补开', async () => {
+    await reset();
+    await page.evaluate(() => { window.ignore = true; });
+    let current = true;
+    const switching = desktop.open(target, { stillCurrent: () => current, openMissing });
+    await page.waitForFunction(() => window.actions.length);
+    current = false;
+    await switching;
+    assert.deepEqual(await actions(), ['DIV']);
+    await reset();
+    await page.evaluate(() => document.body.insertAdjacentHTML('afterbegin', '<dialog open>确认操作</dialog>'));
+    await assert.rejects(desktop.open(target, { openMissing }), /弹窗/);
+    await page.locator('dialog').evaluate(node => node.remove());
+    const second = await browser.newPage();
+    await second.route(origin, route => route.fulfill({ contentType: 'text/html',
+      body: `<nav data-sidebar-navigation-root>${row(target)}</nav>` }));
+    await second.goto(origin);
+    await assert.rejects(desktop.open(target, { openMissing }), /唯一/);
+    assert.deepEqual(await actions(), []);
+    await second.close();
+  });
+  await t.test('排除远程行、右侧面板和指向其他会话的链接', async () => {
+    await reset();
+    await destination.evaluate((row, first) => {
+      const remote = row.cloneNode(true);
+      remote.setAttribute('data-app-action-sidebar-thread-host-id', 'remote');
+      const side = row.cloneNode(true);
+      side.setAttribute('data-app-shell-focus-area', 'right-panel');
+      row.before(remote, side);
+      row.removeAttribute('role');
+      row.innerHTML = '<a href="codex://threads/' + first + '" data-interactive-row-link>同名会话</a>';
+    }, first);
+    await assert.rejects(desktop.open(target), { code: 'THREAD_NOT_VISIBLE' });
+    await assert.rejects(desktop.open('invalid', { openMissing }), { status: 400 });
+    assert.deepEqual(await actions(), []);
+  });
+});
+
 test('CDP keeps local threads in their project and acts only on the matching conversation', {
   skip: !executablePath && 'Chromium unavailable'
 }, async t => {

@@ -36,6 +36,19 @@ test('自动判断发布端，文档、测试、发布工具不触发客户端�
   assert.deepEqual(server.targets,[]);
 });
 
+test('同步桌面发布统一提升 Windows 与两种 Mac 架构版本，网页随变更更新，安卓独立保留',()=>{
+  const opts=parseOptions(['--sync-desktop','--plan']);
+  const plan=makePlan(previous,['public/app.js'],date,opts);
+  assert.deepEqual(plan.targets,['web','windows','macos']);
+  assert.equal(plan.next.macos,'7.2.4-20261214');
+  assert.equal(plan.next.windows,plan.next.macos);
+  assert.deepEqual(plan.next.pending,['android']);
+  assert.equal(packageGroups(plan).macos.length,4);
+  assert.deepEqual(makePlan(previous,['build/installer.nsh'],date,opts).targets,['windows','macos']);
+  assert.throws(()=>parseOptions(['--sync-desktop','--set=macos:8.0.0']));
+  assert.throws(()=>parseOptions(['--sync-desktop','--targets=web']));
+});
+
 test('手动指定独立版本，遗漏端留待下次自动发布，拒绝降级和冲突选项',()=>{
   const plan=makePlan(previous,['server.mjs','public/app.js'],date,
     parseOptions(['--targets=web,android','--set=web:2.0.0,android:98.3.0']));

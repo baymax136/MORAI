@@ -1,9 +1,9 @@
 import { icon, referenceIcon } from './icons.js';
 import { installQuickSettings } from './quick-settings.js?v=voice-center-4';
 import { bindPetSize, isSettingLocked, lockControls } from './setting-controls.js';
-import { initRelayTransport } from './relay-transport.js?v=copy-select-1';
-import { openWorkspaceCopy, openWorkspaceSync, retryWorkspaceCopy } from './workspace-copy.js?v=copy-select-1';
-import { createCopyTaskManager } from './copy-tasks.js?v=copy-select-1';
+import { initRelayTransport } from './relay-transport.js?v=copy-resume-1';
+import { openWorkspaceCopy, openWorkspaceSync, retryWorkspaceCopy } from './workspace-copy.js?v=copy-resume-1';
+import { createCopyTaskManager } from './copy-tasks.js?v=copy-resume-1';
 import { installConversationActivity } from './conversation-activity.js?v=retry-fix-1';
 import { copyText, element, formatTime, transcriptSearchContent } from './message.js';
 import { installPairing } from './pairing.js?v=pwa-colors-1';
@@ -188,25 +188,29 @@ function agentLabel(id = activeAgent) {
 }
 // Deliberately local. Two devices paired to the same host can display different accounts.
 const clientLists = new Map();
-function clientListKey() {
+function clientListKey(id = machine.id) {
   const platform = window.__moraiAndroid || window.Capacitor?.getPlatform?.() === 'android' ? 'android' : 'browser';
-  return 'morai:client-list:v1:' + platform + ':' + machine.id;
+  return 'morai:client-list:v1:' + platform + ':' + id;
 }
 function availableClients() {
   if (!machine) return [];
   if (Array.isArray(machine.agents)) return machine.agents;
   return Array.isArray(machine.allowedEngines) ? [] : [{ id: 'codex', client: 'codex', label: 'Codex' }];
 }
-function visibleClients() {
-  const entries = availableClients();
-  if (!machine?.id || !Array.isArray(machine.agents)) return entries;
-  const key = clientListKey();
+function chosenClients(id) {
+  const key = clientListKey(id);
   if (!clientLists.has(key)) {
     let ids;
     try { ids = JSON.parse(localStorage.getItem(key)); } catch {}
     clientLists.set(key, new Set(Array.isArray(ids) ? ids : []));
   }
-  return entries.filter(entry => clientLists.get(key).has(entry.id));
+  return clientLists.get(key);
+}
+function visibleClients() {
+  const entries = availableClients();
+  if (!machine?.id || !Array.isArray(machine.agents)) return entries;
+  const chosen = chosenClients(machine.id);
+  return entries.filter(entry => chosen.has(entry.id));
 }
 // An explicit jump can open an account outside the device's saved switcher
 // until the user changes clients. Never edit the device's selection here.
@@ -642,8 +646,9 @@ const copyTasks = createCopyTaskManager({
   indicator: copyActivity,
   onToast: showAppToast,
   onOpenCenter: tab => conversationActivity?.open?.(tab || 'transfers'),
-  onRetry: row => retryWorkspaceCopy({
+  onRetry: (row, { automatic = false } = {}) => retryWorkspaceCopy({
     row,
+    automatic,
     api,
     relay: window.__moraiRelay,
     copyTasks,
@@ -2949,7 +2954,7 @@ function pickerMenu(title, glyph, label, value, back, { pinAction, deleteAction,
   const client = agentInfo()?.client || activeAgent;
   if (copy && ['codex', 'kimi', 'antigravity'].includes(client)) {
     const caption = copy.threadId ? '复制会话到另一台电脑' : '复制工作区到另一台电脑';
-    content.append(sheetAction('computer', caption, () => {
+    const openCopy = (poolOnly = false) => {
       const relay = window.__moraiRelay;
       const activeHostId = relay?.active ? relay.getStatus?.().hostId : '';
       const destinations = [
@@ -2957,7 +2962,7 @@ function pickerMenu(title, glyph, label, value, back, { pinAction, deleteAction,
           .map(m => ({ id: m.origin, origin: m.origin, label: m.name + '（直连）', machineId: m.id, hint: m.origin })),
         ...(relay?.savedMachines?.() ?? []).filter(m => m.hostId && m.hostId !== activeHostId)
           .map(m => ({ id: m.hostId, label: (m.machineName || 'MORAI') + '（公网已配对）', isRelay: true, hint: m.hostId.slice(-8), open: () => relay.openCopy(m.hostId) })),
-        { id: '__local__', local: true, label: (machine.name || '本机') + '（转到其他客户端）', machineId: machine.id }
+        { id: '__local__', local: true, label: (machine.name || '本机') + (poolOnly ? '（本机聚合）' : '（本机账号或聚合）'), machineId: machine.id }
       ];
       const canFetchOnline = Boolean(relay?.active && relay.fetchOnlineHosts &&
         (!relay.serverInfo?.authMode || relay.serverInfo.authMode === 'subscription'));
@@ -2979,11 +2984,24 @@ function pickerMenu(title, glyph, label, value, back, { pinAction, deleteAction,
             };
           });
       } : null;
-      openWorkspaceCopy({ content: showSheet(caption, false, back), client, machine, destinations, loadDestinations,
-        agent: activeAgent, api, relay, element, picker: computerFolderPicker, spec: { title, ...copy },
+      const copyMachine = machine.id;
+      openWorkspaceCopy({ content: showSheet(poolOnly ? '转入本机聚合' : caption, false, back), client, machine,
+        destinations: poolOnly ? destinations.filter(dest => dest.local) : destinations,
+        loadDestinations: poolOnly ? null : loadDestinations,
+        agent: activeAgent, api, relay, element, picker: computerFolderPicker, spec: { title, ...copy, poolOnly },
+        onOpenLocal: async (agent, thread) => {
+          if (machine?.id !== copyMachine) return;
+          sheet.close();
+          await refreshClients();
+          if (machine?.id !== copyMachine) return;
+          activityAgent = agent;
+          await switchAgent(agent, thread);
+        },
         copyTasks, onBackground: () => { if (sheet.open) sheet.close(); },
         onDismiss: handler => { dismissSheetContent = handler; } });
-    }));
+    };
+    content.append(sheetAction('computer', caption, () => openCopy()));
+    content.append(sheetAction('handoff', '转入本机聚合', () => openCopy(true)));
   }
   if (pinAction) content.append(sheetAction('pin', pinAction.label, event => pinAction.run(event, feedback)));
   content.append(sheetAction(glyph, label, async () => {
@@ -4723,7 +4741,10 @@ function changeMode(mode, chatId) {
     clearSearchJump();
     if (sheet.open) sheet.close();
     referenceSuggestions.close();
-    if (isChatgpt) voice.cancel();
+    if (isChatgpt) {
+      resetActivation();
+      voice.cancel();
+    }
     resetFeedback();
   }
   conversationMode = mode;
@@ -6207,9 +6228,18 @@ function renderApprovals(requests, otherRequests, result) {
   }
 }
 
-function resetActivation() {
+function resetActivation({ cancel = true } = {}) {
   clearTimeout(activation.timer);
+  if (cancel) activation.controller?.abort();
   activation = {};
+}
+
+function showActivationMessage(text, pending) {
+  notice.textContent = text;
+  if (state?.cdp && !byId('composer-connection').hidden && !state.desktopPrompt && !state.cdpUnavailable) {
+    byId('composer-connection-text').textContent = text;
+    byId('composer-reconnect').hidden = pending;
+  }
 }
 
 function updateActivation() {
@@ -6218,10 +6248,10 @@ function updateActivation() {
       state?.connection === 'live') return;
   const modeOnly = state?.cdp && activation.connected;
   if (state?.activation === 'opening' || activation.pending) {
-    notice.textContent = modeOnly ? '正在检查桌面模式…' : '正在连接这条会话…';
+    showActivationMessage(modeOnly ? '正在检查桌面模式…' : '正在连接这条会话…', true);
   }
   if (state?.activation !== 'available' || activation.pending) return;
-  if (activation.error) notice.textContent = activation.error;
+  if (activation.error) showActivationMessage(activation.error, false);
   if (document.hidden || !navigator.onLine) return;
   if (modeOnly) {
     if (!activation.modeChecked) void activateCurrent(true);
@@ -6234,29 +6264,34 @@ function updateActivation() {
 async function activateCurrent(modeOnly = false) {
   const target = selected;
   const attempt = activation;
+  if (attempt.pending || !target) return;
   const isCdp = state?.cdp;
   if (modeOnly) attempt.modeChecked = true;
   else attempt.count = (attempt.count ?? 0) + 1;
   attempt.pending = true;
-  notice.textContent = modeOnly ? '正在检查桌面模式…' : '正在连接这条会话…';
+  if (isCdp) attempt.controller = new AbortController();
+  showActivationMessage(modeOnly ? '正在检查桌面模式…' : '正在连接这条会话…', true);
   let delay = modeOnly ? undefined : activationDelays[attempt.count - 1];
   const options = modeOnly ? { recoverModeOnly: true } : isCdp ? { checkDesktopMode: attempt.count === 1 } : {};
   try {
-    await api(agentBase() + '/threads/' + target + '/activate', options);
+    await api(agentBase() + '/threads/' + target + '/activate', options, { signal: attempt.controller?.signal });
     attempt.error = '';
     delay = delay === undefined ? undefined : Math.max(isCdp ? 3000 : 15000, delay);
   } catch (error) {
     attempt.error = error.message;
-    if ([400, 401, 403, 404].includes(error.status)) delay = undefined;
+    if ([400, 401, 403, 404].includes(error.status) ||
+        ['THREAD_OPEN_UNCONFIRMED', 'THREAD_NOT_VISIBLE', 'THREAD_WINDOW_AMBIGUOUS'].includes(error.code)) delay = undefined;
   }
   finally {
     attempt.pending = false;
     if (attempt === activation) {
+      attempt.controller = undefined;
       if (modeOnly) {
         if (conversationMode === 'codex' && state?.connection !== 'live') {
-          notice.textContent = attempt.error || state?.error || '正在连接这条会话…';
+          showActivationMessage(attempt.error || state?.error || '桌面已切换会话，点击重试可重新打开。', false);
         }
       } else {
+        if (!attempt.error && state?.connection !== 'live') showActivationMessage('正在等待桌面确认…', false);
         attempt.finished = delay === undefined;
         if (!attempt.finished) attempt.timer = setTimeout(() => {
           attempt.timer = undefined;
@@ -6302,7 +6337,7 @@ function render(next, { keepPosition = false } = {}) {
   const live = next.connection === 'live';
   if (wasLive && !live) resetFeedback();
   if (live && !activation.connected) {
-    resetActivation();
+    resetActivation({ cancel: false });
     activation.connected = true;
   }
   if (live) {
@@ -6365,7 +6400,7 @@ function render(next, { keepPosition = false } = {}) {
   if (readable) drawHistory(next, { allowAutoSpeak: true });
   updateSession();
   if (live && next.otherRequests === 0) closeSubmittedRequest?.();
-  renderApprovals(live ? next.approvals : [], live ? next.otherRequests : 0, live ? next.approvalResult : undefined);
+  renderApprovals(live ? next.approvals ?? [] : [], live ? next.otherRequests : 0, live ? next.approvalResult : undefined);
   renderQuestions(selected, live ? next.questions ?? [] : []);
   renderTaskPanels(selected, next);
   renderSessionMcp(next);
@@ -7344,13 +7379,26 @@ async function enterApp() {
   const requestedAgent = params.get('agent');
   const inChatgpt = params.get('mode') === 'chatgpt';
   const explicitLink = !history.state?.moraiDefaultSelection;
-  const host = await api('/api/machine').catch(error => {
+  const requested = requestedAgent?.toLowerCase() || 'codex';
+  const fromActivity = explicitLink && Boolean(params.get('activity'));
+  // Only ask for a combined response for a machine whose Codex account was selected on this device.
+  const relayHost = window.__moraiRelay?.getActiveProfile?.()?.hostId;
+  const hintKey = relayHost && 'morai:relay-machine:' + relayHost;
+  let known = machine?.id;
+  if (!known && !relayHost) known = machines.savedMachines().find(row => row.origin === location.origin)?.id;
+  if (!known && hintKey) try { known = sessionStorage.getItem(hintKey); } catch {}
+  const directCodex = requested === 'codex' && params.has('thread') && !fromActivity && !inChatgpt &&
+    known && chosenClients(known).has('codex');
+  const initial = directCodex ? await api('/api/threads?selection=1&forMachine=' + encodeURIComponent(known)).catch(error => {
+    if (![403, 404].includes(error.status)) throw error;
+  }) : undefined;
+  if (generation !== hostGeneration) return;
+  const host = initial?.machine || await api('/api/machine').catch(error => {
     if (error.status !== 404) throw error;
   });
   if (generation !== hostGeneration) return;
-  const requested = requestedAgent?.toLowerCase() || 'codex';
-  const fromActivity = explicitLink && Boolean(params.get('activity'));
   if (fromActivity && params.get('activity') !== host?.id) throw new Error('电脑身份已变更，请重新确认连接。');
+  if (hintKey && host?.id) try { sessionStorage.setItem(hintKey, host.id); } catch {}
   // The activity summary only needs the authenticated host, not a loaded conversation.
   if (host?.id) conversationActivity.start(host);
   let desktopId;
@@ -7362,7 +7410,10 @@ async function enterApp() {
     const next = canOpenClient(requested) ? requested : entries[0]?.id || '';
     if (next !== activeAgent) resetSession(next);
   } else if (/^[a-z][a-z0-9_-]{1,31}$/i.test(requested)) activeAgent = requested;
-  if (activeAgent) {
+  if (initial?.threads && initial.machine?.id === known && activeAgent === 'codex') {
+    applyThreadList(initial);
+    desktopId = initial.desktopThreadId;
+  } else if (activeAgent) {
     desktopId = await loadThreads({ includeDesktopSelection: true });
     if (generation !== hostGeneration) return;
   }
@@ -7375,7 +7426,10 @@ async function enterApp() {
   }
   pairing.hide();
   paired = true;
-  if (machine?.id) conversationActivity.start(machine);
+  if (machine?.id) {
+    conversationActivity.start(machine);
+    copyTasks.recover();
+  }
   threadTrigger.disabled = false;
   floatingPet?.syncVisibility?.();
   if (!window.__moraiAndroid || !customPets.some(pet => pet.id === floatingPet.getSkin() && pet.kind === 'live2d')) {
@@ -7495,6 +7549,7 @@ const showHome = location.pathname === '/' && new URLSearchParams(location.searc
 const relay = await initRelayTransport({
   autoConnect: !showHome,
   onHostChange: switchAndroidHost,
+  hasActiveTransfers: () => copyTasks.activeCount() > 0,
   onTransportReady: restoreLocalPet
 });
 const hideRelayBadge = byId('morai-relay-hide');
@@ -7573,3 +7628,14 @@ if (showHome) {
 }
 if (!paired && homeActivity) conversationActivity.start();
 window.__moraiAndroid?.ready?.();
+const desktopAssets = document.querySelector('meta[name="morai-desktop-assets"]')?.content;
+if (desktopAssets && !relay?.active && !window.__moraiAndroid) {
+  const canRefresh = () => paired && configPage.hidden && !document.querySelector('dialog[open]') &&
+    !state?.active && !posting && !voice.localActive && !copyTasks.activeCount() && !input.value &&
+    !attachments.length && !references.length && !preparingAttachments.size &&
+    !queuedSendRows.some(row => ['queued', 'sending', 'uncertain'].includes(row.status)) &&
+    ![...drafts.values()].some(draft => draft.text || draft.attachments?.length || draft.references?.length) &&
+    ![...document.querySelectorAll('textarea, [contenteditable="true"]')].some(field =>
+      field.getClientRects().length && (field.value || field.innerText?.trim()));
+  void import('./desktop-refresh.js').then(({ watchDesktopPage }) => watchDesktopPage(desktopAssets, canRefresh, showAppToast));
+}

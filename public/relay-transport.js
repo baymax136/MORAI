@@ -1075,7 +1075,7 @@ export async function connectPetRelay(profile, storedIdentity) {
   };
 }
 
-export async function initRelayTransport({ autoConnect = true, onHostChange, onTransportReady } = {}) {
+export async function initRelayTransport({ autoConnect = true, onHostChange, onTransportReady, hasActiveTransfers } = {}) {
   const android = window.__moraiAndroid;
   const currentRelayOrigin = canonicalRelayOrigin(android?.relayOrigin || location.origin);
   const probe = android ? async () => {
@@ -1292,7 +1292,7 @@ export async function initRelayTransport({ autoConnect = true, onHostChange, onT
       return {
         transportKind: () => connection.status()?.transport || 'relay',
         async call(action, payload) {
-          if (!['targets', 'folders', 'begin', 'write', 'cancel', 'status', 'scan-dir', 'prepare', 'select', 'read', 'push'].includes(action)) throw new Error('无效的复制或同步操作。');
+          if (!['targets', 'folders', 'workspaces', 'begin', 'write', 'cancel', 'status', 'reconnect', 'verify', 'scan-dir', 'prepare', 'select', 'read', 'push'].includes(action)) throw new Error('无效的复制或同步操作。');
           const res = await connection.fetch('/api/configuration/copy/' + action, {
             method: 'POST', headers: { 'content-type': 'application/json' },
             body: JSON.stringify(payload), signal: AbortSignal.timeout?.(120000)
@@ -1329,7 +1329,8 @@ export async function initRelayTransport({ autoConnect = true, onHostChange, onT
     },
     switchSavedMachine(hostId, url = new URL('/', location.origin)) {
       url.searchParams.set('relayHost', hostId);
-      if (!window.__moraiAndroid || !onHostChange) return location.assign(url.href);
+      // A full navigation would destroy the controller for a running transfer.
+      if (!onHostChange || (!window.__moraiAndroid && !hasActiveTransfers?.())) return location.assign(url.href);
       const profiles = loadProfiles();
       if (!Object.hasOwn(profiles, hostId)) throw new Error('请先配对目标电脑。');
       const previousId = profile?.hostId;

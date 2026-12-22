@@ -80,6 +80,7 @@ import { codexPoolId, createCodexPool } from './lib/providers/codex/pool.mjs';
 import { createAccountPool } from './lib/providers/account-pool.mjs';
 import { createContinuityProvider } from './lib/providers/continuity.mjs';
 import { createWorkspaceCopy } from './lib/workspace-copy.mjs';
+import { accountImports } from './lib/workspace-imports.mjs';
 import { createKimiProvider } from './lib/providers/kimi/index.mjs';
 import { defaultKimiHome } from './lib/providers/kimi/platform.mjs';
 import { checkAccountAuthStatus, CLIENT_DISPLAY_NAMES, createAccountAuthManager, createAccountStore, syncKimiSharedSessionsLink } from './lib/accounts.mjs';
@@ -101,6 +102,9 @@ import { exportConfiguration, maxConfigurationTransferBytes, planConfigurationIm
 import { loadRelayConfig, normalizeRelayConfig, publicRelayConfig, writeRelayConfig } from './lib/relay-config.mjs';
 import { createRelayDeviceStore, loadOrCreateHostIdentity, rotateHostIdentity } from './lib/relay-devices.mjs';
 import { createRelayHostManager } from './lib/relay-host.mjs';
+import { serveUpdatePeer, syncRoute } from './desktop/update-channel.mjs';
+import { updateDirectory } from './desktop/update-storage.mjs';
+import { blockingWork, createLiveAssets } from './lib/desktop-update-service.mjs';
 import { computeKeyFingerprint, parseUserRelayKeyId } from './lib/tunnel-crypto.mjs';
 import { localizeError } from './public/error-text.js';
 
@@ -262,7 +266,7 @@ const threadReads = createThreadReads(join(moraiData, 'thread-reads.sqlite'));
 
 function decorateThreadList(agent, index) {
   const shared = sharedThreadAccounts(providerRegistry.list()).get(agent);
-  return threadReads.decorate(agent, index, { shared });
+  return threadReads.decorate(agent, importsFor(agent)?.merge(index) || index, { shared });
 }
 
 async function acknowledgeResult(request, response, agent, threadId) {
@@ -476,19 +480,42 @@ function inbox(client) {
   return providerRegistry.get(client + '-inbox') ?? providerRegistry.register(
     createContinuityProvider({ client, moraiData, lookup: nativeAccount, uploads, onActivity }));
 }
+// Codex uses its native pool for execution. Keep the portable history
+// separate until the first user message starts a real managed pool thread.
+let codexPoolImports;
+function importStore(client, account, create = false) {
+  if (account === codexPoolId) {
+    if (!codexPoolImports && (create || existsSync(join(moraiData, 'codex-pool-imports', 'threads.json')))) {
+      codexPoolImports = createContinuityProvider({
+        client: 'codex', storageName: 'codex-pool-imports', moraiData, lookup: nativeAccount, uploads, onActivity
+      });
+    }
+    return codexPoolImports;
+  }
+  if (account?.endsWith('-pool')) return providerRegistry.get(account);
+  return create ? inbox(client) : providerRegistry.get(client + '-inbox');
+}
+function importsFor(agent) {
+  const provider = providerRegistry.get(agent);
+  if (!provider || agent.endsWith('-inbox') || !pools.has(provider.client)) return null;
+  const native = agent === 'codex' ? { ...provider, listThreads: availableThreads } : provider;
+  return accountImports(native, importStore(provider.client, agent));
+}
 for (const client of pools.keys()) {
   registerPool(client);
   if (existsSync(join(moraiData, client + '-inbox', 'threads.json'))) inbox(client);
 }
 const workspaceCopy = createWorkspaceCopy({
   machineId: machine.id,
+  dataDir: moraiData,
+  received: (client, account) => importStore(client, account),
   privateDirs: [moraiData, codexHome, options['kimi-home'], options['antigravity-home']],
   source(agent) {
-    if (agent !== 'codex') return providerRegistry.get(agent);
+    if (agent !== 'codex') return importsFor(agent)?.source() || providerRegistry.get(agent);
     if (!codexEnabled) return;
     const pages = new Map();
-    return {
-      client: 'codex', listThreads: () => availableThreads({ overview: true }), findThread: key => findThread(key),
+    const native = {
+      id: 'codex', client: 'codex', listThreads: () => availableThreads({ overview: true }), findThread: key => findThread(key),
       withHistorySession: fn => appServer(request => fn(request)),
       async readFullHistory(key, sessionRequest, onPage) {
         const row = findThread(key);
@@ -523,19 +550,35 @@ const workspaceCopy = createWorkspaceCopy({
         return commandDetail({ turns: [{ items: [pages.get(itemId)].filter(Boolean) }] }, itemId);
       }
     };
+    return accountImports(native, importStore('codex', 'codex'))?.source() || native;
   },
   targets: client => providerRegistry.summaries()
     .filter(a => ['codex', 'kimi', 'antigravity'].includes(a.client)
       && (!client || a.client === client)
-      && !a.id.endsWith('-inbox')
-      && !a.id.endsWith('-pool'))
-    .map(({ id, label, client: itemClient }) => ({ id, label, client: itemClient })),
-  async register(client, account, conversations, cwd) {
-    const dest = inbox(client);
-    const ids = dest.importConversations(conversations, account);
-    if (!ids.length) await dest.createWorkspace({ path: cwd, name: basename(cwd) || '接收的项目' });
+      && !a.id.endsWith('-inbox'))
+    .map(({ id, label, client: itemClient }) => ({ id, label, client: itemClient, pool: id.endsWith('-pool') })),
+  async register(client, account, conversations, cwd, { createdProject = false } = {}) {
+    const target = providerRegistry.get(account);
+    if (!target || target.client !== client || account.endsWith('-inbox')) {
+      throw Object.assign(new Error('所选账号或聚合已停用，请重新选择接收目标。'), { status: 409 });
+    }
+    const ids = [];
+    let warning;
+    const workspace = { path: cwd, name: basename(cwd) || '接收的项目' };
+    if (conversations.length) {
+      const dest = importStore(client, account, true);
+      // Native Kimi / Antigravity pools choose a member on the first send.
+      ids.push(...dest.importConversations(conversations, dest === target ? undefined : account));
+      if (createdProject && client === 'kimi' && !account.endsWith('-pool')) {
+        try { await target.createWorkspace({ ...workspace, preserveExisting: true }); }
+        catch { warning = '已保存到 MORAI 的 Kimi 工作区，未能更新 Kimi 的本地项目列表。'; }
+      }
+    } else {
+      if (account === 'codex') saveCustomWorkspace(codexSharedWorkspacesPath, workspace);
+      else await target.createWorkspace({ ...workspace, preserveExisting: true });
+    }
     currentMachine();
-    return { agent: dest.id, label: dest.label, client, ids };
+    return { agent: target.id, label: target.label, client, ids, warning };
   }
 });
 machine.defaultAgent = providerRegistry.defaultId();
@@ -763,6 +806,7 @@ async function createChat(body, creation) {
 const katexRoot = new URL('./node_modules/katex/dist/', import.meta.url);
 const l2dVendor = loadL2dVendorAssets(new URL('./node_modules/l2d/dist/index.js', import.meta.url));
 
+const publicPaths = new Map();
 const staticFiles = new Map([
   ['/', './public/index.html', 'text/html'],
   ['/settings', './public/index.html', 'text/html'],
@@ -785,6 +829,7 @@ const staticFiles = new Map([
   ['/community.js', './public/community.js', 'text/javascript'],
   ['/morai-wechat-community-20261218.png', './public/morai-wechat-community-20261218.png', 'image/png'],
   ['/app.js', './public/app.js', 'text/javascript'],
+  ['/desktop-refresh.js', './public/desktop-refresh.js', 'text/javascript'],
   ['/conversation-activity.js', './public/conversation-activity.js', 'text/javascript'],
   ['/activity-threads.js', './public/activity-threads.js', 'text/javascript'],
   ['/activity-access.html', './public/activity-access.html', 'text/html'],
@@ -871,6 +916,7 @@ const staticFiles = new Map([
   ...readdirSync(new URL('fonts/', katexRoot)).filter(name => name.endsWith('.woff2'))
     .map(name => [`/vendor/katex/fonts/${name}`, new URL(`fonts/${name}`, katexRoot), 'font/woff2'])
 ].map(([path, source, type]) => {
+  if (typeof source === 'string' && source.startsWith('./public/')) publicPaths.set(path, source.slice(2));
   const body = readFileSync(new URL(source, import.meta.url));
   return [path, { type: type.startsWith('text/') ? `${type}; charset=utf-8` : type, body, gzip: gzipSync(body) }];
 }));
@@ -948,14 +994,25 @@ async function readJson(request, limit = 32_000) {
   return JSON.parse((await readBody(request, limit)).toString());
 }
 
+// A quick return to a thread should share the same history read, including an
+// in-flight app-server process. Keep no strong reference to discarded histories.
+const recentDesktopPages = new Map();
+
 async function savedPage(track, cursor, row = findThread(track.id)) {
   if (!row) return;
   const file = !cursor && row.rollout_path && await stat(row.rollout_path).catch(() => null);
-  const revision = file && `${row.rollout_path}:${file.mtimeMs}:${file.size}`;
+  const revision = file && `${row.rollout_path}:${file.mtimeMs}:${file.size}:${row.name || row.title || ''}`;
   const key = cursor ?? '';
   track.historyPages ??= new Map();
   const cached = track.historyPages.get(key);
-  if (cached && (cursor || (revision ? cached.revision === revision : Date.now() - cached.at < 4000))) return cached.read;
+  if (cached && !cached.failed && (cursor || (revision ? cached.revision === revision : Date.now() - cached.at < 4000))) return cached.read;
+  if (cdp && revision) {
+    const recent = recentDesktopPages.get(track.id)?.deref();
+    if (recent?.revision === revision && !recent.failed && Date.now() - recent.at < 30_000) {
+      track.historyPages.set(key, recent);
+      return recent.read;
+    }
+  }
   const read = appServer(request => readCodexTurnPage(request, track.id, { limit: 8, cursor })).catch(error => {
     if (!shared || error.code !== 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH') throw error;
     return appServer(request => readCodexTurnPage(request, track.id, { limit: 8, cursor, itemsView: 'summary' }));
@@ -976,11 +1033,19 @@ async function savedPage(track, cursor, row = findThread(track.id)) {
     for (const turn of view.turns) turn.saved = true;
     return { ...page, view, activity, title: row.name || row.title };
   }).catch(error => {
+    entry.failed = true;
     if (track.historyPages.get(key)?.read === read) track.historyPages.delete(key);
+    if (recentDesktopPages.get(track.id)?.deref()?.read === read) recentDesktopPages.delete(track.id);
     throw error;
   });
   track.historyPages.delete(key);
-  track.historyPages.set(key, { read, revision, at: Date.now() });
+  const entry = { read, revision, at: Date.now() };
+  track.historyPages.set(key, entry);
+  if (cdp && revision) {
+    recentDesktopPages.delete(track.id);
+    recentDesktopPages.set(track.id, new WeakRef(entry));
+    if (recentDesktopPages.size > 8) recentDesktopPages.delete(recentDesktopPages.keys().next().value);
+  }
   if (track.historyPages.size > 4) track.historyPages.delete(track.historyPages.keys().next().value);
   return read;
 }
@@ -1247,12 +1312,12 @@ async function sharedHistory(track) {
   finally { track.preview = undefined; }
 }
 
-function push(track) {
+function push(track, immediate = false) {
   if (!isCodexTrackActive(track) && deferredCodexSends.get(track.id)?.length) {
     void drainDeferredCodex(track.id);
   }
-  if (track.pendingPush) return;
-  track.pendingPush = setTimeout(() => {
+  if (track.pendingPush && !immediate) return;
+  function flush() {
     track.pendingPush = null;
     const event = stateEvent(track);
     for (const client of track.clients) {
@@ -1268,7 +1333,11 @@ function push(track) {
         });
       }
     }
-  }, 65);
+  }
+  if (immediate) {
+    clearTimeout(track.pendingPush);
+    flush();
+  } else track.pendingPush = setTimeout(flush, 65);
 }
 
 function stateEvent(track) {
@@ -1336,10 +1405,13 @@ async function followDesktopSuggestion(track) {
 }
 
 async function follow(track) {
+  const cycle = track.followCycle = Symbol();
+  clearTimeout(track.retryTimer);
   let cdpConnection = cdp;
   let snapshot, issue, unavailable;
   if (!cdpConnection && track.writerConflict) {
     snapshot = await remoteDesktop.snapshot(track.id).catch(() => undefined);
+    if (cycle !== track.followCycle) return;
     if (snapshot?.desktopPrompt) {
       track.writerDesktop = true;
       cdpConnection = remoteDesktop;
@@ -1348,6 +1420,7 @@ async function follow(track) {
         track.nextOwnerCheck = Date.now() + 5000;
         const request = await remoteDesktop.appRequester().catch(() => undefined);
         const info = await request?.('thread/read', { threadId: track.id, includeTurns: false }).catch(() => undefined);
+        if (cycle !== track.followCycle) return;
         track.writerDesktop = info?.thread?.id === track.id && ['active', 'idle'].includes(info.thread.status?.type);
       }
       if (track.writerDesktop) cdpConnection = remoteDesktop;
@@ -1364,18 +1437,19 @@ async function follow(track) {
     void refreshSavedHistory(track);
     try { snapshot ??= await cdpConnection.snapshot(track.id); }
     catch (failure) { issue = failure.message; unavailable = failure.cdpDisconnected; }
-    if (tracks.get(track.id) !== track || !observing(track)) return;
+    if (cycle !== track.followCycle || tracks.get(track.id) !== track || !observing(track)) return;
     const next = snapshot?.desktopPrompt ? {
       ...track.cdpView, ...snapshot, connection: 'history', active: false, suggestedReply: undefined,
       otherRequests: 0, activation: undefined, error: 'Codex 等待确认，请处理桌面弹窗。'
     } : snapshot ? { ...snapshot, connection: 'live' } : {
       ...track.cdpView, connection: track.cdpView?.items ? 'history' : 'waiting', active: false, suggestedReply: undefined,
       desktopPrompt: undefined,
-      approvals: [], questions: [], otherRequests: 0, activation: 'available', cdpUnavailable: Boolean(unavailable), error: issue || '当前桌面未显示这条会话。'
+      approvals: [], questions: [], otherRequests: 0, canSend: false, activation: 'available', cdpUnavailable: Boolean(unavailable), error: issue
     };
     if (JSON.stringify(next) !== JSON.stringify(track.cdpView)) {
+      const changed = next.connection !== track.cdpView?.connection;
       track.cdpView = next;
-      push(track);
+      push(track, changed);
     }
     track.retryTimer = setTimeout(() => void follow(track), 850);
     return;
@@ -1398,20 +1472,38 @@ async function activateThread(threadId) {
   return opening;
 }
 
-async function activateCdpThread(threadId, body) {
+let desktopActivation;
+async function activateCdpThread(threadId, body, response) {
   const track = tracks.get(threadId);
-  const stillCurrent = () => tracks.get(threadId) === track && Boolean(track?.clients.size);
-  if (!stillCurrent()) throw Object.assign(new Error('会话已切换。'), { status: 409 });
+  const subscribed = () => tracks.get(threadId) === track && Boolean(track?.clients.size) && !response?.destroyed;
+  if (!subscribed()) throw Object.assign(new Error('会话已切换。'), { status: 409 });
   const modeOnly = body?.recoverModeOnly === true;
-  const switched = (modeOnly || body?.checkDesktopMode !== false) &&
-    await desktopChatgpt.returnToCodex({ optional: true, stillCurrent });
-  if (!stillCurrent() || (modeOnly && !switched)) return;
-  try { await remoteDesktop.open(threadId); }
-  catch (error) {
-    if (error.code !== 'THREAD_NOT_VISIBLE' || !mayOpenDesktop || !findThread(threadId)) throw error;
+  const previous = desktopActivation;
+  if (modeOnly && previous && !previous.modeOnly) return;
+  if (previous?.track === track && previous.modeOnly === modeOnly && previous.current()) return previous.promise;
+  // One desktop, one navigation. A superseded request must never issue a late deep link.
+  const entry = { track, modeOnly, current: subscribed };
+  desktopActivation = entry;
+  const stillCurrent = () => desktopActivation === entry && subscribed();
+  const openMissing = async id => {
+    if (!mayOpenDesktop) throw Object.assign(new Error('该会话使用独立的 Codex 目录，请先在对应的桌面窗口里打开它。'), { status: 409, code: 'THREAD_NOT_VISIBLE' });
+    if (!findThread(id)) throw Object.assign(new Error('此会话已不在本机 Codex 的可用会话列表中。'), { status: 404 });
+    if (stillCurrent()) await openDesktopChat(id);
+  };
+  entry.promise = (async () => {
+    if (previous) await previous.promise.catch(() => {});
     if (!stillCurrent()) return;
-    await openDesktopChat(threadId);
-  }
+    const returnToCodex = () => desktopChatgpt.returnToCodex({ optional: true, stillCurrent });
+    if (modeOnly && !await returnToCodex()) return;
+    try { await remoteDesktop.open(threadId, { stillCurrent, openMissing }); }
+    catch (error) {
+      if (error.code !== 'DESKTOP_MODE_MISMATCH' || modeOnly || body?.checkDesktopMode === false || !stillCurrent()) throw error;
+      if (!await returnToCodex()) throw error;
+      await remoteDesktop.open(threadId, { stillCurrent, openMissing });
+    }
+    if (stillCurrent()) await follow(track);
+  })().finally(() => { if (desktopActivation === entry) desktopActivation = undefined; });
+  return entry.promise;
 }
 
 function stream(threadId, response) {
@@ -2065,6 +2157,7 @@ async function handleProviderRequest(provider, subPath, request, response, endpo
   const [, resource, threadId, action, fileId, ...extra] = subPath.split('/');
   const threadRoute = resource === 'threads' && providerThreadIdPattern.test(threadId ?? '') && !extra.length;
   if (!threadRoute) return json(response, 404, { error: '找不到该会话或操作。' });
+  provider = importsFor(provider.id)?.route(threadId) || provider;
   if (desktopChats.includes(provider) && !['stream', 'history', 'items', 'send', 'activate', 'interrupt', 'read'].includes(action)) {
     return json(response, 405, { error: '请在远程画面中操作 ' + provider.label + '。' });
   }
@@ -2273,6 +2366,10 @@ async function handleProviderRequest(provider, subPath, request, response, endpo
 const backupPath = '/api/configuration/transfer/backup';
 const backupHomes = { codex: codexHome, kimi: options['kimi-home'], antigravity: options['antigravity-home'] };
 const launcherSettingsPath = process.env.MORAI_LAUNCHER_SETTINGS_FILE;
+const updateDir = process.env.MORAI_DESKTOP_LAUNCHER === '1' && launcherSettingsPath && updateDirectory(launcherSettingsPath);
+const liveAssets = updateDir && createLiveAssets(staticFiles, publicPaths);
+let drainingUntil = 0;
+let pendingWrites = 0;
 const backupExtraFile = /^(?:thread-pins|workspaces)(?:-[a-z][a-z0-9_-]{1,31})?\.json$/;
 const backupContext = () => ({
   ui: uiPreferences, clientDefaults, speech: speechConfig, tts: ttsConfig, translation: translationConfig
@@ -2560,6 +2657,25 @@ async function handleConfigurationBackup(request, response, endpoint, hasAccess,
   } finally { backupInProgress = false; }
 }
 
+async function desktopReadiness(reserve) {
+  function reason(activities) {
+    return blockingWork({
+      copying: workspaceCopy.busy(), backup: backupInProgress,
+      terminal: terminalWsServer.clients.size > 0, recording: speechWsServer.clients.size > 0,
+      sending: pendingWrites || sendingThreads.size || [...deferredCodexSends.values()].some(queue => queue.length) ||
+        [...tracks.values()].some(track => track.writing || isCodexTrackActive(track)),
+      activities
+    });
+  }
+  const busy = reason();
+  if (busy) return { busy };
+  const { agents } = await conversationActivity(true);
+  const after = reason(agents);
+  if (after) return { busy: after };
+  if (reserve) drainingUntil = Date.now() + 8000;
+  return { busy: '' };
+}
+
 async function configure(request, response, endpoint, pathname, searchParams) {
   const post = request.method === 'POST';
   if (post && pathname === '/api/configuration/unlock') {
@@ -2574,9 +2690,29 @@ async function configure(request, response, endpoint, pathname, searchParams) {
   const hasAccess = () => hasManagementAccess(cookies, endpoint, request);
   const locked = () => json(response, 401, { error: '请打开启动窗口中的管理链接，或输入当前启用的长效配对码。' });
   if (!hasAccess()) return locked();
-  const copyRoute = post && pathname.match(/^\/api\/configuration\/copy\/(prepare|select|read|targets|folders|begin|write|cancel|push|status|scan-dir)$/);
+  if (post && updateDir && pathname === syncRoute) {
+    if (!isInternalRelayRequest(request) || request.headers['x-morai-update-owner'] !== '1' ||
+        !relayConfig.policy.allowConfiguration) return locked();
+    const data = await readJson(request, 4096);
+    const deviceId = request.headers['x-morai-remote-device'];
+    const device = relayDeviceStore.findById(deviceId);
+    if (!device || device.revoked || !hasAccess()) return locked();
+    try { return json(response, 200, serveUpdatePeer(updateDir, deviceId, data)); }
+    catch (error) { return json(response, 409, { error: error.code ? '更新包暂不可用。' : error.message }); }
+  }
+  if (post && updateDir && pathname === '/api/configuration/desktop-updates/local') {
+    if (!fromStartup || isInternalRelayRequest(request)) return locked();
+    const { action, batch } = await readJson(request, 1024);
+    if (action === 'ready' || action === 'reserve') return json(response, 200, await desktopReadiness(action === 'reserve'));
+    if (action === 'apply') {
+      const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
+      return json(response, 200, liveAssets.apply(updateDir, batch, pkg));
+    }
+    return json(response, 400, { error: '不支持的更新请求。' });
+  }
+  const copyRoute = post && pathname.match(/^\/api\/configuration\/copy\/(prepare|select|read|targets|folders|workspaces|begin|write|cancel|push|status|reconnect|verify|scan-dir)$/);
   if (copyRoute) {
-    const maxBody = ['write', 'prepare', 'select'].includes(copyRoute[1]) ? 12 * 1024 * 1024 : 65536;
+    const maxBody = ['write', 'prepare', 'select', 'verify'].includes(copyRoute[1]) ? 12 * 1024 * 1024 : 65536;
     const body = await readJson(request, maxBody);
     if (!hasAccess()) return locked();
     const result = await workspaceCopy.request(copyRoute[1], body);
@@ -3404,6 +3540,15 @@ async function handleRequest(request, response) {
     agentSubPath = '/' + parts.slice(4).join('/');
     if (routedAgent === 'codex') pathname = '/api' + agentSubPath;
   }
+  if (liveAssets && request.method === 'GET' && pathname === '/api/desktop-assets') {
+    return json(response, 200, liveAssets.revision());
+  }
+  if (updateDir && request.method === 'POST' && pathname !== syncRoute &&
+      pathname !== '/api/configuration/desktop-updates/local' && pathname !== '/api/configuration/unlock') {
+    if (Date.now() < drainingUntil) return json(response, 503, { error: 'MORAI 正在更新，请稍后重试。' });
+    pendingWrites++;
+    response.once('close', () => { pendingWrites--; });
+  }
   const [, api, resource, threadId, action, fileId, ...extra] = pathname.split('/');
   const threadRoute = api === 'api' && resource === 'threads' && threadIdPattern.test(threadId) && !extra.length;
   const agentUpload = Boolean(routedAgent && routedAgent !== 'codex' && /^\/threads\/[^/]+\/upload$/.test(agentSubPath));
@@ -3450,6 +3595,9 @@ async function handleRequest(request, response) {
           (pathname.startsWith('/api/control/') && pathname !== '/api/control/cdp')) {
         return json(response, 403, { error: '电脑端未允许接入 Codex。' });
       }
+    }
+    if (threadRoute && importsFor('codex')?.find(threadId)) {
+      return await handleProviderRequest(codexProviderDescriptor, pathname.slice(4), request, response, endpoint, cookies, searchParams, long);
     }
     if (request.method === 'GET' && pathname === '/api/client-defaults') {
       readKimiDefaultModels();
@@ -3545,7 +3693,10 @@ async function handleRequest(request, response) {
       return await control(request, response, endpoint, cookies, pathname);
     }
     if (request.method === 'GET' && pathname === '/api/threads') {
-      await antigravity?.ensureCdp?.();
+      if (searchParams.has('forMachine') && searchParams.get('forMachine') !== machine.id) {
+        return json(response, 200, { machine: currentMachine() });
+      }
+      void antigravity?.ensureCdp?.().catch(() => {});
       return json(response, 200, { ...decorateThreadList('codex', await availableThreads({ includeDesktopSelection: searchParams.get('selection') === '1' })),
         machine: currentMachine() });
     }
@@ -4003,7 +4154,7 @@ async function handleRequest(request, response) {
         return json(response, 200, catalog);
       }
       if (request.method === 'POST' && fileId === undefined) {
-        const operation = { activate: activateCdpThread, approval: threadCdp.approve, interrupt: threadCdp.interrupt,
+        const operation = { activate: (id, body) => activateCdpThread(id, body, response), approval: threadCdp.approve, interrupt: threadCdp.interrupt,
           promote: promoteDeferredCodex,
           answer: async (id, body) => {
             const track = tracks.get(id);
@@ -4109,7 +4260,7 @@ async function handleRequest(request, response) {
       if (request.method === 'POST' && action === 'activate') {
         const body = await readJson(request);
         if (body?.writerReconnect === true && tracks.get(threadId)?.writerConflict) {
-          await activateCdpThread(threadId, { checkDesktopMode: false });
+          await activateCdpThread(threadId, { checkDesktopMode: false }, response);
         } else {
           await activateThread(threadId);
         }
@@ -4135,6 +4286,10 @@ async function handleRequest(request, response) {
     }
     return json(response, 404, { error: '找不到该会话或操作' });
   } catch (error) {
+    if (!response.headersSent && threadRoute && action === 'activate' &&
+        ['THREAD_OPEN_UNCONFIRMED', 'THREAD_NOT_VISIBLE', 'THREAD_WINDOW_AMBIGUOUS'].includes(error.code)) {
+      return json(response, error.status || 409, { error: localizeError(error), code: error.code });
+    }
     if (!response.headersSent) return json(response, error.status || 409, { error: localizeError(error) });
     response.end();
   }
@@ -4454,6 +4609,7 @@ async function shutdown() {
   relayHost?.close();
   accountAuth.closeAll();
   await workspaceCopy.close();
+  await codexPoolImports?.close();
   await copiedCodex?.close();
   catalog?.db.close();
   chatgptPhoneLogin?.revoke();
