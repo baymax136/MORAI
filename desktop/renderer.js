@@ -1034,6 +1034,10 @@ function renderUpdates(data) {
     + (skipped ? ' · ' + skipped + ' 台无适用更新' : '')
     : publisher ? '已加入 ' + rows.length + (rows.some(row => row.android) ? ' 台设备' : ' 台电脑') : '等待发起端发布更新';
   $('group-retry').hidden = publisher && (!data.offer || data.active || applied + skipped === rows.length);
+  $('group-force').hidden = !data.canForce && !data.forcing;
+  $('group-force').disabled = !data.canForce;
+  $('group-force').dataset.batch = data.self.batch;
+  $('group-force').textContent = data.forcing && !data.canForce ? '强制更新中…' : publisher ? '强制更新' : '强制更新本机';
   $('group-retry').textContent = publisher ? '重试未完成的设备' : data.self.phase === 'error' ? '重试' : '立即同步';
   const labels = { idle: '已连接', checking: '检查中', receiving: '下载中', waiting: '等待空闲',
     installing: '应用中', confirm: '等待手机确认', skipped: '无适用更新', done: '已完成', error: '更新失败' };
@@ -1044,6 +1048,7 @@ function renderUpdates(data) {
     const offline = !row.online;
     const completed = !pending && ['done', 'skipped'].includes(row.phase);
     const status = pending ? (offline ? '离线待补' : '等待接收') :
+      !offline && row.forced && row.phase === 'waiting' ? '已请求强制更新' :
       offline && !completed ? '离线' : (labels[row.phase] || '待确认');
     const info = textNode('div', '', 'group-machine-name');
     info.append(textNode('strong', row.name + (row.local ? '（本机）' : '')),
@@ -1052,7 +1057,8 @@ function renderUpdates(data) {
     state.dataset.phase = pending || (offline && !completed) ? 'offline' : row.phase;
     const downloading = !pending && !offline && row.phase === 'receiving';
     const detail = offline ? '上次在线 ' + new Date(row.seen).toLocaleString('zh-CN', { hour12: false }) :
-      pending ? '下次检查时自动接收' : row.detail;
+      pending ? '下次检查时自动接收' :
+      row.phase === 'waiting' && !row.supportsForce ? '此设备需先升级 MORAI 才能强制更新' : row.detail;
     state.append(textNode('strong', status + (downloading && row.progress ? ' ' + row.progress + '%' : '')),
       textNode('span', detail));
     card.append(info, state);
@@ -1076,7 +1082,8 @@ async function groupAction(action) {
       note.textContent = action === 'source' ? '正在读取本机源码并签名…' : '';
       $('group-update').disabled = true;
     }
-    const data = await window.morai.groupUpdates(action, action === 'join' ? $('group-code').value.trim() : undefined);
+    const value = action === 'join' ? $('group-code').value.trim() : action === 'force' ? $('group-force').dataset.batch : undefined;
+    const data = await window.morai.groupUpdates(action, value);
     if (data.error) throw Error(data.error);
     renderUpdates(data);
     if (action === 'source') note.textContent = '';
@@ -1090,7 +1097,7 @@ async function groupAction(action) {
     note.textContent = error.message;
   } finally { groupPending = false; }
 }
-for (const action of ['create', 'join', 'copy', 'leave', 'retry', 'directory', 'mobile']) {
+for (const action of ['create', 'join', 'copy', 'leave', 'retry', 'directory', 'mobile', 'force']) {
   $('group-' + action).addEventListener('click', () => void groupAction(action));
 }
 $('group-update').addEventListener('click', () => void groupAction($('group-channel').value));

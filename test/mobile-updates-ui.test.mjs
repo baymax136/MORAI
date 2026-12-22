@@ -98,5 +98,29 @@ test('Android 手机入组、更新、等待系统安装、重开确认和退出
   await page.tap('#updates-submit');
   await page.waitForFunction(() => window.calls.includes('official'));
   assert.equal(await page.evaluate(() => window.phone.enrolled), false);
+  await page.evaluate(() => {
+    Object.assign(window.testData, { canForce: true, busy: true });
+    window.testData.devices[0].phase = 'waiting';
+    window.dispatchEvent(new Event('morai:foreground'));
+  });
+  await page.waitForSelector('#updates-force:enabled');
+  assert.ok(await page.isDisabled('#updates-all'));
+  assert.ok(await page.isDisabled('#updates-retry'));
+  await page.tap('#updates-force');
+  assert.ok(await page.isHidden('#updates-include'));
+  assert.match(await page.textContent('#updates-confirm-detail'), /可能中断/);
+  await page.tap('#updates-cancel');
+  assert.ok(!await page.evaluate(() => window.calls.includes('force')));
+  await page.tap('#updates-force');
+  await page.evaluate(() => {
+    window.testData.batch = crypto.randomUUID();
+    window.dispatchEvent(new Event('morai:foreground'));
+  });
+  await page.waitForSelector('#updates-confirm', { state: 'hidden' });
+  assert.ok(!await page.evaluate(() => window.calls.includes('force')));
+  await page.tap('#updates-force');
+  await page.tap('#updates-submit');
+  assert.equal(await page.evaluate(() => window.calls.filter(action => action === 'force').length), 1);
+  assert.equal(await page.evaluate(() => window.phone.enrolled), false);
   assert.deepEqual(errors, []);
 });

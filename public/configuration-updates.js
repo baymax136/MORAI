@@ -16,7 +16,8 @@ export function deviceStatus(row, batch) {
   const offline = !row.online && !complete;
   const phase = offline ? 'offline' : stale ? 'idle' : row.phase;
   const title = offline ? (stale ? '离线待补' : '离线') : stale ? '等待接收' : labels[phase] || '待确认';
-  const detail = offline ? '重新上线后自动同步' : stale ? '' : row.detail;
+  const detail = offline ? '重新上线后自动同步' : stale ? '' :
+    phase === 'waiting' && row.supportsForce === false ? '此设备需先升级 MORAI 才能强制更新' : row.detail;
   return { phase, title, detail, complete };
 }
 
@@ -83,9 +84,12 @@ export function androidBridge(bridge) {
   });
 }
 
-export function androidReport(group, state) {
+export function androidReport(group, state, supportsForce = false) {
   const { phone, name, version, batch, phase, detail, progress } = state;
-  return { action: 'report', group, phone, report: { name, version, batch, phase: phase || 'idle', detail, progress } };
+  const report = { name, version, batch, phase: phase || 'idle', detail, progress };
+  // Older publishers reject unknown fields in Android status reports.
+  if (supportsForce) report.supportsForce = true;
+  return { action: 'report', group, phone, report };
 }
 
 export async function synchronizeAndroid({ data, native, request, idle, active, display, retry, install }) {
@@ -97,25 +101,33 @@ export async function synchronizeAndroid({ data, native, request, idle, active, 
   async function report(item = state) {
     stillCurrent();
     if (!item.joined || item.batch && item.batch !== batch) throw Error('手机的更新组已改变，请刷新。');
-    const latest = await request(androidReport(group, item));
+    const latest = await request(androidReport(group, item, typeof data.canForce === 'boolean'));
     stillCurrent();
     display(latest, item);
     if (latest.group !== group || latest.batch !== batch) throw Error('更新批次已改变，正在刷新。');
     last = Date.now();
+    return item.phase === 'waiting' && Number.isSafeInteger(latest.forceFor) && latest.forceFor > 0 && latest.forceFor <= 120000;
   }
   // Official APK bytes go straight to the native installer. Keep reporting
   // its progress even if a download takes longer than the online timeout.
   let progress;
-  const pulse = kind === 'official' && setInterval(() => {
-    if (!active() || progress) return;
-    progress = native('status', { group }).then(report).catch(() => {}).finally(() => { progress = null; });
-  }, 4000);
-  try { state = await native('sync', { group, batch, apk: android, kind, idle: idle(), retry }); }
-  finally { clearInterval(pulse); await progress; }
-  stillCurrent();
+  async function sync(allow) {
+    const pulse = kind === 'official' && setInterval(() => {
+      if (!active() || progress) return;
+      progress = native('status', { group }).then(report).catch(() => {}).finally(() => { progress = null; });
+    }, 4000);
+    try { state = await native('sync', { group, batch, apk: android, kind, idle: allow, retry }); }
+    finally { clearInterval(pulse); await progress; }
+    stillCurrent();
+  }
+  await sync(idle());
   const paused = () => ({ ...state, phase: 'waiting', detail: '手机空闲后继续接收' });
-  await report(state.phase === 'receiving' && !idle() ? paused() : state);
-  while (android && kind === 'local' && state.phase === 'receiving' && idle()) {
+  const forced = await report(state.phase === 'receiving' && !idle() ? paused() : state);
+  if (forced) {
+    await sync(true);
+    await report();
+  }
+  while (android && kind === 'local' && state.phase === 'receiving' && (forced || idle())) {
     stillCurrent();
     const offset = state.offset;
     const chunk = await request({ action: 'apk', group, batch, offset, id: android.id });
@@ -124,10 +136,10 @@ export async function synchronizeAndroid({ data, native, request, idle, active, 
     state = await native('write', { group, batch, offset, id: android.id, chunk: chunk.chunk });
     stillCurrent();
     if (state.offset <= offset || state.offset > android.size) throw Error('Android 接收进度无效。');
-    if (!idle() && state.phase === 'receiving') { await report(paused()); break; }
+    if (!forced && !idle() && state.phase === 'receiving') { await report(paused()); break; }
     if (Date.now() - last >= 1800 || state.phase !== 'receiving') await report();
   }
-  if (state.phase === 'confirm' && (install || !state.prompted) && idle()) {
+  if (state.phase === 'confirm' && (install || !state.prompted && (forced || idle()))) {
     stillCurrent();
     await native('prompt', { group, batch, manual: install });
   }
@@ -149,11 +161,16 @@ export function installUpdatePanel(api, { getMachineId, connected = () => false,
     clearTimeout(timer);
     if (visible || enrolled) timer = setTimeout(refresh, delay);
   };
+  const available = (action, view = data) => view?.state === 'ready' && view.ready && !view.pending &&
+    (action === 'force' ? !!view.batch && view.canForce === true : !view.busy);
   function buttons() {
-    const unavailable = data?.state !== 'ready' || !data.ready || data.busy || working;
+    const unavailable = !available('all') || working;
     el('all').disabled = unavailable || channel.value === 'source' && !data?.source;
     el('all').textContent = data?.pending ? '发起端正在处理…' : data?.busy ? '本批更新进行中' : '一键更新全部';
     el('retry').disabled = unavailable;
+    el('force').hidden = !data?.canForce && !data?.forcing && data?.pending !== 'force';
+    el('force').disabled = !available('force') || working;
+    el('force').textContent = (data?.forcing && !data?.canForce) || data?.pending === 'force' ? '已请求强制更新' : '强制更新';
     el('refresh').disabled = working;
     el('membership').disabled = el('install').disabled = working;
     el('hint').textContent = channel.value === 'official'
@@ -162,7 +179,7 @@ export function installUpdatePanel(api, { getMachineId, connected = () => false,
         : '请先在发起端的「多电脑更新」中选择并信任源码目录。';
   }
   function render(next, device = phone) {
-    if (dialog.open && (next.group !== data?.group || next.batch !== data?.batch || next.busy)) dialog.close();
+    if (dialog.open && (next.group !== data?.group || next.batch !== data?.batch || !available(confirmAction?.action, next))) dialog.close();
     if (next.group && data?.group !== next.group) channel.value = next.source ? 'source' : 'official';
     data = next;
     phone = device;
@@ -176,7 +193,7 @@ export function installUpdatePanel(api, { getMachineId, connected = () => false,
       return;
     }
     el('info').textContent = !data.ready ? '正在等待发起端的 MORAI 桌面版连接…'
-      : '由 ' + data.devices[0].name + ' 发起。设备空闲后更新，离线设备下次连接时补上。';
+      : '由 ' + data.devices[0].name + ' 发起。默认空闲后更新，离线设备下次连接时补上。';
     renderDevices(data);
     el('android').hidden = !native || !phone;
     if (native && phone) {
@@ -231,7 +248,6 @@ export function installUpdatePanel(api, { getMachineId, connected = () => false,
       if (state?.joined) {
         const [retry, install] = [retryPhone, installPhone];
         retryPhone = installPhone = false;
-        if (install && !idle()) message('请先结束正在进行的任务或保存草稿，再确认安装。', true);
         await synchronizeAndroid({ data: next, native, ...task, idle, display: render, retry, install });
       }
     } catch (error) { if (task.active()) failure(error); }
@@ -255,7 +271,7 @@ export function installUpdatePanel(api, { getMachineId, connected = () => false,
         enrolled = true;
         if (!task.active()) return;
         phone = state;
-        render(await task.request(androidReport(group, state)), state);
+        render(await task.request(androidReport(group, state, typeof data.canForce === 'boolean')), state);
       }
       if (action === 'leave') {
         const previous = phone.phone;
@@ -277,14 +293,18 @@ export function installUpdatePanel(api, { getMachineId, connected = () => false,
     }
   }
   function confirm(action) {
-    if (!data?.ready || data.busy || working || dialog.open) return;
+    if (!available(action) || working || dialog.open) return;
     const name = data.devices[0].name;
     confirmAction = { action, group: data.group, batch: data.batch, machine: getMachineId?.() };
-    el('confirm-title').textContent = action === 'retry' ? '重试未完成的设备？' : '由 ' + name + ' 发起更新？';
-    el('confirm-detail').textContent = action === 'retry' ? '重新下发上一批更新，已经生效的修复不会重复安装。'
+    el('confirm-title').textContent = action === 'force' ? '强制更新本批等待空闲的在线设备？'
+      : action === 'retry' ? '重试未完成的设备？' : '由 ' + name + ' 发起更新？';
+    el('confirm-detail').textContent = action === 'force'
+      ? '将跳过空闲检查，MORAI 可能立即重启。运行中的任务、终端和录音可能中断，请先保存内容。传输、备份和写入仍受保护，Android 安装仍需本机确认。'
+      : action === 'retry' ? '重新下发上一批更新，已经生效的修复不会重复安装。'
       : action === 'source' ? '将签名并分发已信任目录中的代码，包括未提交的修改。电脑在空闲时应用，Android 仅接收已准备好的安装包。'
         : '组内设备将分别检查官网正式版。系统安装提示需要在对应设备确认。';
-    el('include').hidden = !native || !phone || phone.enrolled || action === 'retry';
+    el('submit').textContent = action === 'force' ? '确认强制更新' : '确认更新';
+    el('include').hidden = !native || !phone || phone.enrolled || action === 'retry' || action === 'force';
     el('include-phone').checked = true;
     dialog.showModal();
   }
@@ -292,7 +312,7 @@ export function installUpdatePanel(api, { getMachineId, connected = () => false,
   el('submit').onclick = () => {
     const item = confirmAction;
     dialog.close();
-    if (!item || !data?.ready || data.busy || item.group !== data.group ||
+    if (!item || !available(item.action) || item.group !== data.group ||
         item.batch !== data.batch || item.machine !== getMachineId?.()) {
       message('当前电脑或批次已改变，请重新确认。', true);
       return;
@@ -301,6 +321,7 @@ export function installUpdatePanel(api, { getMachineId, connected = () => false,
   };
   el('all').onclick = () => confirm(channel.value);
   el('retry').onclick = () => confirm('retry');
+  el('force').onclick = () => confirm('force');
   channel.onchange = buttons;
   el('refresh').onclick = () => { statusAt = 0; void refresh(); };
   el('membership').onclick = () => void execute(phone?.joined ? 'leave' : 'join');

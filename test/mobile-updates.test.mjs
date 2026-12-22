@@ -29,9 +29,13 @@ function fixture(t) {
   const launcher = createMobileLauncher({
     now, updates: { status: () => ({ ...view }), mobileGroup: () => group },
     exchange: message => service.desktop(message),
-    run: async (action, guard) => {
+    run: async (action, guard, batch) => {
       guard();
       calls.push(action);
+      if (action === 'force') {
+        assert.equal(batch, self.batch);
+        return;
+      }
       const offer = makeOffer({ bytes: action === 'source' ? Buffer.from('test') : null, title: '手机更新' });
       writeRecord(offerFile, offer);
       self.batch = offer.batch;
@@ -91,6 +95,38 @@ test('手机发起使用桌面授权目录，防重复、过期和越权，公�
   await launcher.tick();
   assert.equal(calls.length, 3);
   assert.match(status().error, /未及时/);
+});
+
+test('手机可对正在等待的批次请求强制更新，命令不可重复、越批次或在设备状态改变后执行', async t => {
+  const { service, group, launcher, status, view, calls } = fixture(t);
+  await launcher.tick();
+  service.publisher({ action: 'official', group, batch: '' });
+  await launcher.tick();
+  view.active = true;
+  view.self.phase = 'waiting';
+  await launcher.tick();
+  const command = { action: 'force', group, batch: status().batch };
+  assert.throws(() => service.publisher(command), /没有可强制更新/);
+  view.canForce = true;
+  await launcher.tick();
+  assert.equal(status().busy, true);
+  assert.equal(status().canForce, true);
+  assert.throws(() => service.publisher({ ...command, action: 'retry' }), /仍在/);
+  assert.throws(() => service.publisher({ ...command, batch: randomUUID() }), /批次/);
+  assert.equal(service.publisher(command).pending, 'force');
+  assert.throws(() => service.publisher(command), /仍在/);
+  await launcher.tick();
+  await launcher.tick();
+  assert.equal(status().batch, command.batch);
+  assert.equal(status().error, '');
+  assert.equal(status().pending, '');
+  assert.deepEqual(calls, ['official', 'force']);
+  service.publisher(command);
+  view.canForce = false;
+  await launcher.tick();
+  await launcher.tick();
+  assert.match(status().error, /未能强制更新/);
+  assert.deepEqual(calls, ['official', 'force']);
 });
 
 test('手机确认后、启动器取走命令前改了目录，必须重新确认', async t => {
@@ -170,6 +206,35 @@ test('Android 保持单条成员记录，断网不丢失，待确认不能计为
   assert.equal(deviceStatus({ ...row, online: false }, randomUUID()).title, '离线待补');
   service.publisher({ action: 'leave', phone, group });
   assert.deepEqual(readRecord(members).map(r => r.deviceId), [computer]);
+});
+
+test('仅目标 Android 跳过空闲，仍弹出本机安装确认，旧版手机保留普通同步', async t => {
+  const { dir, service, offerFile, members, now, status } = fixture(t);
+  const offer = makeOffer({});
+  writeRecord(offerFile, offer);
+  const state = { joined: true, batch: offer.batch, phone: randomUUID(), name: '手机', version: '0.1.34' };
+  const calls = [];
+  const task = { data: status(), request: body => service.request(body),
+    idle: () => false, active: () => true, display() {},
+    native: async (action, input) => {
+      calls.push([action, input.idle]);
+      return { ...state, phase: input.idle ? 'confirm' : 'waiting' };
+    }
+  };
+  await synchronizeAndroid(task);
+  assert.deepEqual(calls.splice(0), [['sync', false]]);
+  const [phone] = readRecord(members);
+  assert.equal(phone.supportsForce, true);
+  writeRecord(join(dir, 'force.json'), { batch: offer.batch, devices: [phone.deviceId], until: now() + 120000 });
+  await synchronizeAndroid(task);
+  assert.deepEqual(calls.splice(0), [['sync', false], ['sync', true], ['prompt', undefined]]);
+  state.phone = randomUUID();
+  await synchronizeAndroid(task);
+  assert.deepEqual(calls.splice(0), [['sync', false]]);
+  delete task.data.canForce;
+  await synchronizeAndroid(task);
+  assert.equal(readRecord(members).at(-1).supportsForce, false);
+  assert.match(deviceStatus(status().devices.at(-1), offer.batch).detail, /先升级/);
 });
 
 test('APK 仅从发起端指定产物目录按当前批次读取，手机断点继续且切组后不写入', async t => {

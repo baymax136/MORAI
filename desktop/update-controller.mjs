@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
-import { createPeerTransport, chunkSize, digestOf, groupCode, makeOffer, parseGroup, publicReport,
+import { createPeerTransport, chunkSize, digestOf, forceWindow, groupCode, makeOffer, parseGroup, publicReport, readForce,
   relayProfile, validOffer } from './update-channel.mjs';
 import { atomicWrite, bundleFile, readRecord, writeRecord } from './update-storage.mjs';
 import { loadPublisher } from './update-publisher.mjs';
@@ -10,6 +10,7 @@ import { mobileGroup } from './update-mobile.mjs';
 import { newer } from './updates.mjs';
 
 const safeError = error => String(error?.message || '更新未完成。').slice(0, 200);
+const forceTarget = (row, batch) => row.online && row.supportsForce && row.batch === batch && row.phase === 'waiting';
 const labels = { style: '热更新样式', page: '热更新页面', service: '重启 MORAI 后台服务',
   desktop: '重启 MORAI 桌面版', same: '确认本机版本', official: '安装正式版并重启 MORAI' };
 
@@ -19,6 +20,8 @@ export function createDesktopUpdates({
 }) {
   const policyFile = join(dir, 'group.json'), jobFile = join(dir, 'job.json');
   const offerFile = join(dir, 'offer.json'), membersFile = join(dir, 'members.json');
+  const forceFile = join(dir, 'force.json');
+  let forceUntil = 0;
   let group = readRecord(policyFile), job = readRecord(jobFile);
   const started = now();
   let connection = '', nextPoll = 0, attemptAt = 0, idleSince, nextCheck = 0, failures = 0;
@@ -45,7 +48,7 @@ export function createDesktopUpdates({
   }
   function report() {
     const { active } = slots.snapshot();
-    return publicReport({ name, platform, version, current: active?.title,
+    return publicReport({ name, platform, version, current: active?.title, supportsForce: true,
       phase: job?.phase || 'idle', progress: job?.progress, batch: job?.offer?.batch, detail: job?.detail });
   }
   async function progressWhile(task) {
@@ -62,12 +65,20 @@ export function createDesktopUpdates({
     try { return await task(); } finally { clearInterval(pulse); }
   }
   function status() {
-    const members = publisher() ? readRecord(membersFile, []) : [];
+    const time = now();
+    const batch = job?.offer.batch;
+    const forced = publisher() && readForce(dir, batch, time);
+    const members = publisher() ? readRecord(membersFile, []).map(item => ({ ...item, online: time - item.seen < 70000,
+      forced: !!forced?.devices.includes(item.deviceId) })) : [];
+    const waiting = members.filter(m => forceTarget(m, batch));
+    const local = job?.phase === 'waiting';
+    const canForce = !!batch && job.phase !== 'installing' &&
+      ((local && time >= forceUntil) || waiting.some(m => !m.forced));
     return {
       role: group?.role || 'off', trusted: group?.trusted || '', connection, self: report(),
       source: publisher() ? group.source || '' : '', mobile: publisher() && group.mobile === true,
       android: publisher() ? androidInfo(job?.offer?.android) : null,
-      members: members.map(item => ({ ...item, online: now() - item.seen < 70000 })),
+      members, canForce, forcing: (local && time < forceUntil) || waiting.some(m => m.forced),
       offer: job?.offer?.title, active: job && ['checking', 'receiving', 'waiting', 'installing'].includes(job.phase)
     };
   }
@@ -77,7 +88,7 @@ export function createDesktopUpdates({
     group = job = null;
     connection = '';
     writeRecord(policyFile, null);
-    for (const path of [jobFile, membersFile, offerFile]) rmSync(path, { force: true });
+    for (const path of [jobFile, membersFile, offerFile, forceFile]) rmSync(path, { force: true });
     collect();
   }
   function enable(code) {
@@ -114,10 +125,28 @@ export function createDesktopUpdates({
     group = next;
   }
   function enqueue(offer) {
+    forceUntil = 0;
     job = { offer, phase: 'checking', detail: '正在检查更新', progress: 0 };
     save();
     nextPoll = attemptAt = nextCheck = failures = 0;
     idleSince = undefined;
+  }
+  function force(batch) {
+    const view = status();
+    if (closed || !group || !batch || batch !== view.self.batch || !view.canForce) {
+      throw Error('更新批次已改变或没有正在等待空闲的设备，请刷新。');
+    }
+    const until = now() + forceWindow;
+    if (publisher()) {
+      invitation();
+      if (readOffer()?.batch !== batch) throw Error('更新批次已改变，请刷新。');
+      const devices = view.members.filter(m => forceTarget(m, batch)).map(m => m.deviceId);
+      writeRecord(forceFile, { batch, devices, until });
+    }
+    if (job.phase === 'waiting') {
+      forceUntil = until;
+      nextCheck = 0;
+    }
   }
   function publish(bytes, android) {
     ready();
@@ -155,7 +184,14 @@ export function createDesktopUpdates({
         invitation();
         offer = readOffer();
       } else {
-        ({ offer } = await transport.send(group, { report: report() }));
+        const sent = now();
+        const reply = await transport.send(group, { report: report() });
+        offer = reply.offer;
+        if (job?.phase === 'waiting' && validOffer(offer) && offer.batch === job.offer.batch &&
+            Number.isSafeInteger(reply.forceFor) && reply.forceFor > 0 && reply.forceFor <= forceWindow) {
+          forceUntil = Math.max(forceUntil, sent + reply.forceFor);
+          nextCheck = 0;
+        }
       }
       connection = '';
       if (validOffer(offer) && offer.batch !== job?.offer.batch && offer.time > (job?.offer.time || 0) &&
@@ -225,14 +261,15 @@ export function createDesktopUpdates({
     if (kind !== 'same' && kind !== 'style') {
       if (now() < nextCheck) return;
       nextCheck = now() + 5000;
-      const reserve = disruptive && idleSince !== undefined && now() - idleSince >= grace;
+      const forced = now() < forceUntil;
+      const reserve = disruptive && (forced || idleSince !== undefined && now() - idleSince >= grace);
       let reason;
-      try { reason = await busy(reserve); }
+      try { reason = await busy(reserve, forced); }
       catch { reason = '暂时无法确认后台是否空闲'; }
       if (closed) return;
       if (reason) {
         idleSince = undefined;
-        return setPhase('waiting', reason + '，稍后自动更新', 100);
+        return setPhase('waiting', reason + (forced ? '，暂不能强制更新' : '，稍后自动更新'), 100);
       }
       idleSince ??= now();
       if (disruptive && !reserve) return setPhase('waiting', '确认空闲后将' + labels[kind], 100);
@@ -308,6 +345,6 @@ export function createDesktopUpdates({
     void tick();
   }
   function close() { closed = true; clearInterval(timer); transport.close(); }
-  return { status, enable, forget, invitation, setSource, setMobile, publish, retry, tick, start, close,
+  return { status, enable, forget, invitation, setSource, setMobile, publish, retry, force, tick, start, close,
     mobileGroup: () => publisher() && group.mobile === true ? mobileGroup(group) : '' };
 }

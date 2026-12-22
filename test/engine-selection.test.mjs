@@ -114,14 +114,16 @@ test('桌面更新组分别展示本机、忙碌和离线电脑，重试完成�
   await page.evaluate(() => {
     const self = { name: '工作电脑', platform: 'Windows', batch: 'one', phase: 'done', version: '1.0.1' };
     const members = [
-      { ...self, name: '笔记本', online: true, phase: 'waiting', detail: '工作区正在转移' },
+      { ...self, name: '笔记本', online: true, phase: 'waiting', supportsForce: true, detail: '工作区正在转移' },
       { ...self, name: '<Mac>', platform: 'Mac', online: false, batch: 'old', seen: Date.now() }
     ];
     window.calls = [];
-    window.morai.groupUpdates = async action => {
+    window.morai.groupUpdates = async (action, value) => {
       window.calls.push(action);
+      if (action === 'force') window.forcedBatch = value;
       if (action === 'retry') for (const row of members) Object.assign(row, { phase: 'done', online: true, batch: 'one' });
-      return { role: 'publisher', trusted: '1'.repeat(64), source: 'a'.repeat(200), self, members, offer: '样式修复' };
+      return { role: 'publisher', trusted: '1'.repeat(64), source: 'a'.repeat(200), self, members, offer: '样式修复',
+        canForce: members.some(row => row.phase === 'waiting') };
     };
   });
   await page.click('#group-open');
@@ -135,9 +137,12 @@ test('桌面更新组分别展示本机、忙碌和离线电脑，重试完成�
     const el = document.querySelector(s);
     return el.scrollWidth <= el.clientWidth;
   })));
+  await page.click('#group-force');
+  assert.equal(await page.evaluate(() => window.forcedBatch), 'one');
   await page.click('#group-retry');
   assert.match(await page.textContent('#group-batch'), /3\/3/);
   assert.equal(await page.isHidden('#group-retry'), true);
+  assert.equal(await page.isHidden('#group-force'), true);
   for (const value of ['source', 'official', 'local']) {
     await page.selectOption('#group-channel', value);
     await page.click('#group-update');

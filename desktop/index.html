@@ -309,6 +309,7 @@
           <div id="group-overview" hidden>
             <div class="group-heading">
               <strong id="group-batch"></strong>
+              <button id="group-force" type="button" class="ghost-btn" hidden>强制更新</button>
               <button id="group-retry" type="button" class="ghost-btn">立即同步</button>
             </div>
             <div id="group-machines"></div>
@@ -319,7 +320,7 @@
           </div>
           <p class="group-note" id="group-connection" role="status"></p>
           <p class="group-note" id="group-result" role="status"></p>
-          <p class="muted group-foot">优先热更新本机服务提供的页面。后台或桌面变更会在空闲时重启 MORAI，不关闭 Codex、Kimi 等应用。官网页面单独发布。</p>
+          <p class="muted group-foot">优先热更新本机服务提供的页面。后台或桌面变更默认在空闲时重启 MORAI。强制更新可能中断任务，请先保存内容。官网页面单独发布。</p>
         </section>
 
         <section class="settings-pane" data-settings-pane="voice" hidden>

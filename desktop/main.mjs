@@ -415,11 +415,12 @@ function setupUpdates() {
         try { slots.dispose(previous); } catch { /* Retry at exit. */ }
       }
     },
-    async busy(reserve) {
+    async busy(reserve, forced) {
       if (!desktopHealthy() || state.updating) return '正在等待桌面服务就绪';
-      if (state.voiceInput?.activity && state.voiceInput.activity !== 'idle') return '语音输入正在使用';
-      if (powerMonitor.getSystemIdleTime() < 30) return '电脑仍在使用';
-      const result = await configuration.desktopUpdate(reserve ? 'reserve' : 'ready');
+      if (!forced && state.voiceInput?.activity && state.voiceInput.activity !== 'idle') return '语音输入正在使用';
+      if (!forced && powerMonitor.getSystemIdleTime() < 30) return '电脑仍在使用';
+      const action = reserve ? 'reserve' : 'ready';
+      const result = await configuration.desktopUpdate(forced ? 'force-' + action : action);
       if (typeof result.busy !== 'string') throw Error('旧版服务不支持空闲检测。');
       return result.busy;
     }
@@ -428,7 +429,7 @@ function setupUpdates() {
   const mobile = createMobileLauncher({
     updates,
     exchange: message => configuration.desktopUpdate('mobile', message),
-    run: (action, guard) => updateAction(action, undefined, guard),
+    run: (action, guard, batch) => updateAction(action, batch, guard),
     onError: error => appendLog('手机发起更新失败：' + error.message)
   });
   mobileTimer = setInterval(() => {
@@ -454,8 +455,8 @@ async function performUpdate(action, value, guard) {
     if (await confirm('将本机设为更新发起端？', '加入的同账号电脑会接收你发起的官网正式版和本机签名的修复包，并在空闲时自动安装。邀请只发给自己的电脑。', '创建更新组')) updates.enable();
   } else if (action === 'join') {
     const { trusted } = parseGroup(value);
-    if (await confirm('信任此发起端并允许空闲时自动更新？',
-      '请与发起电脑核对完整指纹。发布者可在这台电脑上安装并运行代码。更新时 MORAI 可能重启。\n\n' + trusted,
+    if (await confirm('信任此发起端并允许更新？',
+      '请与发起电脑核对完整指纹。发布者可在这台电脑上安装并运行代码。默认空闲时更新，发起端也能强制更新并立即重启 MORAI。\n\n' + trusted,
       '核对无误，加入')) updates.enable(value);
   } else if (action === 'copy') {
     clipboard.writeText(updates.invitation());
@@ -464,9 +465,16 @@ async function performUpdate(action, value, guard) {
   } else if (action === 'mobile') {
     const enabled = updates.status().mobile;
     if (enabled || await confirm('允许已授权的手机发起整组更新？',
-      '同账号的公网管理端和已解锁配置中心的直连设备可以通过组内电脑请求更新。源码修复会签名并运行选定目录中未提交的代码。手机不能改目录或上传程序。', '允许手机更新')) {
+      '同账号的公网管理端和已解锁配置中心的直连设备可以请求更新，包括跳过空闲检查的强制更新。源码修复会签名并运行选定目录中未提交的代码。手机不能改目录或上传程序。', '允许手机更新')) {
       updates.setMobile(!enabled);
     }
+  } else if (action === 'force') {
+    const view = updates.status();
+    if (!view.canForce || !value || view.self.batch !== value) throw Error('等待中的设备或批次已改变，请刷新。');
+    if (guard) guard();
+    else if (!await confirm(view.role === 'publisher' ? '强制更新本批等待空闲的在线设备？' : '强制更新本机？',
+      '将跳过空闲检查，MORAI 可能立即重启。运行中的任务、终端和录音可能中断，请先保存内容。传输、备份和写入仍受保护，安装提示仍须在本机确认。', '强制更新')) return updates.status();
+    updates.force(value);
   } else if (action === 'official') {
     guard?.();
     updates.publish();

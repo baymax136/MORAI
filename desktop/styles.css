@@ -1055,6 +1055,8 @@ html.is-maximized .settings-dialog::backdrop {
   gap: 10px;
 }
 .group-heading { justify-content: space-between; overflow-wrap: anywhere; }
+#group-batch { flex: 1; min-width: 0; }
+#group-force { color: var(--danger, #cf563a); }
 .group-actions button, .group-heading button { flex-shrink: 0; }
 .group-actions select { min-width: 140px; flex: 1; width: auto; }
 .group-actions input { min-width: 0; }

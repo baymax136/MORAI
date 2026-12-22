@@ -141,7 +141,12 @@ async function groupFixture(t) {
     };
     const client = createDesktopUpdates({
       dataDir, dir: dataDir, slots: runtime, version: pkg.version, name, platform: name, now: () => now, transport,
-      busy: async () => state.busy || '', healthy: () => true,
+      busy: async (reserve, forced) => {
+        if (!forced) return state.busy || '';
+        state.forced = (state.forced || 0) + 1;
+        state.reserved = reserve;
+        return state.protected || '';
+      }, healthy: () => true,
       installer: { async prepare(progress) { progress(80); return { version: '0.1.32' }; },
         async install() { state.installs++; }, async finish() { state.finished = true; } },
       async changePage() { state.changed++; },
@@ -231,6 +236,106 @@ test('正在工作不打断，确认空闲再次复核，服务启动失败可�
   await client.tick();
   assert.equal(client.status().self.phase, 'done');
   assert.equal(client.state.restarted, 2);
+});
+
+test('强制更新只通知同批在线等待的设备，跳过空闲复查，离线成员可以单独强制本机', async t => {
+  const { hub, peer, source, pack, advance } = await groupFixture(t);
+  const pc = await peer('Windows'), mac = await peer('Mac');
+  disk(source, 'server.mjs', 'new service');
+  hub.publish(pack());
+  const machines = [hub, pc, mac];
+  for (const device of machines) device.state.busy = '电脑仍在使用';
+  await Promise.all(machines.map(device => device.tick()));
+  await Promise.all(machines.map(device => device.tick()));
+  assert.ok(hub.status().members.every(row => row.phase === 'waiting'));
+  const batch = hub.status().self.batch;
+  const offsets = [...pc.state.offsets];
+  advance(71000);
+  await pc.tick();
+  assert.throws(() => hub.force(randomUUID()), /批次/);
+  hub.force(batch);
+  assert.equal(hub.status().forcing, true);
+  assert.throws(() => hub.force(batch), /等待/);
+  await hub.tick();
+  advance();
+  await Promise.all([pc.tick(), mac.tick()]);
+  assert.deepEqual(machines.map(device => device.state.restarted), [1, 1, 0]);
+  assert.equal(hub.state.reserved, true);
+  assert.equal(pc.state.reserved, true);
+  assert.deepEqual(pc.state.offsets, offsets);
+  assert.equal(mac.status().self.phase, 'waiting');
+  assert.equal(mac.status().canForce, true);
+  mac.force(batch);
+  await mac.tick();
+  assert.equal(mac.state.restarted, 1);
+  await Promise.all([pc.tick(), mac.tick()]);
+  assert.equal(hub.status().canForce, false);
+  assert.equal(hub.status().forcing, false);
+  assert.ok(hub.status().members.every(row => row.batch === batch && row.phase === 'done'));
+});
+
+test('发起端已完成仍可强制等待的成员，保护传输和备份，超时或换批次恢复空闲检查', async t => {
+  const { hub, peer, source, pack, advance } = await groupFixture(t);
+  const pc = await peer('Windows');
+  disk(source, 'server.mjs', 'new service');
+  hub.publish(pack());
+  pc.state.busy = '会话运行中';
+  await hub.tick();
+  await pc.tick();
+  advance();
+  await hub.tick();
+  await pc.tick();
+  assert.equal(hub.status().self.phase, 'done');
+  const batch = hub.status().self.batch;
+  hub.force(batch);
+  pc.state.protected = '工作区正在转移';
+  advance();
+  await pc.tick();
+  assert.match(pc.status().self.detail, /工作区正在转移，暂不能强制更新/);
+  assert.equal(pc.state.restarted, 0);
+  pc.state.protected = '';
+  advance(120001);
+  await pc.tick();
+  assert.match(pc.status().self.detail, /会话运行中/);
+  assert.equal(pc.state.restarted, 0);
+  hub.force(batch);
+  hub.retry();
+  advance();
+  await pc.tick();
+  assert.notEqual(pc.status().self.batch, batch);
+  assert.equal(pc.state.restarted, 0);
+  pc.state.protected = '配置正在备份';
+  pc.force(pc.status().self.batch);
+  await pc.tick();
+  assert.match(pc.status().self.detail, /配置正在备份/);
+  pc.state.protected = '';
+  advance(5000);
+  await pc.tick();
+  assert.equal(pc.state.restarted, 1);
+});
+
+test('强制更新仍校验修复包，正式版仍需新版启动后才算完成', async t => {
+  const { hub, source, pack, root } = await groupFixture(t);
+  hub.state.busy = '正在使用';
+  disk(source, 'server.mjs', 'new service');
+  hub.publish(pack());
+  await hub.tick();
+  const dir = join(root, 'publisher');
+  const { id, batch } = readRecord(join(dir, 'offer.json'));
+  writeFileSync(bundleFile(dir, id), 'changed');
+  hub.force(batch);
+  await hub.tick();
+  assert.equal(hub.status().self.phase, 'error');
+  assert.match(hub.status().self.detail, /更新包已改变/);
+  assert.equal(hub.state.restarted, 0);
+  hub.publish();
+  await hub.tick();
+  assert.equal(hub.state.installs, 0);
+  hub.force(hub.status().self.batch);
+  await hub.tick();
+  assert.equal(hub.state.installs, 1);
+  assert.equal(hub.status().self.phase, 'installing');
+  assert.equal(hub.status().canForce, false);
 });
 
 test('组内正式版必须等新版本启动才能报告成功，用户取消安装不会误报', async t => {

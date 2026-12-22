@@ -616,8 +616,9 @@
 .updates-controls { margin-top: 14px; }
 .updates-controls label { font-weight: 600; }
 #updates-channel { margin-top: 7px; }
-#updates-all, #updates-retry { width: 100%; min-height: 44px; }
-#updates-retry { margin-top: 9px; }
+#updates-all, #updates-retry, #updates-force { width: 100%; min-height: 44px; }
+#updates-retry, #updates-force { margin-top: 9px; }
+#updates-force { color: var(--danger); }
 #updates-confirm {
   width: min(390px, calc(100% - 32px)); padding: 21px; border: 1px solid var(--line); border-radius: 16px;
   color: var(--ink); background: var(--page); box-shadow: var(--shadow);

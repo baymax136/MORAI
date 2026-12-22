@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { androidChunk, androidInfo } from './update-android.mjs';
-import { createPeerTransport, digestOf, publicReport, validOffer } from './update-channel.mjs';
+import { createPeerTransport, digestOf, forceRemaining, publicReport, validOffer } from './update-channel.mjs';
 import { readRecord, writeRecord } from './update-storage.mjs';
 
 export const mobileRoute = '/api/configuration/desktop-updates/mobile';
-const channels = ['source', 'official', 'retry'];
+const channels = ['source', 'official', 'retry', 'force'];
 const phases = ['idle', 'checking', 'receiving', 'waiting', 'installing', 'confirm', 'done', 'error', 'skipped'];
 const exact = (obj, keys) => obj && typeof obj === 'object' && !Array.isArray(obj) &&
   Object.keys(obj).every(k => keys.includes(k));
@@ -23,7 +23,7 @@ function reportAndroid(path, request, group, batch, now) {
   const members = readRecord(path, []).filter(item => item.deviceId !== deviceId);
   if (request.action !== 'leave') {
     const report = request.report;
-    if (!exact(report, ['name', 'version', 'phase', 'detail', 'progress', 'batch']) ||
+    if (!exact(report, ['name', 'version', 'phase', 'detail', 'progress', 'batch', 'supportsForce']) ||
         !phases.includes(report.phase) || !/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(report.version) ||
         (report.batch && report.batch !== batch) || members.filter(item => item.android).length >= 10) {
       throw Error('Android 状态已过期或无效，请刷新。');
@@ -32,6 +32,7 @@ function reportAndroid(path, request, group, batch, now) {
     members.push({ ...row, android: true, deviceId, seen: now });
   }
   writeRecord(path, members);
+  return deviceId;
 }
 
 function visible(item, online, publisher = false) {
@@ -64,13 +65,15 @@ export function createMobileUpdates({ dir, dataDir, now = Date.now, transport = 
     }
     const { group, result } = input;
     expire(group);
-    heartbeat = { group, at: now(), self: publicReport(input.self), active: input.active === true };
+    heartbeat = { group, at: now(), self: publicReport(input.self), active: input.active === true,
+      canForce: input.canForce === true, forcing: input.forcing === true };
     if (pending?.action === 'source' && !pending.taken && pending.source !== config.source) {
       pending = null;
       error = { group, at: now(), text: '发起端已切换源码目录，请重新确认。' };
     }
     if (pending && result?.id === pending.id) {
-      if (!result.ok) error = { group, at: now(), text: '发起端未能发布，请检查桌面版的更新设置和源码目录。' };
+      if (!result.ok) error = { group, at: now(), text: pending.action === 'force'
+        ? '未能强制更新，请刷新并检查当前批次和设备状态。' : '发起端未能发布，请检查桌面版的更新设置和源码目录。' };
       pending = null;
     }
     if (!pending || pending.taken) return {};
@@ -92,16 +95,23 @@ export function createMobileUpdates({ dir, dataDir, now = Date.now, transport = 
     const current = validOffer(offer) ? offer : null;
     const batch = current?.batch || '';
     const online = heartbeat?.group === group && now() - heartbeat.at < 15000;
+    const forceReady = !!batch && online && heartbeat.canForce && heartbeat.self.batch === batch;
+    let forceFor = 0;
     if (action === 'apk' && exact(request, ['action', 'group', 'batch', 'id', 'offset'])) {
       return androidChunk(config.source, current, request);
     }
     if (action === 'report' || action === 'leave') {
       if (!exact(request, ['action', 'group', 'phone', 'report'])) throw Error('Android 请求格式无效。');
-      reportAndroid(membersPath, request, group, batch, now());
+      const id = reportAndroid(membersPath, request, group, batch, now());
+      if (action === 'report' && request.report.supportsForce === true &&
+          request.report.batch === batch && request.report.phase === 'waiting') {
+        forceFor = forceRemaining(dir, batch, id, now());
+      }
     } else if (channels.includes(action)) {
       if (!exact(request, ['action', 'group', 'batch']) || request.batch !== batch) throw Error('更新批次已改变，请刷新。');
       if (!online) throw Error('请打开更新发起端的 MORAI 桌面版。');
-      if (pending || heartbeat.active || heartbeat.self.batch !== batch) throw Error('上一次更新仍在处理，请稍后再试。');
+      if (pending || (heartbeat.active && action !== 'force') || heartbeat.self.batch !== batch) throw Error('上一次更新仍在处理，请稍后再试。');
+      if (action === 'force' && !forceReady) throw Error('没有可强制更新的设备，请刷新。');
       if (action === 'source' && !config.source) throw Error('请先在发起端选择并信任源码目录。');
       if (action === 'retry' && !current) throw Error('还没有可以重试的批次。');
       error = null;
@@ -114,6 +124,7 @@ export function createMobileUpdates({ dir, dataDir, now = Date.now, transport = 
       state: 'ready', group, batch, kind: current?.kind || '', title: current?.title || '',
       android: current?.kind === 'local' ? androidInfo(current.android) : null,
       ready: !!online, source: Boolean(config.source), pending: pending?.action || '',
+      canForce: !!forceReady && !pending, forcing: !!online && heartbeat.forcing, ...(forceFor ? { forceFor } : {}),
       busy: Boolean(pending || online && (heartbeat.active || heartbeat.self.batch !== batch)),
       error: error?.group === group && now() - error.at < 60000 ? error.text : '',
       devices: [visible(self, !!online, true), ...members.map(item => visible(item, now() - item.seen < 70000))]
@@ -142,12 +153,14 @@ export function createMobileLauncher({ updates, exchange, run, now = Date.now, o
       const view = updates.status();
       if (view.role !== 'publisher' || !view.mobile) { result = undefined; return; }
       const group = updates.mobileGroup();
-      const { command } = await exchange({ group, self: view.self, active: !!view.active, result });
+      const { command } = await exchange({ group, self: view.self, active: !!view.active,
+        canForce: view.canForce, forcing: view.forcing, result });
       result = undefined;
       if (!command) return;
       const guard = () => {
         const next = updates.status();
-        if (!next.mobile || next.active || command.group !== group || updates.mobileGroup() !== group ||
+        const blocked = command.action === 'force' ? !next.canForce || !command.batch : next.active;
+        if (!next.mobile || blocked || command.group !== group || updates.mobileGroup() !== group ||
             command.batch !== next.self.batch || next.source !== view.source ||
             !Number.isFinite(command.until) || command.until <= now() || !channels.includes(command.action) ||
             command.action === 'source' && !view.source) throw Error('更新组、源码目录或当前批次已改变。');
@@ -155,7 +168,7 @@ export function createMobileLauncher({ updates, exchange, run, now = Date.now, o
       result = { id: command.id, ok: false };
       try {
         guard();
-        await run(command.action, guard);
+        await run(command.action, guard, command.batch);
         result.ok = true;
       } catch (failure) { onError(failure); }
     } finally { running = false; }

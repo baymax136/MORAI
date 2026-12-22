@@ -2665,21 +2665,29 @@ async function handleConfigurationBackup(request, response, endpoint, hasAccess,
   } finally { backupInProgress = false; }
 }
 
-async function desktopReadiness(reserve) {
+async function desktopReadiness(reserve, forced = false) {
   function reason(activities) {
+    // Forced restarts may interrupt interactive work, but must not discard
+    // queued messages or leave a write, backup or transfer half committed.
+    const critical = blockingWork({ copying: workspaceCopy.busy(), backup: backupInProgress });
+    if (critical) return critical;
+    if (pendingWrites || sendingThreads.size || drainingDeferredCodex.size || [...tracks.values()].some(track => track.writing)) {
+      return '正在写入数据或发送消息';
+    }
+    if ([...deferredCodexSends.values()].some(queue => queue.length)) return '有排队消息，请先发送或取消';
+    if (forced) return '';
     return blockingWork({
-      copying: workspaceCopy.busy(), backup: backupInProgress,
       terminal: terminalWsServer.clients.size > 0, recording: speechWsServer.clients.size > 0,
-      sending: pendingWrites || sendingThreads.size || [...deferredCodexSends.values()].some(queue => queue.length) ||
-        [...tracks.values()].some(track => track.writing || isCodexTrackActive(track)),
-      activities
+      sending: [...tracks.values()].some(isCodexTrackActive), activities
     });
   }
   const busy = reason();
   if (busy) return { busy };
-  const { agents } = await conversationActivity(true);
-  const after = reason(agents);
-  if (after) return { busy: after };
+  if (!forced) {
+    const { agents } = await conversationActivity(true);
+    const after = reason(agents);
+    if (after) return { busy: after };
+  }
   if (reserve) drainingUntil = Date.now() + 8000;
   return { busy: '' };
 }
@@ -2726,6 +2734,7 @@ async function configure(request, response, endpoint, pathname, searchParams) {
     const { action, batch } = await readJson(request, 4096);
     if (action === 'mobile') return json(response, 200, mobileUpdates.desktop(batch));
     if (action === 'ready' || action === 'reserve') return json(response, 200, await desktopReadiness(action === 'reserve'));
+    if (action === 'force-ready' || action === 'force-reserve') return json(response, 200, await desktopReadiness(action === 'force-reserve', true));
     if (action === 'apply') {
       const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
       return json(response, 200, liveAssets.apply(updateDir, batch, pkg));

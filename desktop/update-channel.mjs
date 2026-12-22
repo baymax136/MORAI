@@ -10,6 +10,7 @@ import { bundleFile, readRecord, writeRecord } from './update-storage.mjs';
 
 export const syncRoute = '/api/configuration/desktop-updates/sync';
 export const chunkSize = 384 * 1024;
+export const forceWindow = 120000;
 export const digestOf = bytes => createHash('sha256').update(bytes).digest('hex');
 const clean = (value, max = 100) => typeof value === 'string' ? value.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slice(0, max) : '';
 const digest = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
@@ -49,8 +50,23 @@ export function publicReport(status) {
     platform: clean(status?.platform, 48), version: clean(status?.version, 30),
     current: clean(status?.current), phase: clean(status?.phase, 20), detail: clean(status?.detail, 200),
     batch: uid(status?.batch) ? status.batch : '',
+    supportsForce: status?.supportsForce === true,
     progress: Number.isFinite(status?.progress) ? Math.max(0, Math.min(100, Math.round(status.progress))) : 0
   };
+}
+
+// Never put a force flag on the durable offer. Only the selected waiting
+// devices can pick it up, and an offline device will resume normally later.
+export function readForce(dir, batch, now) {
+  const request = readRecord(join(dir, 'force.json'));
+  if (!batch || request?.batch !== batch || !Array.isArray(request.devices) ||
+      !Number.isSafeInteger(request.until) || request.until <= now || request.until - now > forceWindow) return null;
+  return request;
+}
+
+export function forceRemaining(dir, batch, deviceId, now) {
+  const request = readForce(dir, batch, now);
+  return request?.devices.includes(deviceId) ? request.until - now : 0;
 }
 
 // This endpoint can only read the current offer, fetch bounded blocks of
@@ -85,9 +101,12 @@ export function serveUpdatePeer(dir, deviceId, body, now = Date.now(), forwardMo
   const all = readRecord(path, []);
   const members = all.filter(item => item.android === true)
     .concat(all.filter(item => !item.android && item.deviceId !== deviceId).slice(-39));
-  members.push({ ...publicReport(body.report), deviceId, seen: now });
+  const row = publicReport(body.report);
+  members.push({ ...row, deviceId, seen: now });
   writeRecord(path, members);
-  return { offer: validOffer(offer) ? offer : null };
+  const forceFor = row.supportsForce && row.phase === 'waiting' && row.batch === offer?.batch
+    ? forceRemaining(dir, row.batch, deviceId, now) : 0;
+  return { offer: validOffer(offer) ? offer : null, ...(forceFor ? { forceFor } : {}) };
 }
 
 export function relayProfile(dataDir) {
