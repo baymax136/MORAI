@@ -10,12 +10,14 @@ from dataclasses import dataclass
 import http.client
 import json
 import re
+import ssl
 import threading
 import time
 from urllib.parse import urlencode
 from unicodedata import normalize
 
 import chipnames
+import modelcodes
 
 # No redirects, account cookies, system proxy credentials or configurable
 # URLs. Only the fixed endpoint adapters below ever see a query string.
@@ -23,6 +25,8 @@ PROVIDERS = ('baidu', 'bing')
 LIMIT = 24 * 1024
 MAX_TERMS = 2
 BUDGET = .44
+_context = None
+_context_lock = threading.Lock()
 PRIVATE = re.compile(
     r'机密|保密|隐私|私密|私有|敏感|不公开|内部|私下|(?:不|别|禁止|无需|勿).{0,5}(?:搜|查|上网|联网|上传|外传)|'
     r'(?:只|仅)(?:在|用)?本地|本地处理|离线|密码|口令|令牌|公钥|私钥|密钥|验证码|证件|身份证|手机号|电话|联系|通讯录|微信号|邮箱|邮件地址|'
@@ -71,7 +75,7 @@ FILLER = re.compile(
     r'^(?:老|阿|某|各位|小[张王李陈刘林赵周孙钱吴黄]|新款|国产|这种|所有|各种|最新|自己|自研|手机|电脑|这个|那个|一[点些个家])'
     r'|[吗嘛呢吧啊哦嗯呀啦了着过去在的说想先让确要做用给帮把和与或还是而不能太更很没有第]|'
     r'[一二两三四五六七八九十〇幺百千万亿]')
-COMMON = frozenset(('直接','如果','只要','怎么','容易','信号增强','自研','自动化','端到端','集成','兼容性',
+COMMON = frozenset(('直接','如果','只要','怎么','容易','信号增强','电池管理','快充','充电','自研','自动化','端到端','集成','兼容性',
                     '大语言','大型语言','人工智能','高清','线上','本地','电脑端','安卓端','手机端','通用','多模态',
                     '北京','上海','深圳','广州','杭州','清华','复旦','南京','山东','浙江','四川','局域网','功能'))
 # A short unqualified Chinese name is indistinguishable from a personal name.
@@ -254,9 +258,22 @@ def candidates(text, lexicon, terms=(), alternatives=(), views=()):
         begin=match.end()
     return tuple(items)
 
+def prepare_https():
+    """Load the local trust store once. No socket, DNS, or query at warm-up."""
+    global _context
+    with _context_lock:
+        if _context is None:
+            context=ssl.create_default_context()
+            context.set_alpn_protocols(['http/1.1'])
+            if context.post_handshake_auth is not None:
+                context.post_handshake_auth=True
+            _context=context
+        return _context
+
+
 def search(provider, query):
     """Ask only for suggestions, not page bodies. Never follow returned URLs."""
-    if not QUERY.fullmatch(query):
+    if not QUERY.fullmatch(query) and not modelcodes.PUBLIC.fullmatch(query):
         return ()
     if provider=='baidu':
         host='www.baidu.com'
@@ -266,7 +283,7 @@ def search(provider, query):
         path='/osjson.aspx?'+urlencode(dict(query=query,market='zh-CN'))
     else:
         return ()
-    conn=http.client.HTTPSConnection(host,timeout=.78)
+    conn=http.client.HTTPSConnection(host,timeout=.78,context=prepare_https())
     try:
         conn.request('GET',path,headers={'Accept':'application/json','Accept-Encoding':'identity',
                 'Accept-Language':'zh-CN','User-Agent':'MORAI-Voice/3.0 (public terminology checks)'})
@@ -383,9 +400,11 @@ class TermLookup:
         self.pool=futures.ThreadPoolExecutor(max_workers=2*MAX_TERMS,thread_name_prefix='term-lookup')
         self.slots=threading.BoundedSemaphore(2*MAX_TERMS)
         self.cache=OrderedDict()
+        self.model_request=None
 
     def close(self):
         self.pool.shutdown(wait=False,cancel_futures=True)
+        self.model_request=None
         self.cache.clear()
 
     def known(self,item):
@@ -395,6 +414,9 @@ class TermLookup:
 
     def _vote(self,item,provider,query):
         try:
+            if isinstance(item,modelcodes.Model):
+                vote=modelcodes.vote(item,query,self.fetch(provider,query))
+                return time.perf_counter(),vote
             return nominate(item,self.fetch(provider,query),self.lexicon)
         except (OSError,ValueError,TypeError,KeyError,RecursionError,http.client.HTTPException):
             return ''
@@ -409,6 +431,87 @@ class TermLookup:
             return None
         pending.add_done_callback(lambda _:self.slots.release())
         return pending
+
+    def _remember(self,key,approved,expires=None):
+        if expires is None:
+            expires=time.perf_counter()+(3600 if approved else 45)
+        self.cache[key]=(expires,approved)
+        self.cache.move_to_end(key)
+        while len(self.cache)>256:
+            self.cache.popitem(last=False)
+
+    def _collect_model(self,wait=False):
+        # Only the utterance thread writes the cache. The last four futures
+        # contain public votes and arrival times, never a recording or text.
+        if self.model_request is None:
+            return 0
+        key,deadline,jobs=self.model_request
+        if wait:
+            futures.wait(jobs,timeout=max(0,deadline-time.perf_counter()))
+        if not all(f.done() for f in jobs):
+            if time.perf_counter()>=deadline:
+                self.model_request=None
+                for f in jobs:
+                    f.cancel()
+            return 0
+        self.model_request=None
+        replies=[f.result() for f in jobs if not f.cancelled()]
+        if len(replies)!=4 or not all(r and r[0]<=deadline and r[1] for r in replies):
+            return 0
+        strength=modelcodes.consensus([vote for _,vote in replies])
+        # Waiting for another utterance must never extend a result's TTL.
+        expires=deadline-self.budget+(3600 if strength else 45)
+        if expires<=time.perf_counter():
+            return 0
+        self._remember(key,strength,expires)
+        return strength
+
+    def resolve_model(self,text,item,replay,terms=()):
+        """Compare both bounded spellings during local replay, within one deadline.
+
+        Store only web support. Even a cache hit has to pass the *current*
+        audio check before a letter can become a digit.
+        """
+        start=time.perf_counter()
+        stats=dict(searched=0,cached=0,corrected=0,unconfirmed=0)
+        if not eligible(text,terms) or modelcodes.suspect(text,terms)!=item or not item:
+            return text,stats
+        key=('model',item.topic,*item.queries)
+        self._collect_model()
+        hit=self.cache.get(key)
+        strength=evidence=0
+        if hit and hit[0]>start:
+            self.cache.move_to_end(key)
+            stats['cached']=2
+            strength=hit[1]
+        elif self.model_request and self.model_request[0]==key:
+            stats['cached']=2
+        else:
+            jobs=[]
+            for query in item.queries:
+                pair=[self._submit(item,p,query) for p in PROVIDERS]
+                jobs.extend(pair)
+                stats['searched']+=int(any(pair))
+            if all(jobs):
+                self.model_request=key,start+self.budget,jobs
+            else:
+                for job in jobs:
+                    if job:
+                        job.cancel()
+        if strength:
+            evidence=replay()
+        elif self.model_request and self.model_request[0]==key:
+            evidence=replay()
+            strength=self._collect_model(wait=bool(evidence))
+        fixed=text
+        if (evidence==2 and strength) or (evidence==1 and strength==2):
+            candidate=item.substitute(text)
+            if all(candidate.count(t)==text.count(t) for t in terms):
+                fixed=candidate
+        stats['corrected']=int(fixed!=text)
+        stats['unconfirmed']=0 if fixed!=text else stats['searched']+stats['cached']
+        stats['ms']=round((time.perf_counter()-start)*1000)
+        return fixed,stats
 
     def resolve(self,text,terms=(),alternatives=(),views=()):
         start=time.perf_counter()
@@ -443,9 +546,7 @@ class TermLookup:
                     if f and not f.done():
                         f.cancel()
                 approved=votes[0] if all(votes) and len(set(votes))==1 else ''
-                self.cache[key]=(start+(3600 if approved else 45),approved)
-                while len(self.cache)>256:
-                    self.cache.popitem(last=False)
+                self._remember(key,approved)
             if not approved:
                 stats['unconfirmed']+=1
             elif approved!=item.word and not any(t in approved for t in terms):

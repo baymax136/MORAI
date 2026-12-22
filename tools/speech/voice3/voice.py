@@ -24,11 +24,13 @@ from editor import Editor, needs_editor, protected
 from evidence import verify, needs_recheck, model_phrase
 from review import token as audio_key, inspect_audio
 import hashlib
+from dataclasses import replace
 from notation import read_terms
 from speech import Audio, Turn, MAX_BYTES
 import chipnames
+import modelcodes
 from spelling import Lexicon
-from termsearch import TermLookup, eligible, replay_span
+from termsearch import TermLookup, eligible, replay_span, prepare_https
 
 VERSION = '3.0'
 
@@ -70,6 +72,9 @@ class Voice:
         self.online=False
         self.partials=[]
         self.lookup=None
+        self.trust_store=None
+        self.model_reads={}
+        self.model_probes=0
 
     def display(self, text):
         if (not text or self.opts.get('mode')=='exact' or not self.opts.get('brand')
@@ -146,6 +151,8 @@ class Voice:
         self.opts={}
         self.online=False
         self.partials.clear()
+        self.model_reads.clear()
+        self.model_probes=0
 
     def close(self):
         try:
@@ -206,7 +213,59 @@ class Voice:
         except (OSError,ValueError,RuntimeError,KeyError,TypeError):
             return ()
 
-    def _finish(self, source, audio, before, original=None, acoustic="", unsure=False, heard=(), **meta):
+    def _prepare_model(self):
+        """Use a short pause to read a local prefix, never to send a query.
+
+        At most one decode per packet and two per turn. An ASR preview is
+        only a hint about where to cut. The final transcript must pass all
+        checks again and request the exact same PCM before we reuse a read.
+        """
+        turn=self.turn
+        if (not self.online or self.model_probes>=2 or not turn.vad
+                or turn.parts or not turn.tail or len(turn.buf)>7*32000
+                or turn.vad.frames<8 or not .096<=turn.vad.idle<=.60
+                or len(self.opts['terms'])>78 or (self.warming and not self.warming.done())):
+            return
+        if (abs(time.perf_counter()-turn.started-len(turn.buf)/32000)>.25
+                or protected(turn.tail) or not eligible(turn.tail,self.opts['terms'])):
+            return
+        item=modelcodes.suspect(turn.tail,self.opts['terms'])
+        if not item or not item.original.isalpha() or item.proposed[-1].isdigit():
+            return
+        from speech import utter
+        previous=self.model_probes
+        def read(pcm):
+            key=hashlib.sha256(pcm).digest()
+            if key not in self.model_reads:
+                if self.model_probes>previous:
+                    return ''
+                self.model_probes+=1
+                self.model_reads[key]=utter(turn.rec,pcm)
+            return self.model_reads[key]
+        try:
+            modelcodes.acoustic(item,turn.tail,turn.buf,read)
+        except (OSError,ValueError,RuntimeError,TypeError):
+            self.model_reads.clear()
+            self.model_probes=2
+
+    def _model_span(self,source):
+        # Don't upload on partial recognition. Select at most one finished
+        # short segment and only when the entire turn is eligible.
+        if (not self.online or len(self.opts['terms'])>78 or protected(source)
+                or not eligible(source,self.opts['terms'])):
+            return None
+        item=modelcodes.suspect(source,self.opts['terms'])
+        if not item or self.turn.parts!=source.split('\n') or len(self.turn.spans)!=len(self.turn.parts):
+            return None
+        index=source.count('\n',0,item.start)
+        lo,hi=self.turn.spans[index]
+        if not 0<=lo<hi<=len(self.turn.buf) or hi-lo>7*32000:
+            return None
+        local=replace(item,start=item.start-source.rfind('\n',0,item.start)-1)
+        return item,local,self.turn.parts[index],lo,hi
+
+    def _finish(self, source, audio, before, original=None, acoustic="", unsure=False, heard=(),
+                model_span=None, **meta):
         draft=source if original is None else original
         asr_ms=round((time.perf_counter()-before)*1000)
         self.emit('writing',draft=self.display(draft) if audio and not unsure else draft,asrMs=asr_ms)
@@ -218,7 +277,29 @@ class Voice:
         if (audio and self.online and not unsure and len(opts['terms'])<=78
                 and all(not protected(s) and eligible(s,opts['terms']) for s in (draft,source))):
             try:
-                fixed,anchors,stats=self._terms().resolve(source,opts['terms'],self.partials,heard)
+                if model_span and source==draft:
+                    item,local,segment,lo,hi=model_span
+                    def replay():
+                        from speech import utter
+                        def decode(pcm):
+                            meta['termReplays']=meta.get('termReplays',0)+1
+                            if self.model_reads:
+                                key=hashlib.sha256(pcm).digest()
+                                if key in self.model_reads:
+                                    meta['termPrefetched']=meta.get('termPrefetched',0)+1
+                                    return self.model_reads[key]
+                            return utter(self.turn.rec,pcm)
+                        return modelcodes.acoustic(local,segment,self.turn.buf[lo:hi],decode)
+                    fixed,stats=self._terms().resolve_model(source,item,replay,opts['terms'])
+                    anchor=item.proposed if fixed!=source else item.raw
+                    if (fixed==source and modelcodes.SHAPE.fullmatch(item.original)
+                            and item.original in modelcodes.render(source)):
+                        # Preserve the disputed letter. Independently heard
+                        # digits in the rest of the code can still be formatted.
+                        anchor=item.original
+                    anchors=(anchor,)
+                else:
+                    fixed,anchors,stats=self._terms().resolve(source,opts['terms'],self.partials,heard)
                 if heard:
                     meta['termReplays']=len(heard)
                 if stats['searched'] or stats['cached']:
@@ -230,6 +311,8 @@ class Voice:
                 # Local dictation must work with a missing reading index or
                 # failed search adapter. No transcript or query in diagnostics.
                 pass
+        if model_span and self.turn:
+            self.turn.clear()
         if unsure:
             result=dict(text=draft,editMs=0,mode='review',model={},reason=acoustic+'，保留初稿')
         elif audio and self.cached and self.cached[0]==source and opts is self.opts:
@@ -272,6 +355,8 @@ class Voice:
                 return
             if not self.audio:
                 raise ValueError('当前会话只支持文字')
+            if self.online and self.trust_store is None:
+                self.trust_store=self.speculator.submit(prepare_https)
             auto=obj.get('auto',True)
             if type(auto) is not bool:
                 raise ValueError('请检查自动停录设置')
@@ -306,6 +391,7 @@ class Voice:
                 raise ValueError('每次最多接收两秒单声道音频')
             self.turn.push(raw,preview=self.audit is None)
             if self.audit is None:
+                self._prepare_model()
                 self.speculate()
             self.seq+=1
         elif cmd=='finish':
@@ -358,9 +444,12 @@ class Voice:
             if self.opts['mode']!='exact' and checkable and needs_recheck(source):
                 source,note,unsure=verify(self.turn,source,self.opts['terms'],self.opts['brand'])
                 meta.update(acoustic=note,unsure=unsure)
-            heard=self._relisten(source) if source==original and not meta.get('unsure') else ()
-            self.turn.clear()
-            self._finish(source,True,before,original=original,heard=heard,**meta)
+            unchanged=source==original and not meta.get('unsure') and not self.audit
+            item=self._model_span(source) if unchanged else None
+            heard=self._relisten(source) if unchanged and not item else ()
+            if not item:
+                self.turn.clear()
+            self._finish(source,True,before,original=original,heard=heard,model_span=item,**meta)
         finally:
             self.clear()
 

@@ -8,6 +8,7 @@ import corrections
 import dictation
 import revision
 import chipnames
+import modelcodes
 from spelling import Lexicon, SHORT_PROMPT
 from facts import inspect, CORRECTION, QUANTITY, complete_room
 from notation import LITERAL, QUOTED, PERSON, Names, compact, legacy, quantities, read_terms, surface
@@ -236,7 +237,10 @@ class Editor:
         started=time.perf_counter()
         info={}
         models=()
+        check_codes=None
         def deliver(text, kind, reason=''):
+            if check_codes and text!=clean and not check_codes(text):
+                text,kind,reason=clean,'review','型号、次数或顺序发生变化，保留原稿'
             if models and text!=clean:
                 bound=chipnames.JOINED.sub(r'\1',text)
                 if chipnames.identifiers(bound)!=models:
@@ -255,6 +259,12 @@ class Editor:
                     return deliver(formatted,'direct')
             return deliver(source, 'exact', '引用、逐字内容或敏感字段，保留原稿')
         clean = surface(source,speech=speech,terms=terms,brand=brand)
+        if speech and brand:
+            if modelcodes.label(clean):
+                # The model and its spelling have already been checked.
+                # A second generation would only reformat this label.
+                return deliver(clean,'direct')
+            check_codes=modelcodes.signature(clean)
         models = chipnames.identifiers(clean)
         if speech and mode=='auto' and len(compact(clean))<=58:
             # A forecast of a substitution isn't a change of mind. Nor can
