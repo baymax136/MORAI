@@ -11,16 +11,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: xcode-27
             arch: arm64
-          - runner: macos-15-intel
-            arch: x64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: a552959448716223fbc772bc4faef7cadf35be6d
           persist-credentials: false
+      - name: 验证正式发布源码
+        run: test "$(git rev-parse HEAD)" = "a552959448716223fbc772bc4faef7cadf35be6d"
       - uses: actions/setup-node@v4
         with:
           node-version: 24
