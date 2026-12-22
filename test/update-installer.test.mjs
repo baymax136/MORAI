@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { automaticTarget, nativeInstaller, replaceMacApp } from '../desktop/update-installer.mjs';
 import { latest } from '../desktop/updates.mjs';
@@ -11,7 +14,7 @@ const downloadPage = readFileSync(new URL('../public/download.html', import.meta
 const digest = text => createHash('sha256').update(text).digest('hex');
 function folder(t) {
   const dir = mkdtempSync(join(tmpdir(), 'morai-installer-qa-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 }));
   return dir;
 }
 
@@ -99,4 +102,49 @@ test('Mac 更新核对标识、版本、架构和签名，验证失败保留原�
   assert.equal(readFileSync(exe(backup), 'utf8'), 'original');
   await nativeInstaller({ ...options, version: '1.0.1' }).finish(release);
   assert.ok(!existsSync(backup));
+});
+
+const compiler = join(process.env.SystemRoot || '', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
+test('真实 Windows 助手在父进程退出后启动安装包，或替换便携版并保留备份', {
+  skip: process.platform !== 'win32' || !existsSync(compiler), timeout: 45000
+}, async t => {
+  const root = folder(t);
+  writeFileSync(join(root, 'Probe.cs'), [
+    'using System.IO; using System.Reflection;',
+    '[assembly: AssemblyProduct("MORAI")]',
+    'class Probe { static void Main(string[] args) {',
+    'var folder = Path.GetDirectoryName(Assembly.GetEntryAssembly().Location);',
+    'File.WriteAllText(Path.Combine(folder, "started.txt"), "started " + string.Join(" ", args));',
+    '} }'
+  ].join('\n'));
+  for (const [name, source] of [
+    ['Probe.exe', join(root, 'Probe.cs')],
+    ['MORAI-Update.exe', fileURLToPath(new URL('../build/DesktopUpdate.cs', import.meta.url))]
+  ]) execFileSync(compiler, ['/nologo', '/target:winexe', '/out:' + name, source], { cwd: root, windowsHide: true });
+  const url = new URL('../desktop/update-installer.mjs', import.meta.url).href;
+  for (const portable of [false, true]) {
+    const dir = join(root, portable ? 'Portable' : 'Setup');
+    mkdirSync(dir);
+    const exe = join(dir, 'Test App.exe');
+    writeFileSync(exe, readFileSync(join(root, 'Probe.exe')));
+    const script = [
+      'import { nativeInstaller, fileDigest } from ' + JSON.stringify(url),
+      'import { copyFileSync } from "node:fs"',
+      'process.resourcesPath = ' + JSON.stringify(root),
+      'const exe = ' + JSON.stringify(exe),
+      'const installer = nativeInstaller({dir:' + JSON.stringify(dir) + ',version:"1.0.0",arch:"x64",',
+      'packaged:true,portable:' + (portable ? 'exe' : '""') + ',executable:exe,',
+      'check:async target=>({...target,version:"1.0.1"}),',
+      'download:async (_,path)=>{copyFileSync(exe,path);return fileDigest(path)},quit(){}})',
+      'await installer.install(await installer.prepare())'
+    ].join('\n');
+    execFileSync(process.execPath, ['--input-type=module', '-e', script], { windowsHide: true, timeout: 10000 });
+    const result = join(portable ? dir : join(dir, 'official'), 'started.txt');
+    for (let i = 0; i < 100; i++) {
+      if (existsSync(result) && readFileSync(result, 'utf8').startsWith('started')) break;
+      await delay(50);
+    }
+    assert.equal(readFileSync(result, 'utf8'), portable ? 'started ' : 'started /S --updated --force-run');
+    if (portable) assert.ok(readdirSync(dir).some(name => name.endsWith('.morai-previous')));
+  }
 });

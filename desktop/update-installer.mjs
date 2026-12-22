@@ -1,10 +1,9 @@
 import { execFile, spawn } from 'node:child_process';
 import { createReadStream } from 'node:fs';
-import { access, lstat, mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
+import { access, copyFile, lstat, mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { basename, dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { checkRelease, downloadRelease, newer, targetFor } from './updates.mjs';
 
@@ -22,12 +21,12 @@ export async function fileDigest(file) {
   return hash.digest('hex');
 }
 
-function startWindowsUpdate(file, release, installed) {
-  const script = fileURLToPath(new URL('./update-windows.ps1', import.meta.url));
-  const powershell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+async function startWindowsUpdate(file, release, installed) {
+  // Run outside the application directory, which the installer replaces.
+  const helper = join(dirname(file), 'MORAI-Update.exe');
+  await copyFile(join(process.resourcesPath, 'MORAI-Update.exe'), helper);
   return new Promise((resolve, reject) => {
-    const child = spawn(powershell, ['-NoProfile', '-NonInteractive', '-File', script, '-Kind', release.kind,
-      '-ParentId', String(process.pid), '-Digest', release.digest, '-PackagePath', file, '-Installed', installed], {
+    const child = spawn(helper, [release.kind, String(process.pid), release.digest, installed], {
       detached: true, windowsHide: true, cwd: dirname(file), stdio: ['ignore', 'pipe', 'ignore']
     });
     let text = '';
@@ -44,9 +43,10 @@ function startWindowsUpdate(file, release, installed) {
       resolve();
     });
     child.once('error', error => { clearTimeout(timer); reject(error); });
-    child.once('exit', () => {
+    child.once('exit', code => {
       clearTimeout(timer);
-      reject(Error('无法启动安装助手，请检查写入权限和系统策略，或使用本机「检查更新」。'));
+      reject(Error(({ 3: '不是有效的 MORAI 安装包。', 4: '上次便携版备份仍在，请检查目录。',
+        5: '安装包校验失败，保留原版本。' })[code] || '安装助手启动失败，请检查写入权限和系统提示。'));
     });
   });
 }
@@ -118,6 +118,7 @@ export function nativeInstaller({ dir, version, relaunch, quit, packaged, platfo
     if (!release || !/^[a-f0-9]{64}$/.test(release.digest) || newer(release.version, version) ||
         target().kind !== release.kind) return;
     await rm(path(), { force: true }).catch(() => {});
+    if (platform === 'win32') await rm(join(folder, 'MORAI-Update.exe'), { force: true }).catch(() => {});
     if (release.kind === 'Setup') return;
     const backup = binary() + '.' + release.digest + '.morai-previous';
     await rm(backup, { recursive: release.kind === 'mac', force: true }).catch(() => {});
