@@ -39,7 +39,8 @@ async function pair(t) {
   const makeInbox = () => createContinuityProvider({ client: 'kimi', moraiData, lookup: () => provider });
   const inbox = makeInbox();
   const src = createWorkspaceCopy({ machineId: '1', source: () => provider });
-  const receiver = createWorkspaceCopy({ machineId: '2', targets: () => [{ id: 'kimi' }],
+  const receiver = createWorkspaceCopy({ machineId: '2', dataDir: moraiData, received: () => inbox,
+    targets: () => [{ id: 'kimi', label: 'Kimi Code', client: 'kimi' }],
     privateDirs: [moraiData], register: (client, account, entries) => ({ ids: inbox.importConversations(entries, account) }) });
   t.after(async () => {
     await src.close();
@@ -49,8 +50,122 @@ async function pair(t) {
   });
   const options = { agent: 'kimi', directory: dest, name: 'Project' };
   const transfer = (meta, body = options) => transferParts(src.request, { call: receiver.request }, meta, body, () => {}, new AbortController().signal);
-  return { root, dest, provider, src: src.request, recv: receiver.request, makeInbox, options, transfer };
+  return { root, dest, provider, src: src.request, recv: receiver.request, makeInbox, inbox, moraiData, options, transfer };
 }
+
+async function retryCopy({ src, recv, dest }, row, automatic = false) {
+  let pending;
+  const spec = { kind: 'copy', destHostId: 'remote', sourceAgent: 'kimi', targetAgent: 'kimi', transport: 'relay',
+    workspaceId: 'project', withFiles: true, directory: dest, name: 'Project', ...row.retrySpec };
+  await retryWorkspaceCopy({
+    row: { ...row, retrySpec: spec }, automatic,
+    api: (path, body) => src(path.split('/').at(-1), body),
+    relay: { active: true, openCopy: () => ({ call: recv }) },
+    copyTasks: { startTask({ run }) {
+      pending = run(() => {}, new AbortController().signal);
+      return { promise: pending };
+    } }
+  });
+  return pending;
+}
+
+test('旧版同名重试只认逐个校验通过的会话和目录，改动文件或历史后不覆盖', async t => {
+  const pairData = await pair(t);
+  const { src, transfer, options, inbox } = pairData;
+  const result = await transfer(await src('prepare', { workspaceId: 'project', withFiles: true }), { ...options, transport: 'relay' });
+  const verified = await retryCopy(pairData, {});
+  assert.equal(verified.verified, true);
+  assert.equal(verified.dest, result.dest);
+  assert.deepEqual(verified.ids.sort(), result.ids.sort());
+  const path = join(result.dest, 'src', '文本.txt');
+  const old = await readFile(path);
+  await writeFile(path, Buffer.alloc(old.length, 'B'));
+  await assert.rejects(retryCopy(pairData, {}), /目标已存在/);
+  assert.deepEqual(await readFile(path), Buffer.alloc(old.length, 'B'));
+  await writeFile(path, old);
+  await inbox.renameThread(result.ids[0], '接收端新名称');
+  await assert.rejects(retryCopy(pairData, {}), /目标已存在/);
+  assert.equal(inbox.listThreads().threads.length, 2);
+});
+
+test('中继两批预读时断线，按接收端已确认的批次继续，不重复写入或扩大选择', async t => {
+  const data = await pair(t);
+  const { src, recv, options, root, inbox } = data;
+  const binary = randomBytes(4 * 1024 * 1024);
+  await writeFile(join(root, 'test.bin'), binary);
+  const meta = await src('prepare', { workspaceId: 'project', withFiles: true });
+  let ticket;
+  const target = { async call(action, body) {
+    if (action === 'write' && body.seq === 1) throw Object.assign(new Error('连接中断'), { status: 502 });
+    return recv(action, body);
+  } };
+  await assert.rejects(transferParts(src, target, meta, { ...options, transport: 'relay' },
+    (_bytes, detail) => { if (detail.resume) ticket = detail.resume; }, new AbortController().signal), /连接中断/);
+  assert.deepEqual(Object.keys(ticket).sort(), ['mode', 'receiverId', 'sourceId']);
+  const state = await recv('reconnect', { id: ticket.receiverId, peerId: ticket.sourceId });
+  assert.equal(state.seq, 1);
+  assert.equal((await recv('reconnect', { id: ticket.receiverId, peerId: 'wrong' })).phase, 'missing');
+  await assert.rejects(src('read', { id: ticket.sourceId, seq: 1, peerId: 'wrong' }), /不匹配/);
+  const result = await retryCopy(data, { resume: ticket, totalBytes: meta.bytes, totalFiles: meta.files }, true);
+  assert.deepEqual(await readFile(join(result.dest, 'test.bin')), binary);
+  assert.equal(inbox.listThreads().threads.length, 2);
+  assert.equal((await src('reconnect', { id: ticket.sourceId, peerId: ticket.receiverId })).phase, 'missing');
+});
+
+test('最终写入响应丢失，刷新和服务重启仍按双端编号确认原结果且不会重复导入', async t => {
+  const data = await pair(t);
+  const { src, recv, options, moraiData, inbox } = data;
+  const meta = await src('prepare', { workspaceId: 'project', withFiles: true });
+  let ticket, last;
+  const target = { async call(action, body) {
+    const result = await recv(action, body);
+    if (action === 'write' && body.done) {
+      last = body;
+      throw new Error('最终响应丢失');
+    }
+    return result;
+  } };
+  const result = await transferParts(src, target, meta, { ...options, transport: 'relay' },
+    (_bytes, detail) => { if (detail.resume) ticket = detail.resume; }, new AbortController().signal);
+  assert.equal(result.recovered, true);
+  assert.deepEqual((await recv('write', last)).ids, result.ids);
+  const dbText = await readFile(join(moraiData, 'workspace-copy-receipts.json'), 'utf8');
+  assert.doesNotMatch(dbText, /alphafirst|betalast|文本.txt|token|secret|key|测试 alpha/);
+  const fresh = createWorkspaceCopy({ machineId: '2', dataDir: moraiData });
+  t.after(() => fresh.close());
+  const again = await retryCopy({ ...data, recv: fresh.request }, { resume: ticket }, true);
+  assert.deepEqual(again.ids, result.ids);
+  assert.equal((await fresh.request('reconnect', { id: ticket.receiverId, peerId: 'other' })).phase, 'missing');
+  assert.equal(inbox.listThreads().threads.length, 2);
+});
+
+test('直传中切换后只接管原任务，接收成功后即使发送端丢失任务也不重新开始', async t => {
+  const data = await pair(t);
+  const { src, recv, options, inbox } = data;
+  const meta = await src('prepare', { workspaceId: 'project', withFiles: true });
+  const receiver = await recv('begin', { ...options, meta, transport: 'lan' });
+  const ticket = { mode: 'lan', sourceId: meta.id, receiverId: receiver.id };
+  await src('push', { id: meta.id, lan: receiver.lan, transport: 'lan' });
+  const calls = [];
+  const result = await retryCopy({
+    ...data, src: (action, body) => { calls.push(action); return src(action, body); },
+    recv: (action, body) => { calls.push(action); return recv(action, body); }
+  }, { resume: ticket, totalBytes: meta.bytes }, true);
+  assert.ok(calls.every(action => ['status', 'reconnect'].includes(action)));
+  await src('cancel', { id: meta.id });
+  const saved = await retryCopy(data, { resume: ticket }, true);
+  assert.deepEqual(saved.ids, result.ids);
+  assert.equal(inbox.listThreads().threads.length, 2);
+});
+
+test('两端任务均过期时自动恢复不会创建新目录，手动重试才重新扫描原范围', async t => {
+  const data = await pair(t);
+  const row = { resume: { mode: 'batch', sourceId: 'gone', receiverId: 'expired' } };
+  await assert.rejects(retryCopy(data, row, true), /原传输已失效/);
+  assert.deepEqual(await readdir(data.dest), []);
+  const result = await retryCopy(data, row);
+  assert.equal(result.ids.length, 2);
+});
 
 test('跨电脑整工作区分块复制，校验内容、子目录、空目录、历史分页和重新打开', async t => {
   const { src, makeInbox, transfer, root } = await pair(t);

@@ -101,36 +101,66 @@ function directConnection(origin) {
   });
 }
 
+function completedResult(state) {
+  return state?.phase === 'done' && state.result?.ok && state.result.dest ? state.result : null;
+}
+
+function recoveredResult(result, transport) {
+  return { ...result, transport: result.transport || transport, recovered: true };
+}
+
 export async function transferParts(source, target, meta, options, progress, signal) {
   if (meta.choices) throw new Error('请先确认传输范围。');
+  const { resume, retryExisting, ...beginOptions } = options;
   let receiver;
   let completed = false;
   let lanPushed = false;
   let nextRead = null;
+  let ticket;
+  let retain = false;
+  const receiverStatus = () => target?.call('reconnect', { id: receiver.id, peerId: meta.id }).catch(() => null);
   try {
-    receiver = await target.call('begin', { meta, ...options });
-    const allowLan = Boolean(receiver?.lan?.urls?.length || (receiver?.lan && options.manualAddress))
-      && options.transport !== 'relay'
-      && options.sameMachine !== true;
+    try {
+      receiver = resume ? { id: resume.receiverId, resumeVersion: 1 } : await target.call('begin', { meta, ...beginOptions });
+    } catch (error) {
+      if (!retryExisting || meta.resumeVersion !== 1 || !meta.withFiles || !meta.threads || meta.sync ||
+          !error?.message?.includes('目标已存在')) throw error;
+      // Old browser records have no paired job IDs. Never infer success from
+      // a matching name and never turn a create request into an overwrite.
+      progress?.(0, { phase: 'checking', currentFile: '正在核对已有项目文件和已接收会话，不会覆盖目标目录…' });
+      const proof = await source('verify', { id: meta.id });
+      signal.throwIfAborted();
+      return await target.call('verify', { meta, proof, ...beginOptions, ...retryExisting });
+    }
+    const paired = meta.resumeVersion === 1 && receiver.resumeVersion === 1;
+    const checkpoint = mode => {
+      if (!paired) return;
+      ticket = { sourceId: meta.id, receiverId: receiver.id, mode };
+      progress?.(resume?.bytes || 0, { resume: ticket, phase: 'connecting' });
+    };
+    const allowLan = resume ? resume.mode === 'lan' : Boolean(receiver?.lan?.urls?.length || (receiver?.lan && options.manualAddress))
+      && options.transport !== 'relay' && options.sameMachine !== true;
 
     if (allowLan) {
-      progress?.(0, {
-        phase: 'probing',
+      checkpoint('lan');
+      progress?.(resume?.bytes || 0, {
+        phase: resume ? 'reconnecting' : 'probing',
         transport: 'lan',
-        bytes: 0,
+        bytes: resume?.bytes || 0,
         totalBytes: meta.bytes || 0,
-        files: 0,
+        files: resume?.files || 0,
         totalFiles: meta.files || 0,
-        currentFile: '正在探测局域网加密直连…'
+        currentFile: resume ? '正在恢复局域网直传进度…' : '正在探测局域网加密直连…'
       });
       signal.throwIfAborted();
-      const pushed = await source('push', {
+      const pushed = resume ? { ok: true } : await source('push', {
         id: meta.id,
         lan: receiver.lan,
         transport: options.transport || 'auto',
         manualAddress: options.manualAddress || ''
       }).catch(error => {
-        if (options.transport === 'lan' || error?.status === 404 || error?.status === 409) throw error;
+        // A lost push response may mean the hosts are already transferring.
+        if (paired || options.transport === 'lan' || error?.status === 404 || error?.status === 409) throw error;
         return { ok: false, fallback: 'relay', reason: error.message };
       });
 
@@ -146,6 +176,7 @@ export async function transferParts(source, target, meta, options, progress, sig
           totalFiles: meta.files || 0
         };
         let pollErrors = 0;
+        let checkedAttempt = 0;
         const maxPollErrors = 20;
         while (true) {
           signal.throwIfAborted();
@@ -159,7 +190,7 @@ export async function transferParts(source, target, meta, options, progress, sig
             const terminal = pollErr?.status === 404 || pollErr?.status === 409;
             pollErrors++;
             // Check target receiver status in case transfer already completed or is still actively receiving
-            const targetSt = await target.call('status', { id: receiver.id }).catch(() => null);
+            const targetSt = paired ? await receiverStatus() : await target.call('status', { id: receiver.id }).catch(() => null);
             if (targetSt?.phase === 'done' && targetSt.result?.ok && targetSt.result?.dest) {
               completed = true;
               return { ...targetSt.result, transport: 'lan', endpoint: pushed.endpoint || lastProgress.endpoint };
@@ -173,7 +204,7 @@ export async function transferParts(source, target, meta, options, progress, sig
               };
             }
             if (terminal || pollErrors > maxPollErrors) {
-              if (terminal) lanPushed = false;
+              if (terminal && (!paired || targetSt?.phase === 'missing')) lanPushed = false;
               throw pollErr;
             }
             progress?.(lastProgress.bytes || 0, {
@@ -188,14 +219,26 @@ export async function transferParts(source, target, meta, options, progress, sig
             lastProgress = { ...lastProgress, ...st.progress };
             progress?.(st.progress.bytes || 0, lastProgress);
           }
+          if (paired && st.progress?.attempt > checkedAttempt) {
+            checkedAttempt = st.progress.attempt;
+            const saved = completedResult(await receiverStatus());
+            if (saved) {
+              completed = true;
+              return recoveredResult(saved, 'lan');
+            }
+          }
           if (st.phase === 'done') {
             if (!st.result?.ok || !st.result?.dest) throw new Error('未确认目标电脑已保存。');
             completed = true;
             return st.result;
           }
           if (st.phase === 'error') {
+            lanPushed = !!st.retryLan;
+            throw Object.assign(new Error(st.error || '局域网直传失败。'), { status: 409 });
+          }
+          if (resume && st.phase === 'prepared' && !st.pushing) {
             lanPushed = false;
-            throw new Error(st.error || '局域网直传失败。');
+            throw Object.assign(new Error('原直传尚未建立，请重试。'), { status: 409 });
           }
           await sleep(800, signal);
         }
@@ -216,12 +259,17 @@ export async function transferParts(source, target, meta, options, progress, sig
       });
     }
 
+    checkpoint('batch');
     const startedAt = Date.now();
     const useCompress = options.compress === true;
     const channelKind = options.sameMachine ? 'local' : (target.transportKind?.() || 'direct');
-    nextRead = source('read', { id: meta.id, seq: 0, ...(useCompress ? { compress: true } : {}) });
+    const firstSeq = resume?.seq || 0;
+    const read = seq => source('read', {
+      id: meta.id, seq, ...(paired ? { peerId: receiver.id } : {}), ...(useCompress && !seq ? { compress: true } : {})
+    });
+    nextRead = read(firstSeq);
 
-    for (let seq = 0; ; seq++) {
+    for (let seq = firstSeq; ; seq++) {
       signal.throwIfAborted();
       const batch = await nextRead;
       nextRead = null;
@@ -229,11 +277,11 @@ export async function transferParts(source, target, meta, options, progress, sig
 
       // Overlap reading the next batch while writing the current batch (2-stage pipeline)
       if (!batch.done) {
-        nextRead = source('read', { id: meta.id, seq: seq + 1 });
+        nextRead = read(seq + 1);
         nextRead.catch(() => {});
       }
 
-      const result = await target.call('write', { id: receiver.id, seq, ...batch });
+      const result = await target.call('write', { id: receiver.id, seq, ...(paired ? { peerId: meta.id } : {}), ...batch });
       if (batch.done) {
         if (!result.ok || !result.dest) throw new Error('未确认目标电脑已保存。');
         completed = true;
@@ -242,7 +290,7 @@ export async function transferParts(source, target, meta, options, progress, sig
 
       const elapsedSec = Math.max(0.05, (Date.now() - startedAt) / 1000);
       const bytes = result.bytes || 0;
-      const speedBps = Math.round(bytes / elapsedSec);
+      const speedBps = Math.round(Math.max(0, bytes - (resume?.bytes || 0)) / elapsedSec);
       const remaining = Math.max(0, (meta.bytes || 0) - bytes);
       const etaSeconds = speedBps > 0 ? Math.ceil(remaining / speedBps) : null;
       progress?.(bytes, {
@@ -256,13 +304,26 @@ export async function transferParts(source, target, meta, options, progress, sig
         etaSeconds
       });
     }
+  } catch (error) {
+    if (ticket && !signal.aborted) {
+      const saved = completedResult(await receiverStatus());
+      if (saved) {
+        completed = true;
+        return recoveredResult(saved, ticket.mode === 'lan' ? 'lan' : target.transportKind?.());
+      }
+      retain = lanPushed || !error.status || error.status >= 500 || error.status === 408;
+      if (!retain) progress?.(0, { resume: null });
+    }
+    throw error;
   } finally {
     nextRead?.catch(() => {});
     // When LAN push is already running between hosts, only cancel on explicit user abort or confirmed backend error,
     // not when the browser's own status polling temporarily loses connectivity.
-    if (!completed && (!lanPushed || signal?.aborted)) {
-      void source('cancel', { id: meta.id }).catch(() => {});
-      if (receiver) await target.call('cancel', { id: receiver.id }).catch(() => {});
+    if (completed && ticket?.mode === 'batch') {
+      await source('cancel', { id: meta.id }).catch(() => {});
+    } else if (!completed && ((!lanPushed && !retain) || signal?.aborted)) {
+      await source('cancel', { id: meta.id }).catch(() => {});
+      if (receiver) await target?.call('cancel', { id: receiver.id }).catch(() => {});
     }
   }
 }
@@ -270,7 +331,7 @@ export async function transferParts(source, target, meta, options, progress, sig
 function createPinnedSource(api, relay, sourceHostId) {
   let dedicated = null;
   const call = (action, body) => {
-    if (sourceHostId && relay?.active && relay.getStatus?.().hostId !== sourceHostId) {
+    if (sourceHostId && relay?.active) {
       dedicated ??= relay.openCopy(sourceHostId, { allowCurrent: true });
       return dedicated.call(action, body);
     }
@@ -313,7 +374,16 @@ async function openTargetFromSpec(spec, { api, relay, signal, pendingDirect = nu
     };
   }
   if (spec.destOrigin) {
-    return await (pendingDirect || directConnection(spec.destOrigin));
+    const direct = await (pendingDirect || directConnection(spec.destOrigin));
+    if (!spec.destMachineId) return direct;
+    try {
+      const info = await direct.call('targets', { all: true });
+      if (info.machineId !== spec.destMachineId) throw new Error('目标电脑身份已变化，请重新配对。');
+      return direct;
+    } catch (error) {
+      direct.close();
+      throw error;
+    }
   }
   if (spec.destHostId) {
     if (!relay?.active || !relay?.openCopy) {
@@ -325,7 +395,7 @@ async function openTargetFromSpec(spec, { api, relay, signal, pendingDirect = nu
   throw new Error('缺少目标电脑连接信息，请重新发起复制。');
 }
 
-export function openWorkspaceCopy({ content, element, api, relay, agent, client, machine, spec, destinations = [], loadDestinations, picker, onDismiss, copyTasks, onBackground }) {
+export function openWorkspaceCopy({ content, element, api, relay, agent, client, machine, spec, destinations = [], loadDestinations, picker, onDismiss, copyTasks, onBackground, onOpenLocal }) {
   const source = (action, body) => api('/api/configuration/copy/' + action, body);
   const form = element('form', '', 'create-form');
   const field = (label, node) => {
@@ -441,6 +511,47 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
   directory.id = 'copy-directory';
   directory.required = true;
   directory.placeholder = '输入或选择目标电脑上的目录';
+  const chooseWorkspace = element('button', '从已有工作区选择', 'action-button');
+  chooseWorkspace.type = 'button';
+  const workspaces = element('select');
+  workspaces.id = 'copy-existing-workspace';
+  const existingWorkspace = field('已有工作区', workspaces);
+  existingWorkspace.hidden = true;
+  let supportsWorkspaces = false;
+  let pickerVersion = 0;
+  function resetWorkspaceList() {
+    pickerVersion++;
+    workspaces.replaceChildren();
+    existingWorkspace.hidden = true;
+    chooseWorkspace.disabled = false;
+    chooseWorkspace.hidden = !supportsWorkspaces || mode.value !== 'sessions';
+  }
+  chooseWorkspace.onclick = async () => {
+    const version = ++pickerVersion;
+    chooseWorkspace.disabled = true;
+    status.textContent = '正在读取目标客户端的工作区…';
+    try {
+      const result = await connection.call('workspaces', { agent: account.value });
+      if (closed || version !== pickerVersion) return;
+      if (!result.workspaces?.length) {
+        status.textContent = '该客户端还没有可选工作区，请手动选择目标目录。';
+        return;
+      }
+      workspaces.replaceChildren(option('选择工作区…', ''), ...result.workspaces.map(ws =>
+        option(ws.name ? ws.name + ' · ' + ws.path : ws.path, ws.path)));
+      if (result.workspaces.some(ws => ws.path === directory.value)) workspaces.value = directory.value;
+      chooseWorkspace.hidden = true;
+      existingWorkspace.hidden = false;
+      status.textContent = '';
+    } catch (error) {
+      if (version === pickerVersion) status.textContent = error.message;
+    } finally { if (version === pickerVersion) chooseWorkspace.disabled = false; }
+  };
+  workspaces.onchange = () => {
+    if (workspaces.value) directory.value = workspaces.value;
+    clearPreview();
+  };
+  directory.addEventListener('input', () => { workspaces.value = ''; });
 
   const name = element('input');
   name.id = 'copy-folder-name';
@@ -490,11 +601,13 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
   const details = element('div', '', 'create-form');
   details.hidden = true;
   details.append(
-    field('接手客户端 / 账号', account),
+    field('目标客户端 / 账号 / 聚合', account),
     crossClientNote,
     field('复制范围', mode),
     transportField,
     lanAddressField,
+    chooseWorkspace,
+    existingWorkspace,
     field('目标目录', directory),
     ...picker(directory, null, path => connection.call('folders', { path })),
     folder,
@@ -504,7 +617,7 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
     includeSecretsRow,
     info
   );
-  for (const input of [account, mode, select, transport]) {
+  for (const input of [account, mode, select, transport, workspaces]) {
     input.style.cssText = 'width:100%;min-width:0;min-height:42px;background:var(--surface);color:inherit;border:1px solid var(--thin-line);border-radius:10px;padding:6px';
   }
   fields.append(title, field('复制到', select), destNotice, connect, details);
@@ -552,13 +665,12 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
   function updateCrossClientHint() {
     const targetInfo = selectedTarget();
     const targetClient = targetInfo?.client || client;
-    if (targetClient && targetClient !== client) {
-      crossClientNote.hidden = false;
-      crossClientNote.textContent = `跨客户端转移：将把 ${CLIENT_LABELS[client] || client} 会话转换为通用历史，交给 ${CLIENT_LABELS[targetClient] || targetClient} 接手继续对话。`;
-    } else {
-      crossClientNote.hidden = true;
-      crossClientNote.textContent = '';
-    }
+    const notes = [];
+    if (targetClient && targetClient !== client) notes.push(`跨客户端转移，历史将交给 ${CLIENT_LABELS[targetClient] || targetClient} 继续对话。`);
+    if (targetInfo?.pool && mode.value !== 'filesOnly') notes.push('会话将直接进入此聚合工作区。首次续聊时由聚合选择账号，请确认允许成员共享历史。');
+    if (!availableTargets.some(item => item.pool) && !currentDest?.local) notes.push('要复制到聚合，请先在目标电脑的「配置中心 → 多账号管理」启用聚合，并更新接收端。');
+    crossClientNote.hidden = !notes.length;
+    crossClientNote.textContent = notes.join(' ');
   }
 
   function clearPreview() {
@@ -589,12 +701,12 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
     transportField.hidden = isLocal;
     lanAddressField.hidden = isLocal || transport.value === 'relay';
     info.textContent = isLocal
-      ? '本机跨客户端转移无需复制项目文件，将直接把会话导入目标客户端并指向所选目录。超长会话上下文会自动折叠以保证可继续对话。'
+      ? '保留原会话，导入选中的对话到目标工作区。直接使用所选目录，不复制项目文件。'
       : mode.value === 'filesOnly'
         ? '仅复制项目文件到目标新文件夹（不读取历史会话），并在目标电脑绑定为工作区；优先走局域网加密二进制直传。'
         : project
           ? '项目将写入新文件夹，不覆盖现有文件。下一步可筛选大文件和会话。'
-          : '会话副本保存在所选目录的新子文件夹内，后续对话使用所选目录。支持跨客户端转移（如 Codex ↔ Kimi ↔ Antigravity）。';
+          : '会话将关联所选工作区，后续对话使用该目录，不会覆盖项目文件。';
     updateCrossClientHint();
   }
 
@@ -629,9 +741,15 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
 
   sync();
   mode.addEventListener('change', sync);
+  mode.addEventListener('change', resetWorkspaceList);
   includeGit.addEventListener('change', sync);
   transport.addEventListener('change', sync);
-  account.addEventListener('change', () => { updateCrossClientHint(); clearPreview(); });
+  account.addEventListener('change', () => {
+    if (workspaces.value) directory.value = currentDest?.local ? spec.root || '' : '';
+    resetWorkspaceList();
+    updateCrossClientHint();
+    clearPreview();
+  });
   fields.addEventListener('input', clearPreview);
 
   select.onchange = () => {
@@ -640,6 +758,8 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
     connection = null;
     currentDest = null;
     availableTargets = [];
+    supportsWorkspaces = false;
+    resetWorkspaceList();
     directory.value = name.value = lanInput.value = '';
     details.hidden = start.hidden = progressBox.hidden = true;
     connect.hidden = false;
@@ -673,20 +793,23 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
       if (dest.machineId && dest.machineId !== data.machineId) throw new Error('目标电脑身份已变化，请重新配对。');
       let agents = Array.isArray(data.agents) ? data.agents : [];
       if (dest.local) {
-        agents = agents.filter(a => a.id !== agent);
+        agents = agents.filter(a => a.id !== agent && (!spec.poolOnly || a.pool));
       }
       if (!agents.length) {
+        if (spec.poolOnly) throw new Error('暂无可转入的聚合。请先在本机「配置中心 → 多账号管理」启用目标聚合，再从独立账号或「已接收」中选择会话。');
         throw new Error(dest.local ? '本机暂无其他已接入的客户端或账号可接收。' : '目标电脑尚未接入支持的客户端（Codex / Kimi / Antigravity）。');
       }
       // Put same client first for remote machine; put other clients first for local machine
       agents.sort((a, b) => {
         const aSame = (a.client || client) === client;
         const bSame = (b.client || client) === client;
-        if (aSame !== bSame) return dest.local ? (aSame ? 1 : -1) : (aSame ? -1 : 1);
+        if (aSame !== bSame) return dest.local && !spec.poolOnly ? (aSame ? 1 : -1) : (aSame ? -1 : 1);
+        if (!!a.pool !== !!b.pool) return a.pool ? 1 : -1;
         return String(a.label || a.id).localeCompare(String(b.label || b.id));
       });
       availableTargets = agents;
-      currentDest = dest;
+      supportsWorkspaces = data.workspacePicker === true;
+      currentDest = { ...dest, machineId: data.machineId };
       account.replaceChildren(...agents.map(a => {
         const badge = a.client && a.client !== client ? ` [跨客户端 · ${CLIENT_LABELS[a.client] || a.client}]` : '';
         return option((a.label || a.id) + badge, a.id);
@@ -697,6 +820,7 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
         directory.value = spec.root;
       }
       sync();
+      resetWorkspaceList();
       status.textContent = '';
     } catch (error) {
       connection?.close();
@@ -886,7 +1010,7 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
           retrySpec,
           connection: ownedConnection,
           extraClose: pinnedSource.close,
-          run: (onProgress, signal) => transferParts(pinnedSource.call, ownedConnection, meta, transferOptions, (bytes, detail) => {
+          run: (onProgress, signal) => transferParts(pinnedSource.call, retrySpec.destLocal ? pinnedSource : ownedConnection, meta, transferOptions, (bytes, detail) => {
             onProgress(bytes, detail);
             handleProgress(bytes, detail);
           }, signal)
@@ -916,7 +1040,14 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
         res.dest,
         '在目标电脑的「管理客户端」选择「' + res.label + '」。'
       ];
+      if (res.warning) doneLines.push(res.warning);
       status.textContent = doneLines.join('\n');
+      if (currentDest?.local && onOpenLocal && res.ids?.length && res.agent) {
+        const open = element('button', '打开「' + res.label + '」会话', 'action-button primary');
+        open.type = 'button';
+        open.onclick = () => onOpenLocal(res.agent, res.ids[0]);
+        commit.append(open);
+      }
       fields.hidden = true;
     } catch (error) {
       if (closed) return;
@@ -941,6 +1072,7 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
       start.disabled = !valid;
     }
   };
+  if (spec.poolOnly) connect.click();
 }
 
 async function prepareRetry(sender, options, selection) {
@@ -964,7 +1096,56 @@ async function prepareRetry(sender, options, selection) {
   }
 }
 
-export async function retryWorkspaceCopy({ row, api, relay, copyTasks, onToast, onOpenCenter }) {
+async function resumeTransfer(row, sender, receiver, progress, signal, automatic) {
+  const { sourceId, receiverId, mode } = row.resume;
+  if (!sourceId || !receiverId || !['lan', 'batch'].includes(mode)) throw new Error('原任务编号不完整，请重新检查复制内容。');
+  const src = { id: sourceId, peerId: receiverId };
+  const dst = { id: receiverId, peerId: sourceId };
+  const meta = { id: sourceId, bytes: row.totalBytes, files: row.totalFiles, threads: row.totalThreads, resumeVersion: 1 };
+  let sourceError;
+  const sourceState = await sender.call('reconnect', src).catch(error => { sourceError = error; });
+  const saved = completedResult(sourceState);
+  if (saved) return recoveredResult(saved, row.transport);
+  signal.throwIfAborted();
+  const options = { resume: { ...row.resume, bytes: row.bytes, files: row.files }, compress: true, sameMachine: row.retrySpec.destLocal };
+  // A LAN transfer is owned by the two hosts. Monitoring it after navigation
+  // must neither open an unsolicited popup nor start another push.
+  if (mode === 'lan' && sourceState?.pushing) {
+    const received = completedResult(await receiver?.call('reconnect', dst).catch(() => null));
+    if (received) return recoveredResult(received, 'lan');
+    return transferParts(sender.call, receiver, meta, options, progress, signal);
+  }
+  if (!receiver) throw new Error('请点击继续并在目标电脑确认连接，核对上次保存结果。');
+  const targetState = await receiver.call('reconnect', dst);
+  const received = completedResult(targetState);
+  if (received) {
+    if (mode === 'batch' && sourceState?.phase === 'streaming') await sender.call('cancel', src).catch(() => {});
+    return recoveredResult(received, row.transport);
+  }
+  if (sourceError) throw sourceError;
+  signal.throwIfAborted();
+  if (targetState.phase !== 'missing' && sourceState.phase !== 'missing') {
+    if (mode === 'lan' && sourceState.retryLan) {
+      const pushed = await sender.call('push', { ...src, resume: true });
+      if (!pushed.ok) throw new Error(pushed.reason || '原直传暂时无法恢复，请稍后继续。');
+      return transferParts(sender.call, receiver, meta, options, progress, signal);
+    }
+    if (mode === 'batch' && Number.isInteger(targetState.seq) &&
+        targetState.seq >= sourceState.firstSeq && targetState.seq <= sourceState.seq) {
+      Object.assign(options.resume, { seq: targetState.seq, bytes: targetState.progress?.bytes, files: targetState.progress?.files });
+      return transferParts(sender.call, receiver, meta, options, progress, signal);
+    }
+  }
+  // Automatic navigation never rescans or starts a new copy. A fresh attempt
+  // is allowed only by an explicit retry after both hosts have answered.
+  if (automatic) throw new Error('原传输已失效，点击继续可按原选择重试并核对目标目录。');
+  if (sourceState.phase !== 'missing') await sender.call('cancel', src).catch(() => {});
+  if (targetState.phase !== 'missing') await receiver.call('cancel', dst).catch(() => {});
+  progress(0, { resume: null, files: 0 });
+  return null;
+}
+
+export async function retryWorkspaceCopy({ row, api, relay, copyTasks, onToast, onOpenCenter, automatic = false }) {
   const spec = row?.retrySpec;
   if (!spec || !copyTasks) {
     onToast?.({
@@ -975,9 +1156,13 @@ export async function retryWorkspaceCopy({ row, api, relay, copyTasks, onToast, 
     return;
   }
 
+  const isSync = spec.kind === 'sync';
+  const pull = isSync && spec.syncDirection === 'pull';
+  const direct = !spec.destLocal && spec.destOrigin;
+  if (automatic && (!row.resume || direct && (pull || row.resume.mode !== 'lan'))) return;
   // Direct cross-origin popup must be triggered synchronously inside the click gesture
   let pendingDirect = null;
-  if (!spec.destLocal && spec.destOrigin) {
+  if (direct && !automatic) {
     try {
       pendingDirect = directConnection(spec.destOrigin);
       pendingDirect.catch(() => {});
@@ -991,13 +1176,12 @@ export async function retryWorkspaceCopy({ row, api, relay, copyTasks, onToast, 
     }
   }
 
-  const isSync = spec.kind === 'sync';
-  const pull = isSync && spec.syncDirection === 'pull';
   const sourceHostId = spec.sourceHostId || (relay?.active ? (relay.getStatus?.().hostId || '') : '');
   const localPinned = createPinnedSource(api, relay, sourceHostId);
   let targetConn = null;
 
   const handle = copyTasks.startTask({
+    existing: row,
     title: spec.title || row.title || '项目与会话',
     targetMachine: spec.destLabel || row.targetMachine || '',
     sourceClient: spec.sourceClient || row.sourceClient || '',
@@ -1005,10 +1189,12 @@ export async function retryWorkspaceCopy({ row, api, relay, copyTasks, onToast, 
     sourceRoot: isSync ? (spec.localDir || row.sourceRoot || '') : (spec.sourceRoot || row.sourceRoot || ''),
     withFiles: isSync ? true : Boolean(spec.withFiles),
     syncDirection: isSync ? (spec.syncDirection || '') : '',
-    totalBytes: 0,
-    totalFiles: 0,
-    totalThreads: 0,
-    initialTransport: spec.destLocal ? 'local' : spec.transport === 'relay' ? 'relay' : 'lan',
+    totalBytes: row.totalBytes || 0,
+    totalFiles: row.totalFiles || 0,
+    totalThreads: row.totalThreads || 0,
+    unchangedFiles: row.unchangedFiles || 0,
+    unchangedBytes: row.unchangedBytes || 0,
+    initialTransport: row.transport || (spec.destLocal ? 'local' : spec.transport === 'relay' ? 'relay' : 'lan'),
     retrySpec: spec,
     connection: null,
     extraClose: () => {
@@ -1020,13 +1206,20 @@ export async function retryWorkspaceCopy({ row, api, relay, copyTasks, onToast, 
       let preparedMeta = null;
       let preparedSender = null;
       try {
-        onProgress(0, {
+        onProgress(row.resume ? row.bytes : 0, {
           phase: 'connecting',
-          currentFile: pendingDirect ? '请在接收窗口确认来源…' : '正在连接目标电脑…'
+          currentFile: pendingDirect ? '请在接收窗口确认来源…' : row.resume ? '正在核对两台电脑的传输进度…' : '正在连接目标电脑…'
         });
         signal.throwIfAborted();
-        targetConn = await openTargetFromSpec(spec, { api, relay, signal, pendingDirect });
+        if (spec.destLocal) targetConn = localPinned;
+        else if (!automatic || !direct) targetConn = await openTargetFromSpec(spec, { api, relay, signal, pendingDirect });
         signal.throwIfAborted();
+
+        if (row.resume) {
+          const recovered = await resumeTransfer(row, pull ? targetConn : localPinned, pull ? localPinned : targetConn, onProgress, signal, automatic);
+          if (recovered) return recovered;
+          signal.throwIfAborted();
+        }
 
         if (isSync) {
           const sender = pull ? targetConn : localPinned;
@@ -1103,6 +1296,7 @@ export async function retryWorkspaceCopy({ row, api, relay, copyTasks, onToast, 
         });
         preparedMeta = null;
         return await transferParts(localPinned.call, targetConn, meta, {
+          retryExisting: { includeBuild: Boolean(spec.includeBuild), includeSecrets: Boolean(spec.includeSecrets) },
           agent: spec.targetAgent,
           directory: spec.directory,
           name: spec.name,
@@ -1122,7 +1316,7 @@ export async function retryWorkspaceCopy({ row, api, relay, copyTasks, onToast, 
     }
   });
 
-  onOpenCenter?.('transfers');
+  if (!automatic) onOpenCenter?.('transfers');
   void handle.promise.catch(() => {});
 }
 
@@ -1372,6 +1566,7 @@ export function openWorkspaceSync({ row, content, element, api, relay, copyTasks
       };
       const receiverDir = current.pull ? current.localDir : current.remoteDir;
       const handle = copyTasks.startTask({
+        ownerId: row.id,
         title: row.title,
         targetMachine: row.targetMachine || baseSpec.destLabel || '',
         sourceClient: baseSpec.sourceClient || '',

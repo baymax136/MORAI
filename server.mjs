@@ -80,6 +80,7 @@ import { codexPoolId, createCodexPool } from './lib/providers/codex/pool.mjs';
 import { createAccountPool } from './lib/providers/account-pool.mjs';
 import { createContinuityProvider } from './lib/providers/continuity.mjs';
 import { createWorkspaceCopy } from './lib/workspace-copy.mjs';
+import { accountImports } from './lib/workspace-imports.mjs';
 import { createKimiProvider } from './lib/providers/kimi/index.mjs';
 import { defaultKimiHome } from './lib/providers/kimi/platform.mjs';
 import { checkAccountAuthStatus, CLIENT_DISPLAY_NAMES, createAccountAuthManager, createAccountStore, syncKimiSharedSessionsLink } from './lib/accounts.mjs';
@@ -262,7 +263,7 @@ const threadReads = createThreadReads(join(moraiData, 'thread-reads.sqlite'));
 
 function decorateThreadList(agent, index) {
   const shared = sharedThreadAccounts(providerRegistry.list()).get(agent);
-  return threadReads.decorate(agent, index, { shared });
+  return threadReads.decorate(agent, importsFor(agent)?.merge(index) || index, { shared });
 }
 
 async function acknowledgeResult(request, response, agent, threadId) {
@@ -476,19 +477,42 @@ function inbox(client) {
   return providerRegistry.get(client + '-inbox') ?? providerRegistry.register(
     createContinuityProvider({ client, moraiData, lookup: nativeAccount, uploads, onActivity }));
 }
+// Codex uses its native pool for execution. Keep the portable history
+// separate until the first user message starts a real managed pool thread.
+let codexPoolImports;
+function importStore(client, account, create = false) {
+  if (account === codexPoolId) {
+    if (!codexPoolImports && (create || existsSync(join(moraiData, 'codex-pool-imports', 'threads.json')))) {
+      codexPoolImports = createContinuityProvider({
+        client: 'codex', storageName: 'codex-pool-imports', moraiData, lookup: nativeAccount, uploads, onActivity
+      });
+    }
+    return codexPoolImports;
+  }
+  if (account?.endsWith('-pool')) return providerRegistry.get(account);
+  return create ? inbox(client) : providerRegistry.get(client + '-inbox');
+}
+function importsFor(agent) {
+  const provider = providerRegistry.get(agent);
+  if (!provider || agent.endsWith('-inbox') || !pools.has(provider.client)) return null;
+  const native = agent === 'codex' ? { ...provider, listThreads: availableThreads } : provider;
+  return accountImports(native, importStore(provider.client, agent));
+}
 for (const client of pools.keys()) {
   registerPool(client);
   if (existsSync(join(moraiData, client + '-inbox', 'threads.json'))) inbox(client);
 }
 const workspaceCopy = createWorkspaceCopy({
   machineId: machine.id,
+  dataDir: moraiData,
+  received: (client, account) => importStore(client, account),
   privateDirs: [moraiData, codexHome, options['kimi-home'], options['antigravity-home']],
   source(agent) {
-    if (agent !== 'codex') return providerRegistry.get(agent);
+    if (agent !== 'codex') return importsFor(agent)?.source() || providerRegistry.get(agent);
     if (!codexEnabled) return;
     const pages = new Map();
-    return {
-      client: 'codex', listThreads: () => availableThreads({ overview: true }), findThread: key => findThread(key),
+    const native = {
+      id: 'codex', client: 'codex', listThreads: () => availableThreads({ overview: true }), findThread: key => findThread(key),
       withHistorySession: fn => appServer(request => fn(request)),
       async readFullHistory(key, sessionRequest, onPage) {
         const row = findThread(key);
@@ -523,19 +547,35 @@ const workspaceCopy = createWorkspaceCopy({
         return commandDetail({ turns: [{ items: [pages.get(itemId)].filter(Boolean) }] }, itemId);
       }
     };
+    return accountImports(native, importStore('codex', 'codex'))?.source() || native;
   },
   targets: client => providerRegistry.summaries()
     .filter(a => ['codex', 'kimi', 'antigravity'].includes(a.client)
       && (!client || a.client === client)
-      && !a.id.endsWith('-inbox')
-      && !a.id.endsWith('-pool'))
-    .map(({ id, label, client: itemClient }) => ({ id, label, client: itemClient })),
-  async register(client, account, conversations, cwd) {
-    const dest = inbox(client);
-    const ids = dest.importConversations(conversations, account);
-    if (!ids.length) await dest.createWorkspace({ path: cwd, name: basename(cwd) || '接收的项目' });
+      && !a.id.endsWith('-inbox'))
+    .map(({ id, label, client: itemClient }) => ({ id, label, client: itemClient, pool: id.endsWith('-pool') })),
+  async register(client, account, conversations, cwd, { createdProject = false } = {}) {
+    const target = providerRegistry.get(account);
+    if (!target || target.client !== client || account.endsWith('-inbox')) {
+      throw Object.assign(new Error('所选账号或聚合已停用，请重新选择接收目标。'), { status: 409 });
+    }
+    const ids = [];
+    let warning;
+    const workspace = { path: cwd, name: basename(cwd) || '接收的项目' };
+    if (conversations.length) {
+      const dest = importStore(client, account, true);
+      // Native Kimi / Antigravity pools choose a member on the first send.
+      ids.push(...dest.importConversations(conversations, dest === target ? undefined : account));
+      if (createdProject && client === 'kimi' && !account.endsWith('-pool')) {
+        try { await target.createWorkspace({ ...workspace, preserveExisting: true }); }
+        catch { warning = '已保存到 MORAI 的 Kimi 工作区，未能更新 Kimi 的本地项目列表。'; }
+      }
+    } else {
+      if (account === 'codex') saveCustomWorkspace(codexSharedWorkspacesPath, workspace);
+      else await target.createWorkspace({ ...workspace, preserveExisting: true });
+    }
     currentMachine();
-    return { agent: dest.id, label: dest.label, client, ids };
+    return { agent: target.id, label: target.label, client, ids, warning };
   }
 });
 machine.defaultAgent = providerRegistry.defaultId();
@@ -2065,6 +2105,7 @@ async function handleProviderRequest(provider, subPath, request, response, endpo
   const [, resource, threadId, action, fileId, ...extra] = subPath.split('/');
   const threadRoute = resource === 'threads' && providerThreadIdPattern.test(threadId ?? '') && !extra.length;
   if (!threadRoute) return json(response, 404, { error: '找不到该会话或操作。' });
+  provider = importsFor(provider.id)?.route(threadId) || provider;
   if (desktopChats.includes(provider) && !['stream', 'history', 'items', 'send', 'activate', 'interrupt', 'read'].includes(action)) {
     return json(response, 405, { error: '请在远程画面中操作 ' + provider.label + '。' });
   }
@@ -2574,9 +2615,9 @@ async function configure(request, response, endpoint, pathname, searchParams) {
   const hasAccess = () => hasManagementAccess(cookies, endpoint, request);
   const locked = () => json(response, 401, { error: '请打开启动窗口中的管理链接，或输入当前启用的长效配对码。' });
   if (!hasAccess()) return locked();
-  const copyRoute = post && pathname.match(/^\/api\/configuration\/copy\/(prepare|select|read|targets|folders|begin|write|cancel|push|status|scan-dir)$/);
+  const copyRoute = post && pathname.match(/^\/api\/configuration\/copy\/(prepare|select|read|targets|folders|workspaces|begin|write|cancel|push|status|reconnect|verify|scan-dir)$/);
   if (copyRoute) {
-    const maxBody = ['write', 'prepare', 'select'].includes(copyRoute[1]) ? 12 * 1024 * 1024 : 65536;
+    const maxBody = ['write', 'prepare', 'select', 'verify'].includes(copyRoute[1]) ? 12 * 1024 * 1024 : 65536;
     const body = await readJson(request, maxBody);
     if (!hasAccess()) return locked();
     const result = await workspaceCopy.request(copyRoute[1], body);
@@ -3450,6 +3491,9 @@ async function handleRequest(request, response) {
           (pathname.startsWith('/api/control/') && pathname !== '/api/control/cdp')) {
         return json(response, 403, { error: '电脑端未允许接入 Codex。' });
       }
+    }
+    if (threadRoute && importsFor('codex')?.find(threadId)) {
+      return await handleProviderRequest(codexProviderDescriptor, pathname.slice(4), request, response, endpoint, cookies, searchParams, long);
     }
     if (request.method === 'GET' && pathname === '/api/client-defaults') {
       readKimiDefaultModels();
@@ -4454,6 +4498,7 @@ async function shutdown() {
   relayHost?.close();
   accountAuth.closeAll();
   await workspaceCopy.close();
+  await codexPoolImports?.close();
   await copiedCodex?.close();
   catalog?.db.close();
   chatgptPhoneLogin?.revoke();

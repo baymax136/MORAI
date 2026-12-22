@@ -1,9 +1,9 @@
 import { icon, referenceIcon } from './icons.js';
 import { installQuickSettings } from './quick-settings.js?v=voice-center-4';
 import { bindPetSize, isSettingLocked, lockControls } from './setting-controls.js';
-import { initRelayTransport } from './relay-transport.js?v=copy-select-1';
-import { openWorkspaceCopy, openWorkspaceSync, retryWorkspaceCopy } from './workspace-copy.js?v=copy-select-1';
-import { createCopyTaskManager } from './copy-tasks.js?v=copy-select-1';
+import { initRelayTransport } from './relay-transport.js?v=copy-resume-1';
+import { openWorkspaceCopy, openWorkspaceSync, retryWorkspaceCopy } from './workspace-copy.js?v=copy-resume-1';
+import { createCopyTaskManager } from './copy-tasks.js?v=copy-resume-1';
 import { installConversationActivity } from './conversation-activity.js?v=retry-fix-1';
 import { copyText, element, formatTime, transcriptSearchContent } from './message.js';
 import { installPairing } from './pairing.js?v=pwa-colors-1';
@@ -642,8 +642,9 @@ const copyTasks = createCopyTaskManager({
   indicator: copyActivity,
   onToast: showAppToast,
   onOpenCenter: tab => conversationActivity?.open?.(tab || 'transfers'),
-  onRetry: row => retryWorkspaceCopy({
+  onRetry: (row, { automatic = false } = {}) => retryWorkspaceCopy({
     row,
+    automatic,
     api,
     relay: window.__moraiRelay,
     copyTasks,
@@ -2949,7 +2950,7 @@ function pickerMenu(title, glyph, label, value, back, { pinAction, deleteAction,
   const client = agentInfo()?.client || activeAgent;
   if (copy && ['codex', 'kimi', 'antigravity'].includes(client)) {
     const caption = copy.threadId ? '复制会话到另一台电脑' : '复制工作区到另一台电脑';
-    content.append(sheetAction('computer', caption, () => {
+    const openCopy = (poolOnly = false) => {
       const relay = window.__moraiRelay;
       const activeHostId = relay?.active ? relay.getStatus?.().hostId : '';
       const destinations = [
@@ -2957,7 +2958,7 @@ function pickerMenu(title, glyph, label, value, back, { pinAction, deleteAction,
           .map(m => ({ id: m.origin, origin: m.origin, label: m.name + '（直连）', machineId: m.id, hint: m.origin })),
         ...(relay?.savedMachines?.() ?? []).filter(m => m.hostId && m.hostId !== activeHostId)
           .map(m => ({ id: m.hostId, label: (m.machineName || 'MORAI') + '（公网已配对）', isRelay: true, hint: m.hostId.slice(-8), open: () => relay.openCopy(m.hostId) })),
-        { id: '__local__', local: true, label: (machine.name || '本机') + '（转到其他客户端）', machineId: machine.id }
+        { id: '__local__', local: true, label: (machine.name || '本机') + (poolOnly ? '（本机聚合）' : '（本机账号或聚合）'), machineId: machine.id }
       ];
       const canFetchOnline = Boolean(relay?.active && relay.fetchOnlineHosts &&
         (!relay.serverInfo?.authMode || relay.serverInfo.authMode === 'subscription'));
@@ -2979,11 +2980,24 @@ function pickerMenu(title, glyph, label, value, back, { pinAction, deleteAction,
             };
           });
       } : null;
-      openWorkspaceCopy({ content: showSheet(caption, false, back), client, machine, destinations, loadDestinations,
-        agent: activeAgent, api, relay, element, picker: computerFolderPicker, spec: { title, ...copy },
+      const copyMachine = machine.id;
+      openWorkspaceCopy({ content: showSheet(poolOnly ? '转入本机聚合' : caption, false, back), client, machine,
+        destinations: poolOnly ? destinations.filter(dest => dest.local) : destinations,
+        loadDestinations: poolOnly ? null : loadDestinations,
+        agent: activeAgent, api, relay, element, picker: computerFolderPicker, spec: { title, ...copy, poolOnly },
+        onOpenLocal: async (agent, thread) => {
+          if (machine?.id !== copyMachine) return;
+          sheet.close();
+          await refreshClients();
+          if (machine?.id !== copyMachine) return;
+          activityAgent = agent;
+          await switchAgent(agent, thread);
+        },
         copyTasks, onBackground: () => { if (sheet.open) sheet.close(); },
         onDismiss: handler => { dismissSheetContent = handler; } });
-    }));
+    };
+    content.append(sheetAction('computer', caption, () => openCopy()));
+    content.append(sheetAction('handoff', '转入本机聚合', () => openCopy(true)));
   }
   if (pinAction) content.append(sheetAction('pin', pinAction.label, event => pinAction.run(event, feedback)));
   content.append(sheetAction(glyph, label, async () => {
@@ -7375,7 +7389,10 @@ async function enterApp() {
   }
   pairing.hide();
   paired = true;
-  if (machine?.id) conversationActivity.start(machine);
+  if (machine?.id) {
+    conversationActivity.start(machine);
+    copyTasks.recover();
+  }
   threadTrigger.disabled = false;
   floatingPet?.syncVisibility?.();
   if (!window.__moraiAndroid || !customPets.some(pet => pet.id === floatingPet.getSkin() && pet.kind === 'live2d')) {
@@ -7495,6 +7512,7 @@ const showHome = location.pathname === '/' && new URLSearchParams(location.searc
 const relay = await initRelayTransport({
   autoConnect: !showHome,
   onHostChange: switchAndroidHost,
+  hasActiveTransfers: () => copyTasks.activeCount() > 0,
   onTransportReady: restoreLocalPet
 });
 const hideRelayBadge = byId('morai-relay-hide');
