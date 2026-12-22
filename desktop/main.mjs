@@ -5,6 +5,8 @@ import { mkdir, mkdtemp, readFile, rmdir, writeFile } from 'node:fs/promises';
 import { checkRelease, downloadRelease, newer, targetFor } from './updates.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createDesktopUpdates } from './update-controller.mjs';
+import { createMobileLauncher } from './update-mobile.mjs';
+import { stagedAndroid } from './update-android.mjs';
 import { nativeInstaller } from './update-installer.mjs';
 import { parseGroup } from './update-channel.mjs';
 import { updateDirectory } from './update-storage.mjs';
@@ -30,7 +32,7 @@ import { createMacAccessCheck, macSettingsUrl } from './mac-access.mjs';
 const execute = promisify(execFile);
 const workspace = fileURLToPath(new URL('../', import.meta.url));
 let serviceRoot = workspace;
-let updates, rendererReady = false;
+let updates, mobileTimer, publishing = false, rendererReady = false;
 const settingsPath = join(app.getPath('userData'), 'launcher.json');
 const relaySiteUrl = 'https://morai.huivos.com/';
 const relayPortalUrl = new URL('/portal', relaySiteUrl).href;
@@ -423,11 +425,28 @@ function setupUpdates() {
     }
   });
   updates.start();
+  const mobile = createMobileLauncher({
+    updates,
+    exchange: message => configuration.desktopUpdate('mobile', message),
+    run: (action, guard) => updateAction(action, undefined, guard),
+    onError: error => appendLog('手机发起更新失败：' + error.message)
+  });
+  mobileTimer = setInterval(() => {
+    if (desktopHealthy() && !state.updating) void mobile.tick().catch(() => {});
+  }, 2200).unref();
 }
 
-async function updateAction(action, value) {
+async function updateAction(action, value, guard) {
   if (action === 'ready') { rendererReady = true; return; }
   if (!updates) throw Error('当前桌面版不支持同步更新，请先更新完整安装包。');
+  if (action === 'status') return { ...updates.status(), ...publishing && { active: true } };
+  if (publishing || state.updating || quitting) throw Error('正在处理更新，请稍后重试。');
+  publishing = true;
+  try { return await performUpdate(action, value, guard); }
+  finally { publishing = false; }
+}
+
+async function performUpdate(action, value, guard) {
   const confirm = async (message, detail, label) => (await dialog.showMessageBox(mainWindow, {
     type: 'question', message, detail, buttons: [label, '取消'], defaultId: 1, cancelId: 1
   })).response === 0;
@@ -442,12 +461,20 @@ async function updateAction(action, value) {
     clipboard.writeText(updates.invitation());
   } else if (action === 'leave') {
     if (await confirm('退出当前更新组？', '本机将停止同步并取消尚未安装的更新。已生效的修复会保留。发起端退出后，原邀请失效。', '退出更新组')) updates.forget();
+  } else if (action === 'mobile') {
+    const enabled = updates.status().mobile;
+    if (enabled || await confirm('允许已授权的手机发起整组更新？',
+      '同账号的公网管理端和已解锁配置中心的直连设备可以通过组内电脑请求更新。源码修复会签名并运行选定目录中未提交的代码。手机不能改目录或上传程序。', '允许手机更新')) {
+      updates.setMobile(!enabled);
+    }
   } else if (action === 'official') {
+    guard?.();
     updates.publish();
   } else if (action === 'directory' || action === 'source') {
     const before = updates.status();
     if (before.role !== 'publisher') throw Error('仅发起端可打包本地修复。');
     let source = before.source;
+    if (guard && !source) throw Error('请先在发起端选择并信任源码目录。');
     if (!source || action === 'directory') {
       const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
         title: '选择本机 MORAI 源码仓库', properties: ['openDirectory']
@@ -463,8 +490,9 @@ async function updateAction(action, value) {
       const bytes = await packInBackground(source, {
         dataDir: dataDirectory(), installed: app.isPackaged ? app.getAppPath() : undefined
       });
-      if (updates.status().source !== source) throw Error('更新组已更改，请重新打包。');
-      updates.publish(bytes);
+      if (quitting || updates.status().source !== source || checkSource(source).root !== source) throw Error('更新组已更改，请重新打包。');
+      guard?.();
+      updates.publish(bytes, stagedAndroid(source));
     }
   } else if (action === 'local') {
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
@@ -476,7 +504,7 @@ async function updateAction(action, value) {
       if ((await stat(file)).size > bundleLimit) throw Error('修复包过大，请使用完整安装包。');
       updates.publish(await readFile(file));
     }
-  } else if (action === 'retry') updates.retry();
+  } else if (action === 'retry') { guard?.(); updates.retry(); }
   else if (action !== 'status') throw Error('不支持的更新操作。');
   if (action !== 'status') void updates.tick();
   return updates.status();
@@ -733,6 +761,7 @@ else {
     if (quitting) return;
     event.preventDefault();
     quitting = true;
+    clearInterval(mobileTimer);
     updates?.close();
     accessAbort.abort();
     stopCdpPolling();

@@ -10,10 +10,10 @@
   <link rel="apple-touch-icon" href="/morai-icon-192.png">
   <title>MORAI · 用手机继续桌面 AI 会话</title>
   <link rel="stylesheet" href="/app.css?v=voice-center-4">
-  <link rel="stylesheet" href="/configuration.css?v=voice-focus-6">
+  <link rel="stylesheet" href="/configuration.css?v=group-updates-1">
   <link rel="stylesheet" href="/quick-settings.css?v=voice-center-4">
   <link rel="stylesheet" href="/landing.css?v=pwa-colors-1">
-  <script src="/app.js?v=desktop-update-1" type="module"></script>
+  <script src="/app.js?v=group-updates-1" type="module"></script>
 </head>
 <body>
   <div id="app-toast-stack" class="app-toast-stack" aria-live="polite" aria-atomic="false"></div>
@@ -568,6 +568,7 @@
           <a href="#config-notifications" data-admin hidden><span data-icon="sparkles"></span>任务与通知</a>
           <span class="config-nav-heading">连接与管理</span>
           <a id="config-nav-login" href="#config-login"><span data-icon="shield"></span>管理解锁</a>
+          <a href="#config-updates" data-admin hidden><span data-icon="refresh"></span>多设备更新</a>
           <a href="#config-pairing" data-admin hidden><span data-icon="scan"></span>配对与二维码</a>
           <a href="#config-network" data-admin hidden><span data-icon="computer"></span>网络入口</a>
           <a href="#config-relay" data-admin hidden><span data-icon="link"></span>公网安全中继</a>
@@ -893,6 +894,45 @@
             </div>
           </form>
           <p id="config-notifications-status" role="status"></p>
+        </section>
+        <section id="config-updates" class="config-panel" data-admin hidden>
+          <div class="config-title">
+            <h2>多设备更新</h2>
+            <button id="updates-refresh" class="action-button" type="button"><span data-icon="refresh"></span>刷新</button>
+          </div>
+          <p id="updates-info" class="config-hint">正在连接更新发起端…</p>
+          <p id="updates-message" role="status"></p>
+          <div id="updates-body" hidden>
+            <div class="updates-controls">
+              <label for="updates-channel">更新内容</label>
+              <select id="updates-channel">
+                <option value="source">本地修复 · 优先热更新</option>
+                <option value="official">官网正式版</option>
+              </select>
+              <p id="updates-hint" class="config-hint"></p>
+              <button id="updates-all" class="action-button primary" type="button" disabled>一键更新全部</button>
+            </div>
+            <div id="updates-android" hidden>
+              <div><strong id="updates-phone"></strong><small id="updates-phone-hint"></small></div>
+              <button id="updates-membership" class="action-button" type="button">加入同步</button>
+              <button id="updates-install" class="action-button primary" type="button" hidden>安装更新</button>
+            </div>
+            <div class="updates-heading">
+              <h3 id="updates-summary">组内设备</h3>
+              <span id="updates-count" class="config-badge"></span>
+            </div>
+            <div id="updates-devices"></div>
+            <button id="updates-retry" class="action-button" type="button" hidden>重试未完成的设备</button>
+          </div>
+          <dialog id="updates-confirm" aria-labelledby="updates-confirm-title">
+            <h3 id="updates-confirm-title">确认更新</h3>
+            <p id="updates-confirm-detail"></p>
+            <label id="updates-include" hidden><input id="updates-include-phone" type="checkbox" checked> 将此 Android 加入更新组</label>
+            <div class="config-actions">
+              <button id="updates-cancel" class="action-button" type="button" autofocus>取消</button>
+              <button id="updates-submit" class="action-button primary" type="button">确认更新</button>
+            </div>
+          </dialog>
         </section>
         <section id="config-transfer" class="config-panel" data-admin hidden>
           <h2>配置迁移</h2>

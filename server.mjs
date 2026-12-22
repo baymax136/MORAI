@@ -104,6 +104,7 @@ import { loadRelayConfig, normalizeRelayConfig, publicRelayConfig, writeRelayCon
 import { createRelayDeviceStore, loadOrCreateHostIdentity, rotateHostIdentity } from './lib/relay-devices.mjs';
 import { createRelayHostManager } from './lib/relay-host.mjs';
 import { serveUpdatePeer, syncRoute } from './desktop/update-channel.mjs';
+import { createMobileUpdates, mobileRoute } from './desktop/update-mobile.mjs';
 import { updateDirectory } from './desktop/update-storage.mjs';
 import { blockingWork, createLiveAssets } from './lib/desktop-update-service.mjs';
 import { computeKeyFingerprint, parseUserRelayKeyId } from './lib/tunnel-crypto.mjs';
@@ -813,6 +814,7 @@ const staticFiles = new Map([
   ['/', './public/index.html', 'text/html'],
   ['/settings', './public/index.html', 'text/html'],
   ['/configuration.js', './public/configuration.js', 'text/javascript'],
+  ['/configuration-updates.js', './public/configuration-updates.js', 'text/javascript'],
   ['/configuration-mcp.js', './public/configuration-mcp.js', 'text/javascript'],
   ['/configuration-transfer.js', './public/configuration-transfer.js', 'text/javascript'],
   ['/workspace-copy.js', './public/workspace-copy.js', 'text/javascript'],
@@ -2373,6 +2375,7 @@ const backupHomes = { codex: codexHome, kimi: options['kimi-home'], antigravity:
 const launcherSettingsPath = process.env.MORAI_LAUNCHER_SETTINGS_FILE;
 const updateDir = process.env.MORAI_DESKTOP_LAUNCHER === '1' && launcherSettingsPath && updateDirectory(launcherSettingsPath);
 const liveAssets = updateDir && createLiveAssets(staticFiles, publicPaths);
+const mobileUpdates = updateDir && createMobileUpdates({ dir: updateDir, dataDir: moraiData });
 let drainingUntil = 0;
 let pendingWrites = 0;
 const backupExtraFile = /^(?:thread-pins|workspaces)(?:-[a-z][a-z0-9_-]{1,31})?\.json$/;
@@ -2695,19 +2698,33 @@ async function configure(request, response, endpoint, pathname, searchParams) {
   const hasAccess = () => hasManagementAccess(cookies, endpoint, request);
   const locked = () => json(response, 401, { error: '请打开启动窗口中的管理链接，或输入当前启用的长效配对码。' });
   if (!hasAccess()) return locked();
-  if (post && updateDir && pathname === syncRoute) {
-    if (!isInternalRelayRequest(request) || request.headers['x-morai-update-owner'] !== '1' ||
-        !relayConfig.policy.allowConfiguration) return locked();
+  if (post && (pathname === syncRoute || pathname === mobileRoute)) {
+    const relay = isInternalRelayRequest(request);
+    if (!relay && pathname === syncRoute) return locked();
+    if (!updateDir) return json(response, 409, { error: '请用 MORAI 桌面版启动服务后再更新。' });
     const data = await readJson(request, 4096);
     const deviceId = request.headers['x-morai-remote-device'];
-    const device = relayDeviceStore.findById(deviceId);
-    if (!device || device.revoked || !hasAccess()) return locked();
-    try { return json(response, 200, serveUpdatePeer(updateDir, deviceId, data)); }
-    catch (error) { return json(response, 409, { error: error.code ? '更新包暂不可用。' : error.message }); }
+    if (relay) {
+      const device = relayDeviceStore.findById(deviceId);
+      if (request.headers['x-morai-update-owner'] !== '1' || !relayConfig.policy.allowConfiguration ||
+          !device || device.revoked) return json(response, 403, { error: '请使用发起端同一账号的已授权设备访问配置中心。' });
+    }
+    if (!hasAccess()) return locked();
+    try {
+      const reply = pathname === syncRoute
+        ? serveUpdatePeer(updateDir, deviceId, data, Date.now(), mobileUpdates.publisher)
+        : await mobileUpdates.request(data);
+      return json(response, 200, reply);
+    } catch (error) {
+      const message = error.code === 'HOST_OFFLINE' ? '更新发起端离线，请待它上线后刷新。' :
+        error.code || error instanceof TypeError || error instanceof SyntaxError ? '更新服务暂不可用，请稍后重试。' : error.message;
+      return json(response, 409, { error: message });
+    }
   }
   if (post && updateDir && pathname === '/api/configuration/desktop-updates/local') {
     if (!fromStartup || isInternalRelayRequest(request)) return locked();
-    const { action, batch } = await readJson(request, 1024);
+    const { action, batch } = await readJson(request, 4096);
+    if (action === 'mobile') return json(response, 200, mobileUpdates.desktop(batch));
     if (action === 'ready' || action === 'reserve') return json(response, 200, await desktopReadiness(action === 'reserve'));
     if (action === 'apply') {
       const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
@@ -3548,7 +3565,7 @@ async function handleRequest(request, response) {
   if (liveAssets && request.method === 'GET' && pathname === '/api/desktop-assets') {
     return json(response, 200, liveAssets.revision());
   }
-  if (updateDir && request.method === 'POST' && pathname !== syncRoute &&
+  if (updateDir && request.method === 'POST' && pathname !== syncRoute && pathname !== mobileRoute &&
       pathname !== '/api/configuration/desktop-updates/local' && pathname !== '/api/configuration/unlock') {
     if (Date.now() < drainingUntil) return json(response, 503, { error: 'MORAI 正在更新，请稍后重试。' });
     pendingWrites++;
@@ -4610,6 +4627,7 @@ async function shutdown() {
   shuttingDown = true;
   translatorService.flushCacheNow();
   taskNotifications.close();
+  mobileUpdates?.close();
   activityFeed.close();
   relayHost?.close();
   accountAuth.closeAll();

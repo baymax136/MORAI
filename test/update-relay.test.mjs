@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join, dirname } from 'node:path';
@@ -19,7 +19,9 @@ import { loadPublisher } from '../desktop/update-publisher.mjs';
 import { makeBundle } from '../desktop/update-bundle.mjs';
 import { createDesktopUpdates } from '../desktop/update-controller.mjs';
 import { createUpdateSlots } from '../desktop/update-slots.mjs';
-import { syncRoute } from '../desktop/update-channel.mjs';
+import { digestOf, syncRoute } from '../desktop/update-channel.mjs';
+import { apkBlock, apkName, stagedAndroid } from '../desktop/update-android.mjs';
+import { createMobileLauncher, createMobileUpdates, mobileRoute } from '../desktop/update-mobile.mjs';
 import { writeRecord } from '../desktop/update-storage.mjs';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
@@ -56,7 +58,7 @@ test('真实个人密钥中继把同一份签名包发到两台接收端，本�
   const publisher = join(tmp, 'publisher');
   const origin = 'http://127.0.0.1:' + await freePort();
   const assets = [...readFileSync(join(repo, 'server.mjs'), 'utf8').matchAll(/'\.\/(public\/[^']+)'/g)].map(m => m[1]);
-  const paths = new Set([...assets, 'server.mjs', 'assets/酱酱.mp3', 'build/icon.png', 'build/tray.ico', 'desktop/main.mjs',
+  const paths = new Set([...assets, 'server.mjs', 'lib/cdp-history.mjs', 'assets/酱酱.mp3', 'build/icon.png', 'build/tray.ico', 'desktop/main.mjs',
     'desktop/preload.cjs', 'desktop/index.html', 'scripts/start-cdp.mjs', 'scripts/start-cdp-guard.mjs', 'scripts/start-shared.mjs']);
   const source = join(tmp, 'source'), base = join(tmp, 'base');
   for (const root of [source, base]) {
@@ -64,9 +66,9 @@ test('真实个人密钥中继把同一份签名包发到两台接收端，本�
       mkdirSync(dirname(join(root, path)), { recursive: true });
       writeFileSync(join(root, path), readFileSync(join(repo, path)));
     }
-    for (const folder of ['lib', 'node_modules']) mkdirSync(join(root, folder));
+    mkdirSync(join(root, 'node_modules'));
   }
-  const css = ':root { --test-morai: green; }';
+  const css = readFileSync(join(base, 'public/app.css'), 'utf8') + '\n:root { --test-morai: green; }';
   writeFileSync(join(source, 'public/app.css'), css);
   const settings = join(publisher, 'launcher.json');
   writeRecord(settings, {});
@@ -154,4 +156,111 @@ test('真实个人密钥中继把同一份签名包发到两台接收端，本�
   assert.deepEqual(switched.sort(), ['Mac', 'Windows', 'publisher']);
   assert.deepEqual(hub.status().members.map(item => item.phase), ['done', 'done']);
   assert.ok(hub.status().members.every(item => item.batch === hub.status().self.batch));
+
+  // The phone can use its current trusted group member without navigating
+  // away from a conversation. Only the launcher can take the command.
+  const unpaired = await fetch(origin + mobileRoute, { method: 'POST',
+    headers: { origin, 'Content-Type': 'application/json', 'x-morai-update-owner': '1' },
+    body: JSON.stringify({ action: 'status' }) });
+  assert.equal(unpaired.status, 401);
+  const secondary = join(tmp, 'Windows');
+  const member = createMobileUpdates({ dir: join(secondary, 'desktop-updates'), dataDir: secondary });
+  t.after(() => member.close());
+  assert.equal((await member.request({ action: 'status' })).state, 'disabled');
+  hub.setMobile(true);
+  hub.setSource(source);
+  const commands = [];
+  const launcher = createMobileLauncher({
+    updates: hub, exchange: message => configuration.desktopUpdate('mobile', message),
+    onError(error) { throw error; },
+    async run(action, guard) {
+      guard();
+      commands.push(action);
+      if (action === 'retry') hub.retry();
+      else hub.publish(makeBundle(source, [...paths], privateKey, { title: '手机发起' }));
+    }
+  });
+  await launcher.tick();
+  const snapshot = await member.request({ action: 'status' });
+  assert.equal(snapshot.devices.length, 3);
+  assert.equal(snapshot.ready, true);
+  assert.equal(snapshot.source, true);
+  assert.equal(JSON.stringify(snapshot).includes('hostPublicKey'), false);
+  assert.equal(JSON.stringify(snapshot).includes(JSON.stringify(source).slice(1, -1)), false);
+  await member.request({ action: 'retry', group: snapshot.group, batch: snapshot.batch });
+  await launcher.tick();
+  await hub.tick();
+  await launcher.tick();
+  assert.deepEqual(commands, ['retry']);
+  const next = await member.request({ action: 'status' });
+  assert.notEqual(next.batch, snapshot.batch);
+  assert.equal(next.pending, '');
+  if (page) {
+    const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const errors = [];
+    phone.on('pageerror', error => errors.push(error.message));
+    phone.setDefaultTimeout(8000);
+    await phone.goto(management);
+    const nav = phone.locator('a[href="#config-updates"]');
+    await phone.waitForFunction(() => !document.getElementById('config-updates').hidden);
+    if (await phone.isVisible('#config-nav-toggle')) await phone.tap('#config-nav-toggle');
+    await nav.tap();
+    await phone.waitForSelector('#updates-devices .update-device');
+    assert.equal(await phone.locator('#updates-devices .update-device').count(), 3);
+    await phone.tap('#updates-all');
+    await phone.tap('#updates-cancel');
+    assert.equal((await member.request({ action: 'status' })).pending, '');
+    await phone.tap('#updates-all');
+    await phone.tap('#updates-submit');
+    await phone.waitForFunction(() => document.getElementById('updates-all').disabled);
+    assert.equal((await member.request({ action: 'status' })).pending, 'source');
+    await launcher.tick();
+    await hub.tick();
+    await launcher.tick();
+    assert.deepEqual(commands, ['retry', 'source']);
+    const published = await member.request({ action: 'status' });
+    assert.equal(published.error, '');
+    assert.equal(published.title, '手机发起');
+    await phone.tap('#updates-refresh');
+    await phone.waitForFunction(() => document.getElementById('updates-summary').textContent === '手机发起')
+      .catch(async () => assert.fail(JSON.stringify([errors, await phone.innerText('#config-updates')])));
+    for (const width of [320, 390, 768]) {
+      await phone.setViewportSize({ width, height: 800 });
+      assert.ok(await phone.evaluate(() => ['config-updates', 'updates-devices', 'updates-body'].every(id => {
+        const el = document.getElementById(id);
+        return el.scrollWidth <= el.clientWidth + 1;
+      })));
+    }
+    assert.deepEqual(errors, []);
+    await phone.close();
+  }
+  // A full-sized block must fit the actual relay. After a retry the old
+  // batch is invalid but the same content can resume from its next block.
+  const packageDir = join(source, 'release', 'android-update');
+  const payload = randomBytes(apkBlock + 123);
+  const android = { version: '0.1.35', code: 35, size: payload.length, id: digestOf(payload) };
+  mkdirSync(packageDir, { recursive: true });
+  writeFileSync(join(packageDir, apkName(android.version)), payload);
+  writeRecord(join(packageDir, 'current.json'), android);
+  hub.publish(makeBundle(source, [...paths], privateKey, { title: '带 Android 包的修复' }), stagedAndroid(source));
+  await hub.tick();
+  await launcher.tick();
+  const first = await member.request({ action: 'status' });
+  assert.deepEqual(first.android, android);
+  const read = (batch, offset) => member.request({ action: 'apk', group: first.group, batch, id: android.id, offset });
+  const start = await read(first.batch, 0);
+  assert.equal(Buffer.from(start.chunk, 'base64').length, apkBlock);
+  hub.retry();
+  await hub.tick();
+  await launcher.tick();
+  const retry = await member.request({ action: 'status' });
+  assert.notEqual(retry.batch, first.batch);
+  assert.deepEqual(retry.android, android);
+  await assert.rejects(read(first.batch, apkBlock), /批次/);
+  const end = await read(retry.batch, apkBlock);
+  assert.equal(end.offset, apkBlock);
+  assert.ok(Buffer.concat([start, end].map(part => Buffer.from(part.chunk, 'base64'))).equals(payload));
+  hub.setMobile(false);
+  await assert.rejects(read(retry.batch, 0), /允许手机/);
+  member.close();
 });

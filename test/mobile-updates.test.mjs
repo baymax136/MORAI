@@ -1,0 +1,219 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { createMobileLauncher, createMobileUpdates, mobileGroup } from '../desktop/update-mobile.mjs';
+import { digestOf, makeOffer, serveUpdatePeer } from '../desktop/update-channel.mjs';
+import { androidChunk, apkBlock, apkName, stagedAndroid } from '../desktop/update-android.mjs';
+import { readRecord, writeRecord } from '../desktop/update-storage.mjs';
+import { deviceStatus, synchronizeAndroid } from '../public/configuration-updates.js';
+
+function fixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'morai-mobile-qa-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let time = Date.now();
+  const config = { role: 'publisher', token: randomBytes(32).toString('hex'), hostId: 'publisher',
+    trusted: 'a'.repeat(64), hostPublicKey: 'b'.repeat(87), mobile: true, source: dir };
+  const group = mobileGroup(config);
+  const configFile = join(dir, 'group.json');
+  const offerFile = join(dir, 'offer.json');
+  const members = join(dir, 'members.json');
+  writeRecord(configFile, config);
+  const service = createMobileUpdates({ dir, now: () => time });
+  const self = { name: 'Baymax', platform: 'Windows', phase: 'idle', batch: '' };
+  const now = () => time;
+  const view = { role: 'publisher', self, source: dir, mobile: true, active: false };
+  const calls = [];
+  const launcher = createMobileLauncher({
+    now, updates: { status: () => ({ ...view }), mobileGroup: () => group },
+    exchange: message => service.desktop(message),
+    run: async (action, guard) => {
+      guard();
+      calls.push(action);
+      const offer = makeOffer({ bytes: action === 'source' ? Buffer.from('test') : null, title: '手机更新' });
+      writeRecord(offerFile, offer);
+      self.batch = offer.batch;
+    }
+  });
+  return { dir, group, config, configFile, offerFile, members, service, now, advance: n => { time += n; },
+    view, calls, launcher, status: () => service.publisher({ action: 'status' }) };
+}
+
+test('手机发起使用桌面授权目录，防重复、过期和越权，公开状态不包含目录、设备标识和密钥', async t => {
+  const f = fixture(t);
+  const { group, config, configFile, service, launcher, status, view, calls } = f;
+  const command = { action: 'source', group, batch: '' };
+  writeRecord(configFile, { ...config, mobile: false });
+  assert.equal(status().state, 'disabled');
+  assert.throws(() => service.publisher(command));
+  writeRecord(configFile, config);
+  assert.throws(() => service.publisher(command), /桌面版/);
+  await launcher.tick();
+  assert.equal(status().source, true);
+  assert.equal(status().ready, true);
+  const encoded = JSON.stringify(status());
+  for (const secret of [config.source, config.hostPublicKey, config.token, config.trusted, 'hostPublicKey', 'deviceId', 'token']) {
+    assert.ok(!encoded.includes(secret));
+  }
+  for (const action of ['join', 'directory', 'local', 'publish', 'mobile', 'apply', 'create', 'reserve']) {
+    assert.throws(() => service.publisher({ ...command, action }));
+  }
+  for (const field of ['url', 'source', 'path', 'file', 'bytes', 'token', 'cmd', 'id', 'hostId']) {
+    assert.throws(() => service.publisher({ ...command, [field]: 'other' }));
+  }
+  assert.throws(() => service.publisher({ ...command, group: 'wrong' }), /更新组/);
+  assert.throws(() => service.publisher({ ...command, action: 'retry' }), /重试/);
+  assert.equal(service.publisher(command).pending, 'source');
+  assert.throws(() => service.publisher(command), /仍在处理/);
+  await Promise.all([launcher.tick(), launcher.tick()]);
+  await launcher.tick();
+  assert.deepEqual(calls, ['source']);
+  assert.equal(status().busy, false);
+  assert.ok(status().batch);
+  assert.throws(() => service.publisher(command), /批次/);
+  service.publisher({ action: 'official', group, batch: status().batch });
+  await launcher.tick();
+  await launcher.tick();
+  assert.equal(status().kind, 'official');
+  service.publisher({ action: 'retry', group, batch: status().batch });
+  await launcher.tick();
+  await launcher.tick();
+  assert.deepEqual(calls, ['source', 'official', 'retry']);
+  view.active = true;
+  await launcher.tick();
+  assert.throws(() => service.publisher({ ...command, batch: status().batch }), /仍在/);
+  view.active = false;
+  await launcher.tick();
+  service.publisher({ ...command, batch: status().batch });
+  f.advance(31000);
+  await launcher.tick();
+  assert.equal(calls.length, 3);
+  assert.match(status().error, /未及时/);
+});
+
+test('手机确认后、启动器取走命令前改了目录，必须重新确认', async t => {
+  const { service, group, configFile, config, launcher, calls, status } = fixture(t);
+  await launcher.tick();
+  service.publisher({ action: 'source', group, batch: '' });
+  writeRecord(configFile, { ...config, source: 'another-project' });
+  await launcher.tick();
+  assert.deepEqual(calls, []);
+  assert.match(status().error, /重新确认/);
+  assert.equal(status().pending, '');
+});
+
+test('打包期间更换源码目录、关闭远程权限或切换批次均不会发布', async t => {
+  for (const change of [{ source: 'other' }, { mobile: false }, { self: { batch: randomUUID() } }]) {
+    const { service, group, view } = fixture(t);
+    let signed = 0;
+    const launcher = createMobileLauncher({
+      updates: { status: () => ({ ...view }), mobileGroup: () => group },
+      exchange: state => service.desktop(state),
+      run: async (_, guard) => { Object.assign(view, change); guard(); signed++; }
+    });
+    await launcher.tick();
+    service.publisher({ action: 'source', group, batch: '' });
+    await launcher.tick();
+    assert.equal(signed, 0);
+  }
+});
+
+test('手机从成员电脑转交请求需匹配组和已登记的电脑，不能中转到第三台主机', async t => {
+  const { service, launcher, calls, config, group, dir, now } = fixture(t);
+  const device = randomUUID();
+  const member = join(dir, 'member');
+  writeRecord(join(member, 'group.json'), { ...config, role: 'member' });
+  const mobile = { action: 'official', group, batch: '' };
+  const request = { token: config.token, mobile };
+  await launcher.tick();
+  const forward = body => serveUpdatePeer(dir, device, body, now(), service.publisher);
+  assert.throws(() => forward(request), /首次连接/);
+  forward({ token: config.token, report: { name: '小米', platform: 'Windows', phase: 'idle' } });
+  assert.throws(() => forward({ ...request, token: '1'.repeat(64) }), /邀请/);
+  const proxy = createMobileUpdates({ dir: member, transport: { async send(target, body) {
+    assert.equal(target.hostId, config.hostId);
+    return forward({ token: target.token, ...body });
+  } } });
+  const result = await proxy.request(mobile);
+  assert.equal(result.pending, 'official');
+  await launcher.tick();
+  assert.deepEqual(calls, ['official']);
+  assert.equal(result.devices[1].name, '小米');
+  assert.ok(!JSON.stringify(result).includes(device));
+});
+
+test('Android 保持单条成员记录，断网不丢失，待确认不能计为完成，离组不影响电脑', async t => {
+  const { service, dir, launcher, offerFile, status, members, group, now } = fixture(t);
+  const config = readRecord(join(dir, 'group.json'));
+  const computer = randomUUID(), phone = randomUUID();
+  const offer = makeOffer({});
+  writeRecord(offerFile, offer);
+  await launcher.tick();
+  const report = { action: 'report', phone, group, report: { name: '<img onerror=1>', version: '0.1.33',
+    phase: 'confirm', batch: offer.batch, progress: 100 } };
+  assert.throws(() => service.publisher({ ...report, report: { ...report.report, batch: randomUUID() } }));
+  service.publisher(report);
+  service.publisher(report);
+  serveUpdatePeer(dir, computer, { token: config.token, report: { name: 'Mac' } }, now());
+  assert.equal(readRecord(members).length, 2);
+  let row = status().devices.at(-1);
+  assert.equal(row.android, true);
+  assert.equal(row.platform, 'Android');
+  assert.equal(deviceStatus(row, offer.batch).complete, false);
+  assert.equal(deviceStatus(row, offer.batch).title, '等待确认');
+  assert.ok(!JSON.stringify(status()).includes(phone));
+  service.publisher({ ...report, report: { ...report.report, phase: 'done', version: '0.1.34' } });
+  row = status().devices.at(-1);
+  assert.equal(deviceStatus(row, offer.batch).complete, true);
+  assert.equal(deviceStatus({ ...row, online: false }, randomUUID()).title, '离线待补');
+  service.publisher({ action: 'leave', phone, group });
+  assert.deepEqual(readRecord(members).map(r => r.deviceId), [computer]);
+});
+
+test('APK 仅从发起端指定产物目录按当前批次读取，手机断点继续且切组后不写入', async t => {
+  const { dir, service, group, offerFile } = fixture(t);
+  const file = Buffer.concat([randomBytes(apkBlock), randomBytes(7)]);
+  const apk = { id: digestOf(file), version: '0.1.34', code: 34, size: file.length };
+  assert.equal(stagedAndroid(dir), null);
+  const root = join(dir, 'release', 'android-update');
+  mkdirSync(root, { recursive: true });
+  writeRecord(join(root, 'current.json'), { ...apk, url: 'https://example.invalid/' });
+  const path = join(root, apkName(apk.version));
+  writeFileSync(path, file);
+  assert.deepEqual(stagedAndroid(dir), apk);
+  const offer = { ...makeOffer({ bytes: Buffer.from('test') }), android: apk };
+  const { batch } = offer;
+  writeRecord(offerFile, offer);
+  const block = { action: 'apk', group, batch, id: apk.id, offset: 0 };
+  for (const invalid of [{ offset: -1 }, { offset: 1 }, { offset: file.length }, { batch: randomUUID() },
+    { id: '../other' }, { group: 'other' }, { path: 'other' }]) assert.throws(() => service.publisher({ ...block, ...invalid }));
+  assert.throws(() => androidChunk(dir, { ...offer, kind: 'official' }, block));
+  const state = { joined: true, batch, phone: randomUUID(), name: '手机', version: '0.1.33', offset: apkBlock, phase: 'receiving' };
+  const calls = [];
+  const task = { data: { kind: 'local', batch, group, android: apk }, idle: () => true, display() {}, active: () => true,
+    request: body => service.request(body),
+    native: async (action, data) => {
+      calls.push(action);
+      if (action === 'write') {
+        assert.equal(data.offset, apkBlock);
+        assert.deepEqual(Buffer.from(data.chunk, 'base64'), file.subarray(apkBlock));
+        return { ...state, phase: 'confirm', offset: file.length };
+      }
+      return state;
+    }
+  };
+  const completed = await synchronizeAndroid(task);
+  assert.equal(completed.phase, 'confirm');
+  assert.deepEqual(calls, ['sync', 'write', 'prompt']);
+  calls.length = 0;
+  let active = true;
+  await assert.rejects(synchronizeAndroid({ ...task, active: () => active, async request(body) {
+    if (body.action === 'apk') active = false;
+    return service.request(body);
+  } }), /切换/);
+  assert.deepEqual(calls, ['sync']);
+  writeFileSync(path, 'shorter');
+  assert.throws(() => service.publisher(block), /已改变/);
+});

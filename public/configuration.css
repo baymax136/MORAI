@@ -580,3 +580,55 @@
   #config-appearance select { width: 100%; max-width: 100%; }
   #config-voice-tabs a { font-size: 12px; }
 }
+
+/* Multi-device updates */
+#config-updates { container: updates / inline-size; }
+#config-updates .action-button { min-height: 44px; }
+#updates-message:empty { display: none; }
+#updates-message { margin: 10px 0; font-size: 14px; overflow-wrap: anywhere; }
+#config-updates .updates-heading { margin-top: 18px; }
+#config-updates .updates-heading, #updates-android:not([hidden]) {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+}
+.updates-heading h3 { overflow-wrap: anywhere; }
+#updates-count { font-variant-numeric: tabular-nums; }
+#updates-devices { margin-top: 10px; border: 1px solid var(--line); border-radius: 12px; }
+.update-device {
+  display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 5px 10px; align-items: center; padding: 13px 14px;
+}
+.update-device + .update-device { border-top: 1px solid var(--thin-line); }
+.update-device > .update-symbol {
+  display: grid; place-items: center; width: 34px; height: 34px; background: var(--subtle); border-radius: 10px; color: var(--muted);
+}
+.update-symbol svg { width: 19px; height: 19px; }
+.update-device[data-publisher=true] .update-symbol { color: var(--blue-text); background: var(--blue-soft); }
+.update-device strong, #updates-android strong { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+#updates-body small { display: block; font-size: 12px; color: var(--muted); margin-top: 3px; overflow-wrap: anywhere; line-height: 1.5; }
+.update-device > small, .update-device > progress { grid-column: 2 / -1; }
+.update-device > progress { width: 100%; height: 6px; accent-color: var(--blue); }
+.update-device > b { font-size: 12px; color: var(--blue-text); font-weight: 600; text-align: end; }
+.update-device[data-phase=done] > b { color: var(--good); }
+.update-device:is([data-phase=waiting],[data-phase=confirm]) > b { color: var(--warn); }
+.update-device:is([data-phase=offline],[data-phase=skipped]) > b { color: var(--muted); }
+.update-device[data-phase=error] > b, #config-updates [data-failed=true] { color: var(--danger); }
+#updates-android { padding: 14px 0; border-bottom: 1px solid var(--thin-line); }
+#updates-android div { flex: 1 1 145px; }
+.updates-controls { margin-top: 14px; }
+.updates-controls label { font-weight: 600; }
+#updates-channel { margin-top: 7px; }
+#updates-all, #updates-retry { width: 100%; min-height: 44px; }
+#updates-retry { margin-top: 9px; }
+#updates-confirm {
+  width: min(390px, calc(100% - 32px)); padding: 21px; border: 1px solid var(--line); border-radius: 16px;
+  color: var(--ink); background: var(--page); box-shadow: var(--shadow);
+}
+#updates-confirm::backdrop { background: #10131a66; }
+#updates-confirm h3 { font-size: 17px; }
+#updates-confirm .config-actions { justify-content: flex-end; margin-top: 18px; }
+#updates-include:not([hidden]) { display: flex; align-items: center; gap: 8px; min-height: 40px; }
+#updates-include-phone { accent-color: var(--blue); width: 18px; height: 18px; }
+@container updates (max-width: 310px) {
+  .update-device { grid-template-columns: 26px minmax(0, 1fr); padding: 10px 9px; gap: 4px 8px; }
+  .update-device > .update-symbol { width: 26px; height: 26px; }
+  .update-device > b { grid-column: 2; text-align: start; }
+}

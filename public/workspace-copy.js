@@ -899,6 +899,7 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
             : '此目录内未找到 Git 仓库。', 'subtext'));
         }
         if (withFiles && includeSecrets.checked) review.append(element('span', '已允许复制环境与密钥文件，请确认目标可信。', 'subtext copy-git-hint'));
+        if (meta.threads) review.append(element('span', '会话中的上下文、工具输出和文件差异可能包含敏感信息，不受项目文件筛选影响。请只复制到可信设备和账号。', 'subtext copy-git-hint'));
         if (!meta.choices) review.append(element('span', '当前发送端不支持筛选，将按原范围复制。更新发送端后可勾选。', 'subtext'));
         const update = ({ threads, files, bytes, valid: canStart }) => {
           valid = canStart;

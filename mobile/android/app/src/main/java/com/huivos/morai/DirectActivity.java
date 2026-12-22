@@ -31,6 +31,7 @@ public class DirectActivity extends AppCompatActivity {
     private WebView page;
     private String origin;
     private WorkspaceFileSaver fileSaver;
+    private GroupUpdates groupUpdates;
     private PetOverlaySource petSource;
     private NativeSpeechBridge speech;
     private PermissionRequest pendingMic;
@@ -82,6 +83,7 @@ public class DirectActivity extends AppCompatActivity {
         page.getSettings().setMediaPlaybackRequiresUserGesture(false);
         fileSaver = new WorkspaceFileSaver(this);
         fileSaver.attach(page, origin);
+        groupUpdates = new GroupUpdates(this, page, origin);
         speech = new NativeSpeechBridge(this);
         speech.attach(page, origin);
         new TaskNotificationBridge(this).attach(page, origin, false);
@@ -267,6 +269,7 @@ public class DirectActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         if (page != null) TaskMessageService.unwatch(page);
+        if (groupUpdates != null) groupUpdates.close();
         finishMicRequest(false);
         if (speech != null) speech.pause();
         if (fileSaver != null) fileSaver.close();

@@ -5,6 +5,8 @@ import { createPeerTransport, chunkSize, digestOf, groupCode, makeOffer, parseGr
   relayProfile, validOffer } from './update-channel.mjs';
 import { atomicWrite, bundleFile, readRecord, writeRecord } from './update-storage.mjs';
 import { loadPublisher } from './update-publisher.mjs';
+import { androidInfo } from './update-android.mjs';
+import { mobileGroup } from './update-mobile.mjs';
 import { newer } from './updates.mjs';
 
 const safeError = error => String(error?.message || '更新未完成。').slice(0, 200);
@@ -63,7 +65,8 @@ export function createDesktopUpdates({
     const members = publisher() ? readRecord(membersFile, []) : [];
     return {
       role: group?.role || 'off', trusted: group?.trusted || '', connection, self: report(),
-      source: publisher() ? group.source || '' : '',
+      source: publisher() ? group.source || '' : '', mobile: publisher() && group.mobile === true,
+      android: publisher() ? androidInfo(job?.offer?.android) : null,
       members: members.map(item => ({ ...item, online: now() - item.seen < 70000 })),
       offer: job?.offer?.title, active: job && ['checking', 'receiving', 'waiting', 'installing'].includes(job.phase)
     };
@@ -103,19 +106,30 @@ export function createDesktopUpdates({
     group.source = source;
     writeRecord(policyFile, group);
   }
+  function setMobile(enabled) {
+    ready();
+    invitation();
+    const next = { ...group, mobile: enabled === true };
+    writeRecord(policyFile, next);
+    group = next;
+  }
   function enqueue(offer) {
     job = { offer, phase: 'checking', detail: '正在检查更新', progress: 0 };
     save();
     nextPoll = attemptAt = nextCheck = failures = 0;
     idleSince = undefined;
   }
-  function publish(bytes) {
+  function publish(bytes, android) {
     ready();
     invitation();
     const active = slots.snapshot().active;
     const id = bytes && digestOf(bytes);
     const title = bytes && (active?.id === id ? active.title : slots.inspect(bytes, group.trusted).title);
     const offer = makeOffer({ bytes, title, now: Math.max(now(), (readOffer()?.time || 0) + 1) });
+    if (bytes && android) {
+      offer.android = androidInfo(android);
+      if (!offer.android) throw Error('Android 安装包清单无效。');
+    }
     if (bytes) atomicWrite(bundleFile(dir, offer.id), bytes);
     writeRecord(offerFile, offer);
     enqueue(offer);
@@ -126,7 +140,7 @@ export function createDesktopUpdates({
     if (!group) throw Error('请先设置更新组。');
     if (publisher() && job) {
       const offer = readOffer();
-      publish(offer.kind === 'local' ? readFileSync(bundleFile(dir, offer.id)) : undefined);
+      publish(offer.kind === 'local' ? readFileSync(bundleFile(dir, offer.id)) : undefined, offer.android);
     } else {
       if (job?.phase === 'error') enqueue(job.offer);
       nextPoll = nextCheck = attemptAt = 0;
@@ -294,5 +308,6 @@ export function createDesktopUpdates({
     void tick();
   }
   function close() { closed = true; clearInterval(timer); transport.close(); }
-  return { status, enable, forget, invitation, setSource, publish, retry, tick, start, close };
+  return { status, enable, forget, invitation, setSource, setMobile, publish, retry, tick, start, close,
+    mobileGroup: () => publisher() && group.mobile === true ? mobileGroup(group) : '' };
 }

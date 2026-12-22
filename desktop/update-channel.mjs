@@ -56,11 +56,18 @@ export function publicReport(status) {
 // This endpoint can only read the current offer, fetch bounded blocks of
 // that exact object or update the authenticated peer's own status. It cannot
 // install code, set trust, offer arbitrary URLs or read caller-selected files.
-export function serveUpdatePeer(dir, deviceId, body, now = Date.now()) {
+export function serveUpdatePeer(dir, deviceId, body, now = Date.now(), forwardMobile) {
   const policy = readRecord(join(dir, 'group.json'));
   if (!uid(deviceId) || policy?.role !== 'publisher' || !digest(body?.token) || !digest(policy.token) ||
       !timingSafeEqual(Buffer.from(policy.token), Buffer.from(body.token))) {
     throw Error('更新组未启用或邀请已失效。');
+  }
+  if (body.mobile !== undefined) {
+    // A phone connected to a member may use that member's existing group
+    // connection. Never accept an arbitrary host, path or authentication header.
+    const known = readRecord(join(dir, 'members.json'), []).some(item => item.deviceId === deviceId);
+    if (!known || !forwardMobile) throw Error('请等待组内电脑首次连接后再试。');
+    return forwardMobile(body.mobile);
   }
   const offer = readRecord(join(dir, 'offer.json'));
   if (body.batch) {
@@ -75,7 +82,9 @@ export function serveUpdatePeer(dir, deviceId, body, now = Date.now()) {
     } finally { closeSync(fd); }
   }
   const path = join(dir, 'members.json');
-  const members = readRecord(path, []).filter(item => item.deviceId !== deviceId).slice(-39);
+  const all = readRecord(path, []);
+  const members = all.filter(item => item.android === true)
+    .concat(all.filter(item => !item.android && item.deviceId !== deviceId).slice(-39));
   members.push({ ...publicReport(body.report), deviceId, seen: now });
   writeRecord(path, members);
   return { offer: validOffer(offer) ? offer : null };

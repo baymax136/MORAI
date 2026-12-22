@@ -1,6 +1,6 @@
 {
   "name": "morai-desktop-probe",
-  "version": "0.1.32",
+  "version": "0.1.33",
   "private": true,
   "homepage": "https://morai.huivos.com/",
   "repository": {
@@ -20,6 +20,7 @@
     "release": "node tools/release/publish.mjs",
     "release:check": "node tools/release/publish.mjs --check",
     "update:pack": "node tools/release/update-pack.mjs",
+    "update:android": "node tools/release/update-android.mjs",
     "start": "node server.mjs",
     "start:local": "node scripts/start-local.mjs",
     "desktop": "electron .",

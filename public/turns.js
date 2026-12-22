@@ -193,7 +193,8 @@ function toolCard(entry, request) {
       card.status.dataset.status = next.status ?? '';
       const duration = next.duration != null ? (next.duration / 1000).toFixed(1) + ' 秒' : '';
       const exit = next.exitCode != null ? '退出码 ' + next.exitCode : '';
-      description.textContent = [command ? next.text : next.source, next.summary, duration, exit, next.model, next.effort]
+      description.textContent = [command ? next.text : next.source, next.summary, duration, exit, next.model, next.effort,
+        next.truncated ? '输出过长，仅保留末尾部分。' : '']
         .filter(Boolean).join('\n');
       description.hidden = !description.textContent;
       agents.replaceChildren(...(next.agents ?? []).map(agent =>

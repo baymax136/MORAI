@@ -1015,6 +1015,10 @@ function renderUpdates(data) {
   $('group-publisher').hidden = !publisher;
   $('group-leave').disabled = data.self.phase === 'installing';
   $('group-update').disabled = Boolean(data.active);
+  $('group-mobile').textContent = data.mobile ? '关闭手机更新' : '允许手机更新';
+  $('group-mobile-state').textContent = data.mobile
+    ? '手机可在「配置中心 → 多设备更新」发起更新。' + (data.android ? '本批含 Android ' + data.android.version + '。' : '')
+    : '仅在发起端开启。请只授权自己的管理设备。';
   $('group-fingerprint').textContent = data.trusted;
   $('group-source-path').textContent = data.source || '首次更新时选择 MORAI 源码仓库';
   $('group-source-path').title = data.source || '';
@@ -1025,18 +1029,20 @@ function renderUpdates(data) {
   $('group-code').value = '';
   const rows = [{ ...data.self, online: true, local: true }, ...data.members];
   const applied = rows.filter(row => row.batch === data.self.batch && row.phase === 'done').length;
+  const skipped = rows.filter(row => row.batch === data.self.batch && row.phase === 'skipped').length;
   $('group-batch').textContent = data.offer ? data.offer + ' · ' + applied + '/' + rows.length + ' 已完成'
-    : publisher ? '已加入 ' + rows.length + ' 台电脑' : '等待发起端发布更新';
-  $('group-retry').hidden = publisher && (!data.offer || data.active || applied === rows.length);
-  $('group-retry').textContent = publisher ? '重试未完成的电脑' : data.self.phase === 'error' ? '重试' : '立即同步';
+    + (skipped ? ' · ' + skipped + ' 台无适用更新' : '')
+    : publisher ? '已加入 ' + rows.length + (rows.some(row => row.android) ? ' 台设备' : ' 台电脑') : '等待发起端发布更新';
+  $('group-retry').hidden = publisher && (!data.offer || data.active || applied + skipped === rows.length);
+  $('group-retry').textContent = publisher ? '重试未完成的设备' : data.self.phase === 'error' ? '重试' : '立即同步';
   const labels = { idle: '已连接', checking: '检查中', receiving: '下载中', waiting: '等待空闲',
-    installing: '应用中', done: '已完成', error: '更新失败' };
+    installing: '应用中', confirm: '等待手机确认', skipped: '无适用更新', done: '已完成', error: '更新失败' };
   const list = $('group-machines');
   list.replaceChildren(...rows.map(row => {
     const card = textNode('article', '', 'group-machine');
     const pending = data.offer && data.self.batch !== row.batch;
     const offline = !row.online;
-    const completed = !pending && row.phase === 'done';
+    const completed = !pending && ['done', 'skipped'].includes(row.phase);
     const status = pending ? (offline ? '离线待补' : '等待接收') :
       offline && !completed ? '离线' : (labels[row.phase] || '待确认');
     const info = textNode('div', '', 'group-machine-name');
@@ -1084,7 +1090,7 @@ async function groupAction(action) {
     note.textContent = error.message;
   } finally { groupPending = false; }
 }
-for (const action of ['create', 'join', 'copy', 'leave', 'retry', 'directory']) {
+for (const action of ['create', 'join', 'copy', 'leave', 'retry', 'directory', 'mobile']) {
   $('group-' + action).addEventListener('click', () => void groupAction(action));
 }
 $('group-update').addEventListener('click', () => void groupAction($('group-channel').value));
@@ -1092,7 +1098,7 @@ function describeChannel() {
   const channel = $('group-channel').value;
   $('group-source').hidden = channel !== 'source';
   $('group-channel-help').textContent = channel === 'source'
-    ? '从以上目录打包并签名，包含未提交的运行代码。新增文件请先用 git add 纳入。'
+    ? '包含未提交的运行代码，新增文件先用 git add 纳入。Android 随批次接收 npm run update:android 生成的签名 APK。'
     : channel === 'local'
     ? '在本机源码目录运行 npm run update:pack，再选择生成的 .morai 文件。修复包只发给组内电脑。'
     : '每台电脑独立检查适用的正式版，下载并校验后自动安装。系统权限提示需在该电脑确认。';

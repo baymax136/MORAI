@@ -28,6 +28,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.function.IntConsumer;
+import androidx.appcompat.app.AppCompatActivity;
 
 final class AppUpdates {
     private final MainActivity activity;
@@ -58,6 +60,7 @@ final class AppUpdates {
     void check(boolean userRequested) {
         if (activity.isDestroyed() || activity.isFinishing() || awaitingPermission != null ||
                 download != null || (dialog != null && dialog.isShowing())) return;
+        if (!userRequested && GroupUpdates.awaitingInstall(activity)) return;
         if (userRequested) {
             manual = true;
             toast("正在检查 MORAI 更新…");
@@ -69,7 +72,7 @@ final class AppUpdates {
         worker.execute(() -> {
             try {
                 String current = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0).versionName;
-                AndroidRelease latest = AndroidRelease.latest(text("/download.html"));
+                AndroidRelease latest = latestOfficial();
                 boolean newer = latest.newerThan(current);
                 activity.runOnUiThread(() -> checked(current, newer ? latest : null));
             } catch (Exception error) {
@@ -82,6 +85,7 @@ final class AppUpdates {
         checking = false;
         boolean requested = manual;
         manual = false;
+        if (!requested && GroupUpdates.awaitingInstall(activity)) return;
         if (!activity.getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED) || activity.isFinishing()) return;
         if (current == null) {
             if (requested) toast("暂时无法检查更新，请稍后重试。");
@@ -162,31 +166,11 @@ final class AppUpdates {
         download = worker.submit(() -> {
             File apk = new File(activity.getCacheDir(), "morai-update.apk");
             try {
-                String hash = release.checksum(text(release.checksumPath()));
-                if (apk.isFile()) {
-                    try (InputStream input = new FileInputStream(apk)) {
-                        AndroidRelease.copyVerified(input, null, apk.length(), hash, percent -> {});
-                    } catch (IOException invalid) {
-                        if (!apk.delete() || Thread.currentThread().isInterrupted()) throw invalid;
-                    }
-                }
-                if (!apk.isFile()) {
-                    String[] origins = release.oss() ? new String[]{AndroidRelease.OSS, AndroidRelease.SITE} : new String[]{AndroidRelease.SITE};
-                    for (String origin : origins) {
-                        HttpURLConnection connection = connect(origin, release.path());
-                        try {
-                            if (connection.getResponseCode() != 200) throw new IOException();
-                            try (InputStream input = connection.getInputStream(); FileOutputStream out = new FileOutputStream(apk)) {
-                                AndroidRelease.copyVerified(input, out, connection.getContentLengthLong(), hash,
-                                    percent -> bar.post(() -> { bar.setIndeterminate(false); bar.setProgress(percent); }));
-                            }
-                            break;
-                        } catch (IOException error) {
-                            if (origin.equals(AndroidRelease.SITE) || Thread.currentThread().isInterrupted()) throw error;
-                        } finally { connection.disconnect(); }
-                    }
-                }
-                if (!matches(apk, release)) throw new IOException();
+                downloadOfficial(apk, release, percent -> bar.post(() -> {
+                    bar.setIndeterminate(false);
+                    bar.setProgress(percent);
+                }));
+                if (!matches(activity, apk, release.version(), 0)) throw new IOException();
                 activity.runOnUiThread(() -> finishDownload(progress, apk));
             } catch (Exception error) {
                 apk.delete();
@@ -195,13 +179,49 @@ final class AppUpdates {
         });
     }
 
+    static AndroidRelease latestOfficial() throws IOException {
+        return AndroidRelease.latest(text("/download.html"));
+    }
+
+    static String downloadOfficial(File apk, AndroidRelease release, IntConsumer progress) throws Exception {
+        String hash = release.checksum(text(release.checksumPath()));
+        if (apk.isFile()) {
+            try (InputStream input = new FileInputStream(apk)) {
+                AndroidRelease.copyVerified(input, null, apk.length(), hash, ignored -> {});
+                return hash;
+            } catch (IOException invalid) {
+                if (!apk.delete() || Thread.currentThread().isInterrupted()) throw invalid;
+            }
+        }
+        String[] origins = release.oss() ? new String[]{AndroidRelease.OSS, AndroidRelease.SITE} : new String[]{AndroidRelease.SITE};
+        for (String origin : origins) {
+            HttpURLConnection connection = connect(origin, release.path());
+            try {
+                if (connection.getResponseCode() != 200) throw new IOException();
+                try (InputStream input = connection.getInputStream(); FileOutputStream out = new FileOutputStream(apk)) {
+                    AndroidRelease.copyVerified(input, out, connection.getContentLengthLong(), hash, progress);
+                }
+                return hash;
+            } catch (IOException error) {
+                if (origin.equals(AndroidRelease.SITE) || Thread.currentThread().isInterrupted()) throw error;
+            } finally { connection.disconnect(); }
+        }
+        throw new IOException("官网下载失败。");
+    }
+
     @SuppressWarnings("deprecation")
-    private boolean matches(File apk, AndroidRelease release) throws PackageManager.NameNotFoundException {
+    static long versionCode(PackageInfo info) {
+        return Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
+    }
+
+    @SuppressWarnings("deprecation")
+    static boolean matches(AppCompatActivity activity, File apk, String version, int code) throws PackageManager.NameNotFoundException {
         PackageManager pm = activity.getPackageManager();
         int flags = Build.VERSION.SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
         PackageInfo installed = pm.getPackageInfo(activity.getPackageName(), flags);
         PackageInfo next = pm.getPackageArchiveInfo(apk.getAbsolutePath(), flags);
-        if (next == null || !installed.packageName.equals(next.packageName) || !release.version().equals(next.versionName)) return false;
+        if (next == null || !installed.packageName.equals(next.packageName) || !version.equals(next.versionName) ||
+                (code > 0 && versionCode(next) != code)) return false;
         Signature[] before, after;
         if (Build.VERSION.SDK_INT >= 28) {
             if (next.getLongVersionCode() <= installed.getLongVersionCode() || next.signingInfo == null || installed.signingInfo == null) return false;
@@ -224,12 +244,15 @@ final class AppUpdates {
             return;
         }
         if (!activity.getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED)) return;
-        try {
-            Uri uri = FileProvider.getUriForFile(activity, activity.getPackageName() + ".fileprovider", apk);
-            activity.startActivity(new Intent(Intent.ACTION_VIEW)
-                .setDataAndType(uri, "application/vnd.android.package-archive")
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
-        } catch (RuntimeException error) { toast("无法启动系统安装程序，请到官网下载。"); }
+        try { install(activity, apk); }
+        catch (RuntimeException error) { toast("无法启动系统安装程序，请到官网下载。"); }
+    }
+
+    static void install(AppCompatActivity activity, File apk) {
+        Uri uri = FileProvider.getUriForFile(activity, activity.getPackageName() + ".fileprovider", apk);
+        activity.startActivity(new Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
     }
 
     private void cancelDownload() {

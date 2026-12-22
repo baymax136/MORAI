@@ -13,9 +13,7 @@ const executablePath = [
     .map(root => root + '/Google/Chrome/Application/chrome.exe')
 ].find(path => existsSync(path));
 
-test('robot selection and task feedback work in the gallery and Android overlay', {
-  skip: !executablePath && 'Chromium unavailable'
-}, async t => {
+async function openPetPage(t) {
   const browser = await chromium.launch({ executablePath, headless: true });
   t.after(() => browser.close());
   const page = await browser.newPage();
@@ -35,6 +33,79 @@ test('robot selection and task feedback work in the gallery and Android overlay'
   });
 
   await page.goto(origin);
+  return { page, origin, errors };
+}
+
+test('Live2D gaze waits for the canvas to recover after a hidden chat becomes active', {
+  skip: !executablePath && 'Chromium unavailable'
+}, async t => {
+  const { page, errors } = await openPetPage(t);
+  await page.route('**/vendor/l2d.js', route => route.fulfill({
+    contentType: 'text/javascript',
+    body: `export function init(canvas) {
+      let loaded;
+      return {
+        on(name, fn) { if (name === 'loaded') loaded = fn; },
+        load() { loaded(); },
+        _state: { l2d6Model: {
+          onMouseMove({ clientX, clientY }) {
+            const rect = canvas.getBoundingClientRect();
+            window.gaze.push([canvas.width, canvas.height, rect.width, rect.height, clientX, clientY]);
+          }
+        } }
+      };
+    }`
+  }));
+  await page.evaluate(async () => {
+    window.Live2D = {};
+    window.gaze = [];
+    const { installFloatingPet } = await import('/pet.js');
+    const model = { id: 'l2d-test', kind: 'live2d', live2dEntry: '/test.model3.json' };
+    document.body.insertAdjacentHTML('beforeend', '<section id="transcript" style="width:500px;height:400px"></section>');
+    window.pet = installFloatingPet({
+      getSkin: () => model.id, getCustomPets: () => [model], onLive2dReady: () => { window.ready = true; }
+    });
+  });
+  await page.waitForFunction(() => window.ready, undefined, { timeout: 5000 });
+  const gaze = await page.evaluate(async () => {
+    const frame = () => new Promise(requestAnimationFrame);
+    const canvas = document.querySelector('.pet-live2d-canvas');
+    const { width, height } = canvas;
+    pet.updateFromState({}, { visible: false });
+    // l2d's resize observer restores the drawing buffer after CSS layout.
+    canvas.width = canvas.height = 0;
+    pet.updateFromState({ active: true });
+    await frame();
+    canvas.width = width;
+    canvas.height = height;
+    await frame();
+    await frame();
+    return window.gaze;
+  });
+  assert.ok(gaze.length > 0, 'tracking should resume without another pointer event');
+  for (const [w, h, cssW, cssH, x, y] of gaze) {
+    assert.ok(w > 0 && h > 0 && cssW > 0 && cssH > 0, 'zero-size canvas would corrupt Cubism gaze');
+    assert.ok(Number.isFinite(x) && Number.isFinite(y));
+  }
+  // A reset must also cancel a pending look when only the CSS box is hidden.
+  assert.deepEqual(await page.evaluate(async () => {
+    window.gaze = [];
+    const canvas = document.querySelector('.pet-live2d-canvas');
+    canvas.hidden = true;
+    pet.updateFromState({ approvals: [{}] });
+    pet.resetMood();
+    canvas.hidden = false;
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    return window.gaze;
+  }), []);
+  assert.deepEqual(errors, []);
+});
+
+test('robot selection and task feedback work in the gallery and Android overlay', {
+  skip: !executablePath && 'Chromium unavailable'
+}, async t => {
+  const { page, origin, errors } = await openPetPage(t);
   await page.evaluate(async () => {
     const { installFloatingPet } = await import('/pet.js');
     const { openPetStudioSheet } = await import('/pet-studio.js');

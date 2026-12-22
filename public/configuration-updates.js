@@ -1,0 +1,339 @@
+import { icon } from './icons.js';
+
+const path = '/api/configuration/desktop-updates/mobile';
+const labels = { idle: '已连接', checking: '检查中', receiving: '下载中', waiting: '等待空闲',
+  installing: '安装中', confirm: '等待确认', done: '已完成', skipped: '无适用更新', error: '更新失败' };
+const el = id => document.getElementById('updates-' + id);
+const text = (tag, value) => {
+  const node = document.createElement(tag);
+  node.textContent = value;
+  return node;
+};
+
+export function deviceStatus(row, batch) {
+  const stale = !!batch && batch !== row.batch;
+  const complete = !stale && ['done', 'skipped'].includes(row.phase);
+  const offline = !row.online && !complete;
+  const phase = offline ? 'offline' : stale ? 'idle' : row.phase;
+  const title = offline ? (stale ? '离线待补' : '离线') : stale ? '等待接收' : labels[phase] || '待确认';
+  const detail = offline ? '重新上线后自动同步' : stale ? '' : row.detail;
+  return { phase, title, detail, complete };
+}
+
+function renderDevices(data) {
+  const { batch, devices } = data;
+  const rows = devices.map(row => ({ ...row, state: deviceStatus(row, batch) }));
+  const updated = rows.filter(row => row.state.phase === 'done').length;
+  const skipped = rows.filter(row => row.state.phase === 'skipped').length;
+  el('summary').textContent = data.title || '组内设备';
+  el('count').textContent = batch ? updated + '/' + rows.length + ' 已完成' + (skipped ? ' · ' + skipped + ' 台无需更新' : '')
+    : rows.filter(row => row.online).length + '/' + rows.length + ' 在线';
+  el('count').dataset.active = String(!!batch && updated + skipped === rows.length);
+  el('devices').replaceChildren(...rows.map(row => {
+    const { phase, title, detail } = row.state;
+    const item = document.createElement('article');
+    item.className = 'update-device';
+    item.dataset.phase = phase;
+    item.dataset.publisher = String(row.publisher);
+    const symbol = document.createElement('span');
+    symbol.className = 'update-symbol';
+    symbol.append(icon(row.android ? 'phone' : 'computer'));
+    const info = document.createElement('div');
+    info.append(text('strong', row.name), text('small', [row.publisher && '发起端', row.platform,
+      row.version && 'v' + row.version].filter(Boolean).join(' · ')));
+    item.append(symbol, info, text('b', title + (phase === 'receiving' && row.progress ? ' ' + row.progress + '%' : '')));
+    if (detail && detail !== title) item.append(text('small', detail));
+    if (phase === 'receiving') {
+      const progress = document.createElement('progress');
+      progress.max = 100;
+      if (row.progress) progress.value = row.progress;
+      progress.setAttribute('aria-label', row.name + ' 下载进度');
+      item.append(progress);
+    }
+    return item;
+  }));
+  el('retry').hidden = !batch || rows.every(row => row.state.complete);
+}
+
+// The native bridge exists only in the Android shell and its origin-restricted
+// direct WebView. A normal browser can initiate a batch without impersonating a phone.
+export function androidBridge(bridge) {
+  if (!bridge?.postMessage) return;
+  const pending = new Map();
+  let sequence = 0;
+  bridge.onmessage = event => {
+    let response;
+    try { response = JSON.parse(event.data); } catch { return; }
+    const task = pending.get(response?.request);
+    if (!task) return;
+    pending.delete(response.request);
+    clearTimeout(task.timer);
+    if (response.error) task.reject(Error(response.error));
+    else task.resolve(response);
+  };
+  return (action, options = {}) => new Promise((resolve, reject) => {
+    const request = String(++sequence);
+    const timer = setTimeout(() => {
+      pending.delete(request);
+      reject(Error('Android 正在处理，请稍后刷新。'));
+    }, ['join', 'leave', 'sync'].includes(action) ? 180000 : 30000);
+    pending.set(request, { resolve, reject, timer });
+    try { bridge.postMessage(JSON.stringify({ ...options, action, request })); }
+    catch (error) { pending.delete(request); clearTimeout(timer); reject(error); }
+  });
+}
+
+export function androidReport(group, state) {
+  const { phone, name, version, batch, phase, detail, progress } = state;
+  return { action: 'report', group, phone, report: { name, version, batch, phase: phase || 'idle', detail, progress } };
+}
+
+export async function synchronizeAndroid({ data, native, request, idle, active, display, retry, install }) {
+  const { group, batch, android, kind } = data;
+  const stillCurrent = () => {
+    if (!active()) throw new DOMException('电脑已切换', 'AbortError');
+  };
+  let state, last;
+  async function report(item = state) {
+    stillCurrent();
+    if (!item.joined || item.batch && item.batch !== batch) throw Error('手机的更新组已改变，请刷新。');
+    const latest = await request(androidReport(group, item));
+    stillCurrent();
+    display(latest, item);
+    if (latest.group !== group || latest.batch !== batch) throw Error('更新批次已改变，正在刷新。');
+    last = Date.now();
+  }
+  // Official APK bytes go straight to the native installer. Keep reporting
+  // its progress even if a download takes longer than the online timeout.
+  let progress;
+  const pulse = kind === 'official' && setInterval(() => {
+    if (!active() || progress) return;
+    progress = native('status', { group }).then(report).catch(() => {}).finally(() => { progress = null; });
+  }, 4000);
+  try { state = await native('sync', { group, batch, apk: android, kind, idle: idle(), retry }); }
+  finally { clearInterval(pulse); await progress; }
+  stillCurrent();
+  const paused = () => ({ ...state, phase: 'waiting', detail: '手机空闲后继续接收' });
+  await report(state.phase === 'receiving' && !idle() ? paused() : state);
+  while (android && kind === 'local' && state.phase === 'receiving' && idle()) {
+    stillCurrent();
+    const offset = state.offset;
+    const chunk = await request({ action: 'apk', group, batch, offset, id: android.id });
+    stillCurrent();
+    if (chunk.offset !== offset || typeof chunk.chunk !== 'string') throw Error('安装包分块不一致，请重试。');
+    state = await native('write', { group, batch, offset, id: android.id, chunk: chunk.chunk });
+    stillCurrent();
+    if (state.offset <= offset || state.offset > android.size) throw Error('Android 接收进度无效。');
+    if (!idle() && state.phase === 'receiving') { await report(paused()); break; }
+    if (Date.now() - last >= 1800 || state.phase !== 'receiving') await report();
+  }
+  if (state.phase === 'confirm' && (install || !state.prompted) && idle()) {
+    stillCurrent();
+    await native('prompt', { group, batch, manual: install });
+  }
+  return state;
+}
+
+export function installUpdatePanel(api, { getMachineId, connected = () => false, idle = () => false }) {
+  const native = androidBridge(globalThis.moraiGroupUpdates);
+  const dialog = el('confirm');
+  const channel = el('channel');
+  let visible = false, working = false, enrolled = false, timer, revision = 0;
+  let data, phone, confirmAction, retryPhone = false, installPhone = false, inFlight;
+  let statusAt = 0;
+  const message = (body, failed = false) => {
+    el('message').textContent = body;
+    el('message').dataset.failed = String(failed);
+  };
+  const schedule = delay => {
+    clearTimeout(timer);
+    if (visible || enrolled) timer = setTimeout(refresh, delay);
+  };
+  function buttons() {
+    const unavailable = data?.state !== 'ready' || !data.ready || data.busy || working;
+    el('all').disabled = unavailable || channel.value === 'source' && !data?.source;
+    el('all').textContent = data?.pending ? '发起端正在处理…' : data?.busy ? '本批更新进行中' : '一键更新全部';
+    el('retry').disabled = unavailable;
+    el('refresh').disabled = working;
+    el('membership').disabled = el('install').disabled = working;
+    el('hint').textContent = channel.value === 'official'
+      ? '各设备检查适合自己的正式版，安装时可能需要系统确认。'
+      : data?.source ? '发起端会签名并分发当前代码，包含未提交的改动。Android 接收已备好的同签名 APK。'
+        : '请先在发起端的「多电脑更新」中选择并信任源码目录。';
+  }
+  function render(next, device = phone) {
+    if (dialog.open && (next.group !== data?.group || next.batch !== data?.batch || next.busy)) dialog.close();
+    if (next.group && data?.group !== next.group) channel.value = next.source ? 'source' : 'official';
+    data = next;
+    phone = device;
+    if (!visible) return;
+    const ready = data.state === 'ready';
+    el('body').hidden = !ready;
+    if (!ready) {
+      el('info').textContent = data.state === 'disabled' ? '请在发起端打开「设置 → 多电脑更新」，点击「允许手机更新」。'
+        : data.state === 'off' ? '请先在电脑的「设置 → 多电脑更新」创建或加入更新组。'
+        : '请先升级当前电脑的 MORAI 桌面版。';
+      return;
+    }
+    el('info').textContent = !data.ready ? '正在等待发起端的 MORAI 桌面版连接…'
+      : '由 ' + data.devices[0].name + ' 发起。设备空闲后更新，离线设备下次连接时补上。';
+    renderDevices(data);
+    el('android').hidden = !native || !phone;
+    if (native && phone) {
+      el('phone').textContent = phone.joined ? '本机已加入同步' : '此 Android · v' + phone.version;
+      el('membership').textContent = phone.joined ? '退出同步' : phone.enrolled ? '切换更新组' : '加入同步';
+      el('phone-hint').textContent = phone.joined ? (phone.phase === 'confirm' && phone.target
+        ? 'v' + phone.version + ' → v' + phone.target : '回到前台自动接收，安装前询问') :
+        phone.enrolled ? '当前手机已加入另一更新组' : '加入后，安装仍需系统确认';
+      el('install').hidden = !phone.joined || !['error', 'confirm'].includes(phone.phase);
+      el('install').textContent = phone.phase === 'error' ? '重新接收' : '安装更新';
+    }
+    if (data.error) message(data.error, true);
+    else if (data.pending) message(data.pending === 'source' ? '发起端正在准备并签名…' : '已提交，等待发起端确认。');
+    else if (Date.now() > statusAt) message('');
+    buttons();
+  }
+  function failure(error) {
+    if (error?.name === 'AbortError' || !visible) return;
+    if ([401, 403, 404].includes(error.status)) {
+      data = undefined;
+      el('body').hidden = true;
+      el('info').textContent = error.status === 404 ? '当前电脑还不支持手机更新，请先升级桌面版。' : '请检查配置中心管理权限。';
+    }
+    message(error.message || '无法连接发起端，请稍后刷新。', true);
+  }
+  function session() {
+    const machine = getMachineId?.(), epoch = revision;
+    const active = () => epoch === revision && machine === getMachineId?.();
+    const request = async body => {
+      if (!active()) throw new DOMException('电脑已切换', 'AbortError');
+      const result = await api(path, body, { signal: AbortSignal.timeout?.(25000) });
+      if (!active()) throw new DOMException('电脑已切换', 'AbortError');
+      return result;
+    };
+    return { active, request };
+  }
+  async function refresh() {
+    clearTimeout(timer);
+    if (inFlight || working || document.hidden || (!visible && (!enrolled || !connected()))) {
+      schedule(4500);
+      return;
+    }
+    const task = session();
+    inFlight = task;
+    try {
+      const next = await task.request({ action: 'status' });
+      if (!next?.state || next.state === 'ready' && !next.devices?.length) throw Error('请先升级电脑端 MORAI。');
+      const state = native && next.group ? await native('status', { group: next.group }) : null;
+      if (!task.active()) return;
+      if (state) enrolled = state.enrolled;
+      render(next, state);
+      if (state?.joined) {
+        const [retry, install] = [retryPhone, installPhone];
+        retryPhone = installPhone = false;
+        if (install && !idle()) message('请先结束正在进行的任务或保存草稿，再确认安装。', true);
+        await synchronizeAndroid({ data: next, native, ...task, idle, display: render, retry, install });
+      }
+    } catch (error) { if (task.active()) failure(error); }
+    finally {
+      if (inFlight === task) inFlight = null;
+      schedule(visible ? (data?.pending ? 1600 : 4200) : 20000);
+    }
+  }
+
+  async function execute(action, include = false) {
+    if (working || !data?.group) return;
+    const { group, batch } = data;
+    revision++;
+    const task = session();
+    working = true;
+    buttons();
+    try {
+      if (include || action === 'join') {
+        const state = await native('join', { group });
+        if (!state.joined) throw Error('加入未完成。');
+        enrolled = true;
+        if (!task.active()) return;
+        phone = state;
+        render(await task.request(androidReport(group, state)), state);
+      }
+      if (action === 'leave') {
+        const previous = phone.phone;
+        const state = await native('leave', { group });
+        if (state.joined) throw Error('退出未完成。');
+        enrolled = false;
+        render(await task.request({ action: 'leave', group, phone: previous }), state);
+      } else if (action !== 'join') {
+        if (!visible || !task.active() || data?.group !== group || data.batch !== batch) throw Error('当前电脑或批次已改变，请重新确认。');
+        const next = await task.request({ action, group, batch });
+        render(next);
+      }
+    } catch (error) {
+      if (task.active()) { statusAt = Date.now() + 8000; failure(error); }
+    } finally {
+      working = false;
+      buttons();
+      schedule(700);
+    }
+  }
+  function confirm(action) {
+    if (!data?.ready || data.busy || working || dialog.open) return;
+    const name = data.devices[0].name;
+    confirmAction = { action, group: data.group, batch: data.batch, machine: getMachineId?.() };
+    el('confirm-title').textContent = action === 'retry' ? '重试未完成的设备？' : '由 ' + name + ' 发起更新？';
+    el('confirm-detail').textContent = action === 'retry' ? '重新下发上一批更新，已经生效的修复不会重复安装。'
+      : action === 'source' ? '将签名并分发已信任目录中的代码，包括未提交的修改。电脑在空闲时应用，Android 仅接收已准备好的安装包。'
+        : '组内设备将分别检查官网正式版。系统安装提示需要在对应设备确认。';
+    el('include').hidden = !native || !phone || phone.enrolled || action === 'retry';
+    el('include-phone').checked = true;
+    dialog.showModal();
+  }
+  el('cancel').onclick = () => dialog.close();
+  el('submit').onclick = () => {
+    const item = confirmAction;
+    dialog.close();
+    if (!item || !data?.ready || data.busy || item.group !== data.group ||
+        item.batch !== data.batch || item.machine !== getMachineId?.()) {
+      message('当前电脑或批次已改变，请重新确认。', true);
+      return;
+    }
+    void execute(item.action, !el('include').hidden && el('include-phone').checked);
+  };
+  el('all').onclick = () => confirm(channel.value);
+  el('retry').onclick = () => confirm('retry');
+  channel.onchange = buttons;
+  el('refresh').onclick = () => { statusAt = 0; void refresh(); };
+  el('membership').onclick = () => void execute(phone?.joined ? 'leave' : 'join');
+  el('install').onclick = () => {
+    retryPhone = phone?.phase === 'error';
+    installPhone = !retryPhone;
+    void refresh();
+  };
+  function reset() {
+    revision++;
+    retryPhone = installPhone = false;
+    data = phone = confirmAction = null;
+    if (dialog.open) dialog.close();
+    el('body').hidden = true;
+    el('devices').replaceChildren();
+    el('info').textContent = '正在连接更新发起端…';
+    message('');
+    schedule(100);
+  }
+  function wake() { if (!document.hidden && (visible || enrolled)) schedule(100); }
+  window.addEventListener('morai:foreground', wake);
+  window.addEventListener('online', wake);
+  document.addEventListener('visibilitychange', wake);
+  if (native) {
+    void native('probe').then(result => { enrolled = result.enrolled; wake(); }).catch(() => {});
+  }
+  return {
+    reset,
+    show(value) {
+      if (visible === value) return;
+      visible = value;
+      if (!visible) reset();
+      else { el('body').hidden = true; schedule(0); }
+    }
+  };
+}

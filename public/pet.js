@@ -843,6 +843,7 @@ export function installFloatingPet({
     let tempActionTimer = null;
     let releaseRaf1 = 0;
     let releaseRaf2 = 0;
+    let pendingGazeRaf = 0;
 
     function latestPet() {
       return findCustomPet(pet.id) || pet;
@@ -1152,10 +1153,22 @@ export function installFloatingPet({
       }
     }
 
-    function updatePointerTracking(clientX, clientY) {
-      if (!instance || destroyed) return;
+    function updatePointerTracking(clientX, clientY, retries = 2) {
+      cancelAnimationFrame(pendingGazeRaf);
+      pendingGazeRaf = 0;
+      if (!instance || destroyed || host.hidden || !Number.isFinite(clientX) || !Number.isFinite(clientY)) return;
       const st = instance._state;
       if (!st) return;
+      // After display:none, l2d restores the drawing buffer one frame after
+      // ResizeObserver. A zero dimension leaves Cubism's gaze stuck at NaN.
+      const target = instance.getCanvas?.() || canvas;
+      const rect = target.getBoundingClientRect();
+      if (!target.width || !target.height || !rect.width || !rect.height) {
+        if (retries > 0) {
+          pendingGazeRaf = requestAnimationFrame(() => updatePointerTracking(clientX, clientY, retries - 1));
+        }
+        return;
+      }
       const fakeEvt = { clientX, clientY };
       if (st.l2d6Model) {
         try { st.l2d6Model.onMouseMove?.(fakeEvt); } catch {}
@@ -1165,6 +1178,8 @@ export function installFloatingPet({
     }
 
     function resetPointerTracking() {
+      cancelAnimationFrame(pendingGazeRaf);
+      pendingGazeRaf = 0;
       if (!instance || destroyed) return;
       const st = instance._state;
       if (!st) return;
@@ -1289,6 +1304,7 @@ export function installFloatingPet({
         clearTimeout(motionEndTimer);
         cancelAnimationFrame(releaseRaf1);
         cancelAnimationFrame(releaseRaf2);
+        cancelAnimationFrame(pendingGazeRaf);
         try { instance?.destroy?.(); } catch {}
         instance = null;
       }
@@ -1305,6 +1321,7 @@ export function installFloatingPet({
       instance = initFn(canvas);
       if (!instance) throw new Error('Live2D 画布初始化失败');
       let didLoad = false;
+      instance.on?.('loadstart', detachNativePointerListeners);
       instance.on?.('motionend', group => {
         if (!destroyed && activeMotion && group && (activeMotion.repeat || !/^idle$/i.test(group))) {
           finishActiveMotion(true);

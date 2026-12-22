@@ -9,7 +9,9 @@ import { join } from 'node:path';
 import { createWorkspaceCopy } from '../lib/workspace-copy.mjs';
 import { retryWorkspaceCopy, transferParts } from '../public/workspace-copy.js';
 import { createContinuityProvider } from '../lib/providers/continuity.mjs';
-import { historyPrompt } from '../lib/portable-history.mjs';
+import { historyPrompt, portableHistory, readConversation } from '../lib/portable-history.mjs';
+import { conversationDigest } from '../lib/workspace-copy-recovery.mjs';
+import { textPage } from '../lib/reply-content.mjs';
 import { pushOverLan } from '../lib/workspace-copy-stream.mjs';
 
 async function pair(t) {
@@ -487,6 +489,78 @@ test('局域网接收端拒绝错误令牌访问，且支持断点续传跳过�
   assert.equal(await readFile(join(st.result.dest, 'b.txt'), 'utf8'), 'B'.repeat(60000));
 });
 
+test('会话经中继复制和重新打开保留卡片，可分页展开输出和差异，再次转移不丢失或重复内容', async t => {
+  const { src, provider, makeInbox, options, transfer } = await pair(t);
+  const markdown = '## 结果\n\n**通过**\n\n' + '详细说明'.repeat(9000);
+  const toolText = '查询结果'.repeat(6500);
+  const diff = '@@ -1 +1 @@\n-旧内容\n+新内容';
+  const source = [
+    { kind: 'userMessage', text: '检查', attachments: [{ name: '文件.txt', url: 'private-url' }],
+      references: [{ label: '工具包', kind: 'skill', iconId: 'private-icon' }],
+      contextBlocks: [{ kind: 'ide', title: 'IDE', content: '选中的代码', url: 'private-url' }] },
+    { kind: 'userMessage', questionReplies: [{ question: '选择版本', answer: '新版', id: 'private-id' }] },
+    { kind: 'agentMessage', phase: 'commentary', text: '进行检查', html: 'private-html' },
+    { kind: 'reasoning', text: '可见摘要' },
+    { kind: 'plan', text: '**计划**' },
+    { kind: 'todo-list', steps: [{ title: '阅读', status: 'completed' }, { title: '验证', status: 'pending' }] },
+    { kind: 'commandExecution', text: 'npm test', label: '测试', status: 'completed',
+      hasDetail: true, duration: 125, exitCode: 0 },
+    { kind: 'tool', label: '查询', source: '索引', status: 'completed', hasDetail: true,
+      agents: [{ status: 'completed', message: '找到', id: 'private-id' }], media: [{ url: 'private-url' }] },
+    { kind: 'fileChange', status: 'completed', changes: [
+      { index: 1, path: 'demo.txt', added: 1, removed: 1, hasDiff: true },
+      { index: 2, path: 'empty', added: 0, removed: 0, hasDiff: false }
+    ] },
+    { kind: 'agentMessage', phase: 'final_answer', text: markdown.slice(0, 32000), textLength: markdown.length },
+    { kind: 'approval', text: 'private-request' }
+  ].map((item, i) => ({ id: 'source-' + i, turnId: 'original', timestamp: 100 + i, ...item }));
+  provider.readHistoryPage = () => ({ turns: [{ id: 'original', status: 'completed' }], items: source });
+  provider.readCommandDetail = async () => ({ output: '测试输出', cwd: 'private-path' });
+  provider.readItemPage = async (key, id, file, offset) =>
+    textPage({ 'source-7': toolText, 'source-8': file === 1 ? diff : null, 'source-9': markdown }[id], offset);
+  const meta = await src('prepare', { threadId: 'alpha', withFiles: false });
+  const { ids: [key] } = await transfer(meta, { ...options, transport: 'relay' });
+  const inbox = makeInbox();
+  t.after(() => inbox.close());
+  const page = await inbox.readHistoryPage(key);
+  assert.deepEqual(page.items.map(i => i.kind), source.slice(0, -1).map(i => i.kind));
+  assert.ok(page.items.every(i => i.turnId === page.turns[0].id));
+  assert.doesNotMatch(JSON.stringify(page), /测试输出|新内容|查询结果/);
+  const [user, reply, progress, reasoning, plan, todo, cmd, tool, files, answer] = page.items;
+  assert.deepEqual(user.attachments, [{ name: '文件.txt' }]);
+  assert.equal(user.contextBlocks[0].content, '选中的代码');
+  assert.equal(user.references[0].label, '工具包');
+  assert.deepEqual(reply.questionReplies, [{ question: '选择版本', answer: '新版' }]);
+  assert.equal(progress.phase, 'commentary');
+  assert.equal(reasoning.text, '可见摘要');
+  assert.equal(plan.text, '**计划**');
+  assert.deepEqual(todo.steps, source[5].steps);
+  assert.equal(cmd.exitCode, 0);
+  assert.equal(cmd.duration, 125);
+  assert.equal(cmd.hasDetail, true);
+  assert.equal((await inbox.readCommandDetail(key, cmd.id)).output, '测试输出');
+  assert.equal((await inbox.readItemPage(key, cmd.id)).text, '测试输出');
+  assert.equal(tool.agents[0].message, '找到');
+  const first = await inbox.readItemPage(key, tool.id);
+  assert.ok(first.next);
+  assert.equal(first.text + (await inbox.readItemPage(key, tool.id, 0, first.next)).text, toolText);
+  assert.equal((await inbox.readItemPage(key, files.id, files.changes[0].index)).text, diff);
+  assert.equal(files.changes[1].hasDiff, false);
+  assert.equal(answer.phase, 'final_answer');
+  assert.equal(answer.text, markdown);
+  assert.equal(source[9].text.length, 32000);
+  const history = inbox.importedHistory(key);
+  assert.doesNotMatch(JSON.stringify(history), /private-|source-|original/);
+  const again = portableHistory(await readConversation(inbox, key));
+  const digest = value => conversationDigest('标题', '', value);
+  assert.equal(digest(history), digest(again));
+  again.items[8].changes[0].diff = '另一份差异';
+  assert.notEqual(digest(history), digest(again));
+  const prompt = historyPrompt(history, '继续');
+  assert.match(prompt, /文件.txt.*选择版本.*新版.*npm test.*测试输出.*demo.txt/);
+  assert.doesNotMatch(prompt, /选中的代码|可见摘要|查询结果|新内容/);
+});
+
 test('跨客户端转移会话（Codex → Kimi）以及本机内跨客户端转移并续跑', async t => {
   const base = await mkdtemp(join(tmpdir(), 'morai-cross-client-'));
   const root = join(base, 'project');
@@ -508,6 +582,7 @@ test('跨客户端转移会话（Codex → Kimi）以及本机内跨客户端转
       turns: [{ id: 't1', status: 'completed' }],
       items: [
         { id: 'i1', turnId: 't1', kind: 'userMessage', text: '帮我重构认证模块' },
+        { id: 'cmd', turnId: 't1', kind: 'commandExecution', text: 'npm test', output: '原始命令输出', status: 'completed' },
         { id: 'i2', turnId: 't1', kind: 'agentMessage', text: '已完成第一步，下一步修改中间件。' }
       ],
       cursor: null
@@ -521,6 +596,7 @@ test('跨客户端转移会话（Codex → Kimi）以及本机内跨客户端转
     activate: async () => {},
     stream: () => {},
     readHistoryPage: () => ({ turns: [], items: [] }),
+    readItemPage: async (threadId, itemId) => ({ text: threadId + '/' + itemId, next: null }),
     send: async (id, body) => { sentToKimi.push({ id, text: body.text }); }
   };
   const kimiInbox = createContinuityProvider({ client: 'kimi', moraiData, lookup: () => kimiNative });
@@ -564,10 +640,14 @@ test('跨客户端转移会话（Codex → Kimi）以及本机内跨客户端转
   assert.equal(res.ids.length, 1);
 
   // 3. 在 Kimi 已接收入口中发第一条消息，验证 Codex 历史已成功注入
+  const cmd = (await kimiInbox.readHistoryPage(res.ids[0])).items[1];
   await kimiInbox.send(res.ids[0], { text: '继续修改中间件' });
   assert.equal(sentToKimi.length, 1);
   assert.match(sentToKimi[0].text, /帮我重构认证模块/);
+  assert.match(sentToKimi[0].text, /原始命令输出/);
   assert.match(sentToKimi[0].text, /继续修改中间件/);
+  assert.equal((await kimiInbox.readItemPage(res.ids[0], cmd.id)).text, '原始命令输出');
+  assert.equal((await kimiInbox.readItemPage(res.ids[0], 'new-tool')).text, 'k-new-1/new-tool');
 });
 
 test('超长会话历史（>30万字）自动分层折叠，不阻塞跨客户端续跑', () => {

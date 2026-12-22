@@ -14,6 +14,7 @@ public class MainActivity extends BridgeActivity {
     private PetOverlaySource petSource;
     private NativeSpeechBridge speech;
     private AppUpdates updates;
+    private GroupUpdates groupUpdates;
 
     @Override
     public void onCreate(Bundle saved) {
@@ -40,6 +41,7 @@ public class MainActivity extends BridgeActivity {
         var webView = (android.webkit.WebView) findViewById(com.getcapacitor.android.R.id.webview);
         webView.setBackgroundColor(0xff090f20);
         fileSaver.attach(webView, TaskNotificationBridge.APP_ORIGIN);
+        groupUpdates = new GroupUpdates(this, webView, TaskNotificationBridge.APP_ORIGIN);
         petSource = new PetOverlaySource(this, webView, null);
         speech = new NativeSpeechBridge(this);
         speech.attach(webView, TaskNotificationBridge.APP_ORIGIN);
@@ -75,6 +77,7 @@ public class MainActivity extends BridgeActivity {
     public void onDestroy() {
         if (getBridge() != null) TaskMessageService.unwatch(getBridge().getWebView());
         if (updates != null) updates.close();
+        if (groupUpdates != null) groupUpdates.close();
         if (speech != null) speech.pause();
         if (fileSaver != null) fileSaver.close();
         super.onDestroy();

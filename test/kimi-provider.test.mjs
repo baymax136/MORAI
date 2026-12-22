@@ -361,8 +361,11 @@ test('Kimi 工作区复制一次读取 157 轮历史和 531 条命令，保留�
   const history = portableHistory(full);
   assert.equal(history.turns.length, 157);
   assert.equal(history.items.find(it => it.kind === 'agentMessage').text, longText);
-  assert.equal(history.items.filter(it => it.kind === 'event').length, 531);
-  assert.match(history.items.filter(it => it.kind === 'event').at(-1).text, /输出 530/);
+  const commands = history.items.filter(it => it.kind === 'commandExecution');
+  assert.equal(commands.length, 531);
+  assert.equal(commands.at(-1).text, 'test 530');
+  assert.equal(commands.at(-1).output, '输出 530');
+  assert.equal(commands[0].truncated, true);
   assert.equal(full.items.find(it => it.id === 'tool-cmd-0').output, longOutput.slice(-128_000));
   const users = history.items.filter(it => it.kind === 'userMessage');
   assert.equal(users.length, 157);
@@ -384,7 +387,7 @@ test('Kimi 仅在副本中标明旧轮次缺失的工具结果，保留活动会
   let state = {};
   const { provider, sessionId, read } = kimiCopyFixture(t, rows, { getSessionState: () => state });
   const copy = portableHistory(await read());
-  assert.equal(copy.items.filter(it => it.text.includes('历史操作未记录结果')).length, 2);
+  assert.equal(copy.items.filter(it => it.status === 'interrupted' && it.summary.includes('历史操作未记录结果')).length, 2);
   const page = await provider.readHistoryPage(sessionId);
   assert.equal(page.items.filter(it => it.status === 'inProgress').length, 2);
   assert.throws(() => portableHistory(page), /尚未确认/);

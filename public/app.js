@@ -18,7 +18,7 @@ import { installTaskPanels } from './task-panels.js';
 import { countTranscriptKeywords, createTranscript, highlightTranscriptKeywords } from './turns.js';
 import { filterReferences, installReferenceSuggestions } from './reference-suggestions.js';
 import { installQuestions, numberedOption, optionNumber } from './questions.js?v=collapse-1';
-import { installConfiguration } from './configuration.js?v=voice-center-4';
+import { installConfiguration } from './configuration.js?v=group-updates-1';
 import { installMachines } from './machines.js?v=activity-1';
 import { installChatgpt } from './chatgpt.js?v=voice-focus-6';
 import { defaultConversationId } from './conversation-selection.js';
@@ -4031,6 +4031,13 @@ function setting(label, key, entries, fallback) {
 const configPage = byId('configuration');
 const configuration = installConfiguration(api, {
   getMachineId: voiceMachineId,
+  updateReady: () => paired,
+  updateIdle: () => paired && !document.hidden && !document.querySelector('dialog[open]') &&
+    !state?.active && !posting && !voice.localActive && !copyTasks.activeCount() && !input.value &&
+    !attachments.length && !references.length && !preparingAttachments.size &&
+    !queuedSendRows.some(row => ['queued', 'sending', 'uncertain'].includes(row.status)) &&
+    ![...drafts.values()].some(draft => draft.text || draft.attachments?.length || draft.references?.length) &&
+    !document.activeElement?.matches('input,textarea,[contenteditable=true]'),
   useVoice3: () => machine?.capabilities?.voice3 === true,
   readRoute: () => machine?.capabilities?.voiceRoute,
   readPhone: () => phoneSpeech?.mode || (useDictation() ? 'system' : 'host'),
@@ -7319,6 +7326,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 async function switchAndroidHost(hostId, previousId) {
+  configuration.resetUpdates();
   threadPreviews.clear();
   conversationActivity?.stop();
   activityAgent = undefined;

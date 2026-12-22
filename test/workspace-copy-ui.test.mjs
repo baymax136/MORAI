@@ -21,7 +21,7 @@ const chrome = [chromium.executablePath(), 'C:/Program Files/Google/Chrome/Appli
 
 import { randomUUID } from 'node:crypto';
 
-async function host(t, name, { relayConfig, legacyCount = 0 } = {}) {
+async function host(t, name, { relayConfig, legacyCount = 0, events = [] } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'morai-copy-ui-'));
   const data = join(dir, 'data');
   const home = join(dir, 'kimi');
@@ -57,6 +57,7 @@ async function host(t, name, { relayConfig, legacyCount = 0 } = {}) {
   }));
   await writeFile(join(sessionDir, 'agents', 'main', 'wire.jsonl'), [
     { type: 'turn.prompt', turnId: 't1', input: [{ type: 'text', text: '跨电脑示例' }], timestamp: 1700000002000 },
+    ...events.map(event => ({ type: 'context.append_loop_event', event })),
     { type: 'turn.ended', turnId: 't1', reason: 'completed', timestamp: 1700000006400 }
   ].map(i => JSON.stringify(i)).join('\n') + '\n');
   const store = createAccountStore(data);
@@ -110,6 +111,7 @@ async function pairedPage(t, options) {
   }
   await page.addInitScript(({ source, target }) => {
     localStorage.setItem('morai:client-list:v1:browser:' + source.machineId, '["kimi"]');
+    localStorage.setItem('morai:client-list:v1:browser:' + target.machineId, '["kimi"]');
     localStorage.setItem('morai:machines', JSON.stringify([{ id: target.machineId, origin: target.origin, name: '接收机' }]));
   }, { source, target });
   return { source, target, page, errors };
@@ -230,7 +232,16 @@ test('公网界面后台直传时切换到另一台电脑或刷新，仍能认�
 });
 
 test('两台 MORAI 直连，手机配置 Kimi 聚合并复制项目到指定目录', browserCase, async t => {
-  const { source, target, page, errors } = await pairedPage(t);
+  const { source, target, page, errors } = await pairedPage(t, { events: [
+    { type: 'content.part', part: { type: 'think', think: '先查看文件' } },
+    { type: 'tool.call', toolCallId: 'cmd', name: 'Bash', args: { command: 'npm test' } },
+    { type: 'tool.result', toolCallId: 'cmd', result: { output: '测试命令输出' } },
+    { type: 'tool.call', toolCallId: 'read', name: 'Read', args: { path: 'hello.txt' } },
+    { type: 'tool.result', toolCallId: 'read', result: { output: '工具读取结果' } },
+    { type: 'tool.call', toolCallId: 'edit', name: 'Edit', args: { file_path: 'hello.txt', old_string: '旧行', new_string: '新行' } },
+    { type: 'tool.result', toolCallId: 'edit', result: { output: 'ok' } },
+    { type: 'content.part', part: { type: 'text', text: '## 检查结果\n\n**通过**' } }
+  ] });
   await enablePool(page, source);
   await page.goto(source.origin + '/?agent=kimi&thread=' + source.session);
   await page.locator('#thread-trigger').click();
@@ -309,7 +320,10 @@ test('两台 MORAI 直连，手机配置 Kimi 聚合并复制项目到指定目�
   const imports = account.threads.filter(row => row.imported);
   assert.deepEqual(imports.map(row => row.id).sort(), list.threads.map(row => row.id).sort());
   const byAccount = await page.request.get(target.origin + '/api/agents/kimi/threads/' + imports[0].id + '/history');
-  assert.match(await byAccount.text(), /跨电脑示例/);
+  const saved = await byAccount.json();
+  assert.equal(saved.items[0].text, '跨电脑示例');
+  assert.equal(saved.items.at(-1).phase, 'final_answer');
+  assert.equal(saved.items.at(-1).text, '## 检查结果\n\n**通过**');
   const other = target.origin + '/api/agents/' + target.extra.id + '/threads';
   assert.equal((await (await page.request.get(other)).json()).threads.some(row => row.imported), false);
   assert.equal((await page.request.get(other + '/' + imports[0].id + '/history')).status(), 404);
@@ -317,6 +331,23 @@ test('两台 MORAI 直连，手机配置 Kimi 聚合并复制项目到指定目�
   const projects = JSON.parse(await readFile(join(target.home, 'projects.json'))).projects;
   assert.equal(projects.proj1.name, '示例项目');
   assert.ok(Object.values(projects).some(p => p.root === join(target.dir, 'Copied')));
+  await page.goto(target.origin + '/?agent=kimi&thread=' + imports[0].id);
+  const reply = page.locator('.reply-turn .agentMessage[data-phase=final_answer]');
+  await reply.locator('h2').filter({ hasText: '检查结果' }).waitFor();
+  await page.reload();
+  await reply.locator('strong').filter({ hasText: '通过' }).waitFor();
+  await page.locator('.reply-turn .tool-stack > summary').click();
+  await page.locator('.reasoning-entry').filter({ hasText: '先查看文件' }).waitFor();
+  const tools = page.locator('.reply-turn .execution-card');
+  assert.equal(await tools.count(), 2);
+  for (const [i, text] of ['测试命令输出', '工具读取结果'].entries()) {
+    await tools.nth(i).locator('summary').click();
+    await tools.nth(i).locator('.full-output').filter({ hasText: text }).waitFor();
+  }
+  await page.locator('.file-summary > summary').click();
+  await page.locator('.diff-file > summary').click();
+  await page.locator('.diff-line.added').filter({ hasText: '+新行' }).waitFor();
+  await page.locator('.diff-line.removed').filter({ hasText: '-旧行' }).waitFor();
   assert.deepEqual(errors, []);
 });
 

@@ -1,4 +1,5 @@
 import { installMcpConfiguration } from './configuration-mcp.js?v=1';
+import { installUpdatePanel } from './configuration-updates.js';
 import { installConfigurationTransfer } from './configuration-transfer.js?v=backup-download-1';
 import { dismissibleError, localizeError } from './error-text.js';
 import { icon } from './icons.js';
@@ -12,8 +13,9 @@ const byId = id => document.getElementById(id);
 const modes = { auto: '自动检测', manual: '指定地址', off: '关闭附加监听' };
 const clientTitles = { codex: 'Codex', kimi: 'Kimi Code', antigravity: 'Antigravity' };
 
-export function installConfiguration(api, { getMachineId, useVoice3 = () => false, readRoute, readPhone, refreshPhone, onAgentsChanged, onAccountLogin, transferDestinations = () => [], flushPreferences, onTransferApplied } = {}) {
+export function installConfiguration(api, { getMachineId, updateReady, updateIdle, useVoice3 = () => false, readRoute, readPhone, refreshPhone, onAgentsChanged, onAccountLogin, transferDestinations = () => [], flushPreferences, onTransferApplied } = {}) {
   const page = byId('configuration');
+  const updates = installUpdatePanel(api, { getMachineId, connected: updateReady, idle: updateIdle });
   const configSide = byId('config-side');
   const configNav = byId('config-nav');
   const configNavToggle = byId('config-nav-toggle');
@@ -161,6 +163,7 @@ export function installConfiguration(api, { getMachineId, useVoice3 = () => fals
     if (!target || !target.matches('.config-sections > .config-panel')) target = byId('config-preferences');
     if (target.hidden) target = target.hasAttribute('data-admin') && !view ? login : byId('config-preferences');
     activePanel = target.id;
+    updates.show(Boolean(view && !page.hidden && activePanel === 'config-updates'));
     for (const panel of page.querySelectorAll('.config-sections > .config-panel')) {
       const show = panel === target || preferencePages.has(target.id) && preferencePages.has(panel.id);
       panel.classList.toggle('config-inactive', !show);
@@ -2541,6 +2544,7 @@ export function installConfiguration(api, { getMachineId, useVoice3 = () => fals
       void reload(key);
     },
     refreshVoice: planner.device,
+    resetUpdates: updates.reset,
     close() { ++sequence; clearStatus(); setNavOpen(false); lock(); }
   };
 }
