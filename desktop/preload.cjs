@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('morai', {
   selectEngines: ids => ipcRenderer.invoke('engines:select', ids),
   connectEngine: id => ipcRenderer.invoke('engines:connect', id),
   checkUpdates: () => ipcRenderer.invoke('updates:check'),
+  groupUpdates: (action, value) => ipcRenderer.invoke('updates:group', action, value),
   setMode: mode => ipcRenderer.invoke('mode:set', mode),
   start: mode => ipcRenderer.invoke('server:start', mode),
   stop: () => ipcRenderer.invoke('server:stop'),

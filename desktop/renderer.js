@@ -792,6 +792,11 @@ async function loadConfiguration() {
 
 function activateSettingsTab(name = 'general') {
   document.querySelector('.settings-body').scrollTop = 0;
+  clearInterval(groupTimer);
+  if (name === 'updates') {
+    void groupAction('status');
+    groupTimer = setInterval(() => { if (!document.hidden) void groupAction('status'); }, 3000);
+  }
   if (name === 'voice') {
     renderVoice(state?.voiceInput, true);
     void refreshPlans();
@@ -820,14 +825,14 @@ function openSettings(tab = 'general') {
   const activeTab = document.querySelector(`.settings-tab[data-settings-tab="${tab}"]`);
   activeTab?.focus({ preventScroll: true });
   activeTab?.blur();
-  deferredConfiguration = tab === 'voice';
+  deferredConfiguration = tab === 'voice' || tab === 'updates';
   if (!deferredConfiguration) void loadConfiguration();
 }
 
 for (const tab of document.querySelectorAll('.settings-tab')) {
   tab.addEventListener('click', () => {
     activateSettingsTab(tab.dataset.settingsTab);
-    if (deferredConfiguration && !['voice', 'general'].includes(tab.dataset.settingsTab)) {
+    if (deferredConfiguration && !['voice', 'general', 'updates'].includes(tab.dataset.settingsTab)) {
       deferredConfiguration = false;
       void loadConfiguration();
     }
@@ -837,6 +842,7 @@ for (const tab of document.querySelectorAll('.settings-tab')) {
 elements.manage.addEventListener('click', () => openSettings('network'));
 elements['pairing-relay-settings'].addEventListener('click', () => openSettings('relay'));
 $('settings-open').addEventListener('click', () => openSettings('general'));
+$('group-open').addEventListener('click', () => openSettings('updates'));
 $('voice-open').addEventListener('click', () => openSettings('voice'));
 window.morai.onVoiceSettings?.(() => openSettings('voice'));
 $('settings-close').addEventListener('click', () => $('settings-dialog').close());
@@ -1001,6 +1007,105 @@ $('titlebar')?.addEventListener('dblclick', event => {
 window.morai.isMaximized?.().then(applyMaximizedState);
 window.morai.onMaximizedChange?.(applyMaximizedState);
 
-window.morai.getState().then(render);
+let groupTimer, groupPending = false;
+function renderUpdates(data) {
+  const off = data.role === 'off', publisher = data.role === 'publisher';
+  $('group-setup').hidden = !off;
+  $('group-overview').hidden = $('group-leave').hidden = off;
+  $('group-publisher').hidden = !publisher;
+  $('group-leave').disabled = data.self.phase === 'installing';
+  $('group-update').disabled = Boolean(data.active);
+  $('group-fingerprint').textContent = data.trusted;
+  $('group-source-path').textContent = data.source || '首次更新时选择 MORAI 源码仓库';
+  $('group-source-path').title = data.source || '';
+  $('group-directory').textContent = data.source ? '更换目录' : '选择目录';
+  $('group-connection').textContent = data.connection;
+  $('group-heading').textContent = off ? '多电脑更新' : publisher ? '本机是更新发起端' : '已加入更新组';
+  if (off) return;
+  $('group-code').value = '';
+  const rows = [{ ...data.self, online: true, local: true }, ...data.members];
+  const applied = rows.filter(row => row.batch === data.self.batch && row.phase === 'done').length;
+  $('group-batch').textContent = data.offer ? data.offer + ' · ' + applied + '/' + rows.length + ' 已完成'
+    : publisher ? '已加入 ' + rows.length + ' 台电脑' : '等待发起端发布更新';
+  $('group-retry').hidden = publisher && (!data.offer || data.active || applied === rows.length);
+  $('group-retry').textContent = publisher ? '重试未完成的电脑' : data.self.phase === 'error' ? '重试' : '立即同步';
+  const labels = { idle: '已连接', checking: '检查中', receiving: '下载中', waiting: '等待空闲',
+    installing: '应用中', done: '已完成', error: '更新失败' };
+  const list = $('group-machines');
+  list.replaceChildren(...rows.map(row => {
+    const card = textNode('article', '', 'group-machine');
+    const pending = data.offer && data.self.batch !== row.batch;
+    const offline = !row.online;
+    const completed = !pending && row.phase === 'done';
+    const status = pending ? (offline ? '离线待补' : '等待接收') :
+      offline && !completed ? '离线' : (labels[row.phase] || '待确认');
+    const info = textNode('div', '', 'group-machine-name');
+    info.append(textNode('strong', row.name + (row.local ? '（本机）' : '')),
+      textNode('span', [row.platform, row.version && 'v' + row.version, row.current].filter(Boolean).join(' · ')));
+    const state = textNode('div', '', 'group-machine-status');
+    state.dataset.phase = pending || (offline && !completed) ? 'offline' : row.phase;
+    const downloading = !pending && !offline && row.phase === 'receiving';
+    const detail = offline ? '上次在线 ' + new Date(row.seen).toLocaleString('zh-CN', { hour12: false }) :
+      pending ? '下次检查时自动接收' : row.detail;
+    state.append(textNode('strong', status + (downloading && row.progress ? ' ' + row.progress + '%' : '')),
+      textNode('span', detail));
+    card.append(info, state);
+    if (downloading) {
+      const progress = document.createElement('progress');
+      progress.setAttribute('aria-label', row.name + ' 下载进度');
+      progress.max = 100;
+      if (row.progress) progress.value = row.progress;
+      card.append(progress);
+    }
+    return card;
+  }));
+}
+async function groupAction(action) {
+  if (groupPending || !window.morai.groupUpdates) return;
+  groupPending = true;
+  const note = $('group-result');
+  try {
+    if (action !== 'status') {
+      note.dataset.kind = '';
+      note.textContent = action === 'source' ? '正在读取本机源码并签名…' : '';
+      $('group-update').disabled = true;
+    }
+    const data = await window.morai.groupUpdates(action, action === 'join' ? $('group-code').value.trim() : undefined);
+    if (data.error) throw Error(data.error);
+    renderUpdates(data);
+    if (action === 'source') note.textContent = '';
+    if (action === 'copy') {
+      note.dataset.kind = 'success';
+      note.textContent = '邀请已复制，请在其他电脑的「多电脑更新」中粘贴并核对指纹。';
+    }
+  } catch (error) {
+    $('group-update').disabled = false;
+    note.dataset.kind = 'error';
+    note.textContent = error.message;
+  } finally { groupPending = false; }
+}
+for (const action of ['create', 'join', 'copy', 'leave', 'retry', 'directory']) {
+  $('group-' + action).addEventListener('click', () => void groupAction(action));
+}
+$('group-update').addEventListener('click', () => void groupAction($('group-channel').value));
+function describeChannel() {
+  const channel = $('group-channel').value;
+  $('group-source').hidden = channel !== 'source';
+  $('group-channel-help').textContent = channel === 'source'
+    ? '从以上目录打包并签名，包含未提交的运行代码。新增文件请先用 git add 纳入。'
+    : channel === 'local'
+    ? '在本机源码目录运行 npm run update:pack，再选择生成的 .morai 文件。修复包只发给组内电脑。'
+    : '每台电脑独立检查适用的正式版，下载并校验后自动安装。系统权限提示需在该电脑确认。';
+}
+$('group-channel').addEventListener('change', describeChannel);
+describeChannel();
+$('settings-dialog').addEventListener('close', () => {
+  clearInterval(groupTimer);
+  $('group-code').value = '';
+});
+window.morai.getState().then(value => {
+  render(value);
+  void window.morai.groupUpdates?.('ready');
+});
 $('check-updates').addEventListener('click', () => window.morai.checkUpdates());
 window.morai.onState(render);

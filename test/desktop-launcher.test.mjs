@@ -1,6 +1,83 @@
 import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
-import { defaultLauncherMode, launcherModes, launcherScript, parseLauncherLine } from '../desktop/launcher-utils.mjs';
+import { defaultLauncherMode, launcherModes, launcherScript, migrateLauncherPreferences, parseLauncherLine } from '../desktop/launcher-utils.mjs';
+
+const launcher = { mode: 'cdp', closeAction: 'tray', engines: ['codex', 'antigravity', 'kimi', 'doubao', 'workbuddy'] };
+const voice = { enabled: true, paired: true, shortcut: 'Mouse5', trigger: 'hold', mode: 'auto',
+  silenceMs: 2300, mic: 'default', resident: false, onlineTerms: false };
+const save = (dir, name, value) => writeFile(join(dir, name), JSON.stringify(value));
+const load = async (dir, name) => JSON.parse(await readFile(join(dir, name), 'utf8'));
+
+async function profiles(t) {
+  const base = await mkdtemp(join(tmpdir(), 'morai-launcher-'));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const old = join(base, 'morai-desktop-probe');
+  const current = join(base, 'MORAI');
+  await mkdir(old);
+  return { base, old, current };
+}
+
+test('first launch after Electron profile rename restores engine choices and the voice shortcut only', async t => {
+  const { base, old, current } = await profiles(t);
+  await save(old, 'launcher.json', { ...launcher, extra: 'ignored' });
+  await save(old, 'voice-input.json', { ...voice, extra: 42 });
+  await save(old, 'unrelated.json', {});
+  assert.equal(await migrateLauncherPreferences(base, current), true);
+  assert.deepEqual(await load(current, 'launcher.json'), launcher);
+  assert.deepEqual(await load(current, 'voice-input.json'), voice);
+  assert.deepEqual((await readdir(current)).sort(), ['launcher.json', 'voice-input.json']);
+  assert.equal((await load(old, 'launcher.json')).extra, 'ignored');
+  assert.equal(await migrateLauncherPreferences(base, current), false);
+});
+
+test('an explicit empty allow-list in the current profile remains empty and never re-enables voice', async t => {
+  const { base, old, current } = await profiles(t);
+  await mkdir(current);
+  await save(current, 'launcher.json', { engines: [] });
+  await save(old, 'launcher.json', launcher);
+  await save(old, 'voice-input.json', voice);
+  assert.equal(await migrateLauncherPreferences(base, current), false);
+  assert.deepEqual(await load(current, 'launcher.json'), { engines: [] });
+  assert.deepEqual(await readdir(current), ['launcher.json']);
+});
+
+test('restoring the launcher does not overwrite a voice setting already saved in the new profile', async t => {
+  const { base, old, current } = await profiles(t);
+  await mkdir(current);
+  await save(old, 'launcher.json', launcher);
+  await save(old, 'voice-input.json', voice);
+  await save(current, 'voice-input.json', { enabled: false });
+  assert.equal(await migrateLauncherPreferences(base, current), true);
+  assert.deepEqual(await load(current, 'voice-input.json'), { enabled: false });
+});
+
+test('no migration from missing, corrupt or unknown engine configurations or into an isolated profile', async t => {
+  const { base, old, current } = await profiles(t);
+  assert.equal(await migrateLauncherPreferences(base, current), false);
+  await writeFile(join(old, 'launcher.json'), '{');
+  assert.equal(await migrateLauncherPreferences(base, current), false);
+  await save(old, 'launcher.json', { ...launcher, engines: ['unknown'] });
+  assert.equal(await migrateLauncherPreferences(base, current), false);
+  await save(old, 'launcher.json', launcher);
+  assert.equal(await migrateLauncherPreferences(base, join(base, 'isolated')), false);
+  assert.deepEqual(await readdir(base), ['morai-desktop-probe']);
+  await save(old, 'voice-input.json', { enabled: true });
+  assert.equal(await migrateLauncherPreferences(base, current), true);
+  assert.deepEqual(await readdir(current), ['launcher.json']);
+});
+
+test('migration refuses to write to a linked profile directory', async t => {
+  const { base, old, current } = await profiles(t);
+  const elsewhere = join(base, 'elsewhere');
+  await mkdir(elsewhere);
+  await symlink(elsewhere, current, process.platform === 'win32' ? 'junction' : 'dir');
+  await save(old, 'launcher.json', launcher);
+  assert.equal(await migrateLauncherPreferences(base, current), false);
+  assert.deepEqual(await readdir(elsewhere), []);
+});
 
 test('desktop launcher recommends guarded CDP on both Windows and macOS', () => {
   assert.deepEqual(launcherModes('win32').map(mode => mode.id), ['cdp-guard', 'cdp', 'shared']);

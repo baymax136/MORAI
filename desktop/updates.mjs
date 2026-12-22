@@ -40,8 +40,14 @@ export function latest(html, target) {
 }
 
 async function request(url, timeout) {
-  const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(timeout), cache: 'no-store' });
-  if (response.status !== 200 || !response.body) throw new Error(`下载失败 HTTP ${response.status}`);
+  let response;
+  try { response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(timeout), cache: 'no-store' }); }
+  catch (cause) { throw Object.assign(Error('无法连接下载站点。', { cause }), { retryable: true }); }
+  if (response.status !== 200 || !response.body) {
+    throw Object.assign(Error('下载失败 HTTP ' + response.status), {
+      retryable: [408, 429].includes(response.status) || response.status >= 500
+    });
+  }
   return response;
 }
 
@@ -61,7 +67,9 @@ export async function checkRelease(target) {
   const results = await Promise.allSettled(sites.map(async site =>
     latest(await readText(site + '/download.html'), target)));
   const releases = results.filter(r => r.status === 'fulfilled').map(r => r.value);
-  if (!releases.length) throw new Error('无法获取版本信息，请检查网络后重试');
+  if (!releases.length) throw Object.assign(Error('无法获取版本信息，请检查网络后重试'), {
+    retryable: results.some(r => r.reason?.retryable || r.reason?.name === 'TimeoutError')
+  });
   return releases.reduce((a, b) => newer(b.version, a.version) ? b : a);
 }
 
@@ -88,7 +96,7 @@ export async function verifyStream(response, temp, progress) {
       yield chunk;
     }
   }, createWriteStream(temp, { flags: 'wx', mode: 0o600 }));
-  if (!received || (total && total !== received)) throw new Error('安装包下载不完整');
+  if (!received || (total && total !== received)) throw Object.assign(Error('安装包下载不完整'), { retryable: true });
   return hash.digest('hex');
 }
 
@@ -110,7 +118,7 @@ export async function downloadRelease(release, destination, progress) {
       const actual = await verifyStream(await request(base + release.file, 600000), temp, progress);
       if (actual !== expected) throw new Error('安装包校验失败，已取消更新');
       await rename(temp, destination);
-      return;
+      return expected;
     } catch (error) {
       failure = error;
       await rm(temp, { force: true });

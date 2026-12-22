@@ -832,6 +832,76 @@ test('安卓只从对话导航条下拉刷新，保留草稿和选择，失败�
   assert.deepEqual(errors, []);
 });
 
+test('Codex 快速连接遵守设备选择、核对电脑身份，切换后取消旧激活', { skip: !chrome }, async t => {
+  const original = 'c2cfd9b8-7a20-48fd-8ac1-44237be00241';
+  const machine = { id: original, name: '电脑', agents: [{ id: 'codex', label: 'Codex' }], capabilities: { cdp: true } };
+  const threads = ['first', 'slow', 'last'].map(id => ({ id, title: id, workspace: '项目', workspaceId: 'project' }));
+  const lists = [], streams = [], attempts = [];
+  let cancelled = false;
+  const server = createServer((req, res) => {
+    const { pathname, searchParams } = new URL(req.url, 'http://127.0.0.1');
+    const data = (value, status = 200) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+    if (pathname === '/api/machine') return data(machine);
+    if (pathname === '/api/threads') {
+      const expected = searchParams.get('forMachine');
+      lists.push(expected);
+      if (expected && expected !== machine.id) return data({ machine });
+      return data({ machine, threads, workspaces: [{ id: 'project', name: '项目', count: 3 }] });
+    }
+    const id = pathname.split('/')[3];
+    if (pathname.endsWith('/stream')) {
+      streams.push(id);
+      const connected = id === 'first';
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      const state = { cdp: true, threadId: id, connection: connected ? 'live' : 'waiting',
+        activation: connected ? undefined : 'available', turns: [], items: [] };
+      return res.write('event: state\ndata: ' + JSON.stringify(state) + '\n\n');
+    }
+    if (pathname.endsWith('/activate')) {
+      attempts.push(id);
+      if (id === 'slow') return res.on('close', () => { cancelled = true; });
+      return data({ code: 'THREAD_OPEN_UNCONFIRMED', error: '目标仍在加载' }, 409);
+    }
+    if (pathname.startsWith('/api/')) return data({});
+    return serveFrontend(pathname, res);
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+  page.setDefaultTimeout(6000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.stack || error.message));
+  const url = origin + '/?thread=first';
+  await page.goto(url);
+  await page.locator('#choose-clients').waitFor();
+  await page.goto(url);
+  await page.locator('#choose-clients').waitFor();
+  assert.deepEqual(lists, []);
+  await page.evaluate(id => localStorage.setItem('morai:client-list:v1:browser:' + id, '["codex"]'), original);
+  await page.goto(url);
+  const select = id => page.locator('button[data-nav-key="thread-' + id + '"]:visible').first().click();
+  const started = page.waitForRequest(request => request.url().endsWith('/slow/activate'));
+  await select('slow');
+  await started;
+  await select('last');
+  await page.locator('#composer-connection-text').filter({ hasText: '目标仍在加载' }).waitFor();
+  assert.deepEqual(lists, [original]);
+  assert.deepEqual(attempts, ['slow', 'last']);
+  await page.locator('#composer-reconnect').click();
+  await page.locator('#composer-connection-text').filter({ hasText: '目标仍在加载' }).waitFor();
+  assert.equal(cancelled, true);
+  assert.deepEqual(attempts, ['slow', 'last', 'last']);
+  machine.id = 'ceee9f28-21ed-4112-9ed9-9029402cd842';
+  await page.goto(url);
+  await page.locator('#choose-clients').waitFor();
+  assert.deepEqual(lists, [original, original]);
+  assert.deepEqual(streams, ['first', 'slow', 'last']);
+  assert.deepEqual(errors, []);
+});
+
 test('opening the app chooses a conversation without opening the picker', { skip: !chrome }, async t => {
   const threads = [{ id: 'first', title: '第一条会话' }, { id: 'desktop', title: '桌面会话' }, { id: 'last', title: '上次的会话' }];
   const chats = threads.map(({ title }, i) => ({ id: `11111111-2222-3333-4444-55555555555${i}`, title }));

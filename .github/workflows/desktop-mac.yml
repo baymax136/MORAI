@@ -11,7 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: macos-26
             arch: arm64
           - runner: macos-15-intel
             arch: x64
@@ -28,13 +28,18 @@ jobs:
       - run: node --test test/desktop-updates.test.mjs test/desktop-launcher.test.mjs test/cdp-port.test.mjs test/desktop-process.test.mjs test/desktop-recovery.test.mjs test/speech-strategy.test.mjs
       - name: 使用 macOS 独立版本
         run: npm pkg set version="$(node -p "require('./tools/release/versions.json').macos.split('-')[0]")"
-      - run: npx --no-install electron-builder --mac dmg zip --${{ matrix.arch }} --publish never
+      - name: 验证更新组、热更新和回退
+        run: node --test test/update-group.test.mjs test/update-installer.test.mjs test/update-relay.test.mjs
+      - name: 构建带本地完整性签名的 Mac 应用
+        run: npx --no-install electron-builder --mac dmg zip --${{ matrix.arch }} --config.mac.identity=- --publish never
       - name: 检查应用与镜像
         run: |
           arch=${{ matrix.arch }}
           app=release/mac/MORAI.app
           if [[ "$arch" == arm64 ]]; then app=release/mac-arm64/MORAI.app; fi
           test -f "$app/Contents/Resources/app/desktop/updates.mjs"
+          test -f "$app/Contents/Resources/app/desktop/bootstrap.mjs"
+          codesign --verify --deep --strict "$app"
           test "$(defaults read "$PWD/$app/Contents/Info.plist" CFBundleShortVersionString)" = "$(node -p "require('./package.json').version")"
           file "$app/Contents/MacOS/MORAI"
           ELECTRON_RUN_AS_NODE=1 "$app/Contents/MacOS/MORAI" tools/release/check-speech.cjs "$app/Contents/Resources/app" "$arch"

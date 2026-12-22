@@ -208,6 +208,7 @@
               <div class="logs-meta">
                 <button id="copy-logs" class="ghost-btn" type="button">复制日志</button>
                 <span id="version" class="version-pill"></span>
+                <button id="group-open" class="ghost-btn" type="button">多电脑更新</button>
                 <button id="check-updates" class="ghost-btn" type="button">检查更新</button>
               </div>
             </div>
@@ -243,6 +244,7 @@
             <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="relay">中继服务</button>
             <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="network">网络入口</button>
             <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="pairing">设备配对</button>
+            <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="updates">多电脑更新</button>
           </div>
         </div>
         <button id="settings-close" class="win-btn" type="button" aria-label="关闭设置" title="关闭设置">
@@ -260,6 +262,60 @@
             <label><input type="radio" name="close-action" value="quit"><span><strong>直接退出</strong><small>关闭窗口并停止 MORAI 服务，下次需要重新启动。</small></span></label>
           </div>
           <p id="settings-status" class="settings-status"></p>
+        </section>
+
+        <section class="settings-pane" data-settings-pane="updates" id="group-pane" hidden>
+          <div class="group-heading">
+            <h3 id="group-heading">多电脑更新</h3>
+            <button id="group-leave" class="ghost-btn" type="button" hidden>退出更新组</button>
+          </div>
+          <p class="muted pane-intro">同一账号的电脑通过加密中继同步。离线时保留最新批次，下次与发起端同时在线时补上。</p>
+          <div id="group-setup" class="group-setup">
+            <div class="group-card">
+              <strong>在这台电脑发起</strong>
+              <p>先在各台电脑的「中继服务」中启用同一账号的个人密钥。在常用的开发电脑创建更新组。</p>
+              <button id="group-create" type="button" class="primary">创建更新组</button>
+            </div>
+            <div class="group-card">
+              <strong>加入已有更新组</strong>
+              <p>粘贴发起端的邀请，核对发布者指纹。只需加入一次。</p>
+              <div class="group-actions">
+                <input id="group-code" type="password" maxlength="800" autocomplete="off" spellcheck="false" placeholder="粘贴更新组邀请" aria-label="更新组邀请">
+                <button id="group-join" type="button" class="secondary">加入</button>
+              </div>
+            </div>
+          </div>
+          <div id="group-publisher" class="group-card" hidden>
+            <div class="group-actions">
+              <label for="group-channel">更新内容</label>
+              <select id="group-channel">
+                <option value="source">本机源码 · 优先热更新</option>
+                <option value="local">本地修复包</option>
+                <option value="official">官网正式版</option>
+              </select>
+              <button id="group-update" type="button" class="primary">全部更新</button>
+              <button id="group-copy" type="button" class="secondary">复制邀请</button>
+            </div>
+            <div class="group-actions" id="group-source">
+              <span id="group-source-path">首次更新时选择 MORAI 源码仓库</span>
+              <button id="group-directory" type="button" class="ghost-btn">选择目录</button>
+            </div>
+            <p id="group-channel-help"></p>
+          </div>
+          <div id="group-overview" hidden>
+            <div class="group-heading">
+              <strong id="group-batch"></strong>
+              <button id="group-retry" type="button" class="ghost-btn">立即同步</button>
+            </div>
+            <div id="group-machines"></div>
+            <details class="group-trust">
+              <summary>发布者指纹</summary>
+              <code id="group-fingerprint"></code>
+            </details>
+          </div>
+          <p class="group-note" id="group-connection" role="status"></p>
+          <p class="group-note" id="group-result" role="status"></p>
+          <p class="muted group-foot">优先热更新本机服务提供的页面。后台或桌面变更会在空闲时重启 MORAI，不关闭 Codex、Kimi 等应用。官网页面单独发布。</p>
         </section>
 
         <section class="settings-pane" data-settings-pane="voice" hidden>
