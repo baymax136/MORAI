@@ -5,7 +5,8 @@ param(
     [switch]$Check,
     [switch]$Undo,
     [switch]$PushToTalk,
-    [switch]$TermLookup
+    [switch]$TermLookup,
+    [switch]$ModelLookup
 )
 $ErrorActionPreference='Stop'
 $base='C:\Program Files\MORAI\resources\app'
@@ -16,6 +17,14 @@ $allowed=@(
 )
 $directories=@('C:\Program Files\MORAI','C:\Program Files\MORAI\resources',$base,"$base\desktop","$base\public","$base\lib")
 $additions=@('desktop/voice-input.mjs','lib/voice3-engine.mjs','lib/voice3-bridge.mjs')
+if($ModelLookup) {
+    if($TermLookup -or $PushToTalk){throw 'Choose a single resource patch'}
+    $base='C:\Program Files\MORAI\resources'
+    $directories+="$base\voice3"
+    $allowed=@('voice3/modelcodes.py','voice3/notation.py','voice3/termsearch.py','voice3/editor.py','voice3/voice.py')
+    $additions=@('voice3/modelcodes.py')
+    if($Undo){[array]::Reverse($allowed)}
+}
 if($TermLookup) {
     if($PushToTalk){throw 'Choose a single resource patch'}
     $base='C:\Program Files\MORAI\resources'
@@ -93,6 +102,15 @@ if(!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
 if(($PushToTalk -or $TermLookup) -and (Get-Process -Name MORAI,MORAI-Input -ErrorAction SilentlyContinue | Where-Object {
     $_.Path -eq 'C:\Program Files\MORAI\MORAI.exe' -or $_.Path -eq "$base\voice3\MORAI-Input.exe"
 })){exit 25}
+if($ModelLookup){
+    # Python-only changes. The tray listener never imports these modules.
+    # Wait for the on-demand speech worker to be idle before updating.
+    $busy=Get-CimInstance -ClassName Win32_Process -Filter "Name='MORAI-Input.exe' OR Name='python.exe'" | Where-Object {
+        ($_.Name -eq 'MORAI-Input.exe' -and $_.CommandLine -match '--engine') -or
+        ($_.Name -eq 'python.exe' -and $_.CommandLine -match 'voice\.py' -and $_.CommandLine -match '--worker')
+    }
+    if($busy){exit 25}
+}
 $done=New-Object System.Collections.ArrayList
 try {
     foreach($task in $plan) {
