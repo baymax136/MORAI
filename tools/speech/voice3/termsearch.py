@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import http.client
 import json
 import re
+import select
 import ssl
 import threading
 import time
@@ -25,6 +26,8 @@ PROVIDERS = ('baidu', 'bing')
 LIMIT = 24 * 1024
 MAX_TERMS = 2
 BUDGET = .44
+APPROVED_TTL = 3600
+COLD_LIMIT = .78  # only inside a previously blocking editor warm-up
 _context = None
 _context_lock = threading.Lock()
 PRIVATE = re.compile(
@@ -271,7 +274,65 @@ def prepare_https():
         return _context
 
 
-def search(provider, query):
+class _Connections:
+    """Short-lived HTTPS connections owned by one opt-in lookup session.
+
+    No preconnect, automatic retries, or extra requests. The same fixed
+    host can reuse a fully drained connection until the next idle sweep.
+    """
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.idle = {}
+        self.sweep = None
+        self.closed = False
+
+    def take(self, host):
+        with self.lock:
+            if self.closed:
+                raise OSError('Lookup closed')
+            while self.idle.get(host):
+                conn = self.idle[host].pop()
+                try:
+                    sock = conn.sock
+                    # Discard EOF, idle data, or a socket closed by the peer.
+                    if sock and not sock.pending() and not select.select([sock], [], [], 0)[0]:
+                        return conn
+                except (OSError, ValueError):
+                    pass
+                conn.close()
+        return http.client.HTTPSConnection(host, timeout=.78, context=prepare_https())
+
+    def keep(self, host, conn):
+        with self.lock:
+            if self.closed or len(self.idle.get(host, ())) >= MAX_TERMS:
+                return False
+            if self.sweep is None:
+                # Reuse an already approved public lookup connection for
+                # nearby dictations. One fixed window per pool, no extension
+                # on a hit, keepalive traffic or speculative connection.
+                timer = threading.Timer(45, self.expire)
+                timer.daemon = True
+                try:
+                    timer.start()
+                except RuntimeError:
+                    return False
+                self.sweep = timer
+            self.idle.setdefault(host, []).append(conn)
+            return True
+
+    def expire(self, closing=False):
+        with self.lock:
+            if closing:
+                self.closed = True
+                if self.sweep:
+                    self.sweep.cancel()
+            idle, self.idle, self.sweep = self.idle, {}, None
+        for group in idle.values():
+            for conn in group:
+                conn.close()
+
+
+def search(provider, query, *, connections=None):
     """Ask only for suggestions, not page bodies. Never follow returned URLs."""
     if not QUERY.fullmatch(query) and not modelcodes.PUBLIC.fullmatch(query):
         return ()
@@ -283,7 +344,8 @@ def search(provider, query):
         path='/osjson.aspx?'+urlencode(dict(query=query,market='zh-CN'))
     else:
         return ()
-    conn=http.client.HTTPSConnection(host,timeout=.78,context=prepare_https())
+    conn=(connections.take(host) if connections else
+          http.client.HTTPSConnection(host,timeout=.78,context=prepare_https()))
     try:
         conn.request('GET',path,headers={'Accept':'application/json','Accept-Encoding':'identity',
                 'Accept-Language':'zh-CN','User-Agent':'MORAI-Voice/3.0 (public terminology checks)'})
@@ -294,6 +356,8 @@ def search(provider, query):
         buf=response.read(LIMIT+1)
         if not buf or len(buf)>LIMIT:
             return ()
+        if connections and (not response.isclosed() or response.length not in (0,None)):
+            return ()
         doc=json.loads(buf.decode('utf-8'))
         if provider=='baidu':
             if not isinstance(doc,dict) or not isinstance(doc.get('g'),list):
@@ -303,9 +367,14 @@ def search(provider, query):
             if not isinstance(doc,list) or len(doc)<2 or not isinstance(doc[1],list):
                 return ()
             rows=doc[1][:10]
-        return tuple(x for x in rows if isinstance(x,str) and 1<len(x)<=100)
+        answers=tuple(x for x in rows if isinstance(x,str) and 1<len(x)<=100)
+        if (connections and answers and not response.will_close and conn.sock is not None
+                and connections.keep(host,conn)):
+            conn=None
+        return answers
     finally:
-        conn.close()
+        if conn is not None:
+            conn.close()
 
 
 def query_for(item,lexicon):
@@ -393,16 +462,22 @@ def nominate(item, answers, lexicon):
 
 class TermLookup:
     """Per-process memory cache. Only term candidates, never full transcripts."""
-    def __init__(self, lexicon, fetch=search, budget=BUDGET):
+    def __init__(self, lexicon, fetch=None, budget=BUDGET):
         self.lexicon=lexicon
-        self.fetch=fetch
+        self.connections=_Connections() if fetch is None else None
+        self.fetch=fetch if fetch is not None else self._search
         self.budget=budget
         self.pool=futures.ThreadPoolExecutor(max_workers=2*MAX_TERMS,thread_name_prefix='term-lookup')
         self.slots=threading.BoundedSemaphore(2*MAX_TERMS)
         self.cache=OrderedDict()
         self.model_request=None
 
+    def _search(self,provider,query):
+        return search(provider,query,connections=self.connections)
+
     def close(self):
+        if self.connections:
+            self.connections.expire(closing=True)
         self.pool.shutdown(wait=False,cancel_futures=True)
         self.model_request=None
         self.cache.clear()
@@ -415,7 +490,7 @@ class TermLookup:
     def _vote(self,item,provider,query):
         try:
             if isinstance(item,modelcodes.Model):
-                vote=modelcodes.vote(item,query,self.fetch(provider,query))
+                vote=modelcodes.vote(item,query,self.fetch(provider,query),categories=True)
                 return time.perf_counter(),vote
             return nominate(item,self.fetch(provider,query),self.lexicon)
         except (OSError,ValueError,TypeError,KeyError,RecursionError,http.client.HTTPException):
@@ -434,20 +509,70 @@ class TermLookup:
 
     def _remember(self,key,approved,expires=None):
         if expires is None:
-            expires=time.perf_counter()+(3600 if approved else 45)
+            expires=time.perf_counter()+(APPROVED_TTL if approved else 45)
         self.cache[key]=(expires,approved)
         self.cache.move_to_end(key)
         while len(self.cache)>256:
             self.cache.popitem(last=False)
 
-    def _collect_model(self,wait=False):
+    def _public_spelling(self,item,start):
+        # Two different drafts can lead to the very same public spelling.
+        # Only reuse its two positive votes. Never transfer the control,
+        # the acoustic decision, or a web suggestion from another query.
+        for key,(expires,votes) in reversed(self.cache.items()):
+            if (len(key)!=4 or key[:2]!=('model',item.brand)
+                    or key[3]!=item.queries[1] or expires<=start+COLD_LIMIT):
+                continue
+            if modelcodes.for_topic(votes,item.topic)!=2:
+                continue
+            ready=[]
+            for vote in votes[2:]:
+                future=futures.Future()
+                future.set_result((expires-APPROVED_TTL,vote))
+                ready.append(future)
+            return ready
+        return ()
+
+    def _collect_model(self,wait=False,strict=False,topic='',warming=None):
         # Only the utterance thread writes the cache. The last four futures
         # contain public votes and arrival times, never a recording or text.
         if self.model_request is None:
             return 0
         key,deadline,jobs=self.model_request
+        # Only the originating cold turn can use time that the editor
+        # would otherwise have blocked. Stop as soon as it is ready.
+        # Never extend a pending request, its TTL or a custom budget.
+        overlap = wait and warming is not None and self.budget == BUDGET
+        limit = deadline + (COLD_LIMIT - BUDGET) if overlap else deadline
         if wait:
-            futures.wait(jobs,timeout=max(0,deadline-time.perf_counter()))
+            # A single opposing result can rule out a correction. Do not
+            # make the speaker wait for the slowest provider in that case.
+            # Keep the pending votes for the next turn: another recording
+            # may supply two complete reads and require less web evidence.
+            pending={f for f in jobs if not f.done()}
+            while pending:
+                if overlap and warming.done():
+                    overlap, limit = False, deadline
+                remaining=limit-time.perf_counter()
+                if remaining<=0:
+                    break
+                for index,job in enumerate(jobs):
+                    if not job.done():
+                        continue
+                    reply=None if job.cancelled() else job.result()
+                    if not reply or reply[0]>limit or not reply[1]:
+                        return 0
+                    count,contexts=reply[1]
+                    if index<2:
+                        if count:
+                            return 0
+                    elif not count or (strict and (topic not in contexts or count<2)):
+                        return 0
+                watch = pending | {warming} if overlap else pending
+                _,pending=futures.wait(watch,timeout=remaining,return_when=futures.FIRST_COMPLETED)
+                pending.discard(warming)
+        if overlap and warming.done():
+            limit = deadline
         if not all(f.done() for f in jobs):
             if time.perf_counter()>=deadline:
                 self.model_request=None
@@ -456,17 +581,20 @@ class TermLookup:
             return 0
         self.model_request=None
         replies=[f.result() for f in jobs if not f.cancelled()]
-        if len(replies)!=4 or not all(r and r[0]<=deadline and r[1] for r in replies):
+        if len(replies)!=4 or not all(r and r[0]<=limit and r[1] for r in replies):
             return 0
-        strength=modelcodes.consensus([vote for _,vote in replies])
+        votes=tuple(vote for _,vote in replies)
+        strength=modelcodes.for_topic(votes,topic)
         # Waiting for another utterance must never extend a result's TTL.
-        expires=deadline-self.budget+(3600 if strength else 45)
+        expires=deadline-self.budget+(APPROVED_TTL if strength else 45)
+        # Pin any reused votes to the lifetime of their source entry.
+        expires=min(expires,min(t for t,_ in replies)+APPROVED_TTL)
         if expires<=time.perf_counter():
             return 0
-        self._remember(key,strength,expires)
+        self._remember(key,votes,expires)
         return strength
 
-    def resolve_model(self,text,item,replay,terms=()):
+    def resolve_model(self,text,item,replay,terms=(),*,warming=None):
         """Compare both bounded spellings during local replay, within one deadline.
 
         Store only web support. Even a cache hit has to pass the *current*
@@ -476,19 +604,34 @@ class TermLookup:
         stats=dict(searched=0,cached=0,corrected=0,unconfirmed=0)
         if not eligible(text,terms) or modelcodes.suspect(text,terms)!=item or not item:
             return text,stats
-        key=('model',item.topic,*item.queries)
+        # Identical query pairs share counts and supported categories only.
+        # Both the product context and the audio are checked on every use.
+        key=('model',item.brand,*item.queries)
         self._collect_model()
         hit=self.cache.get(key)
         strength=evidence=0
+        if modelcodes.GLIDE.fullmatch(item.original):
+            # Common all-letter acronyms must not initiate a web query.
+            # Two matching numeric reads are still only weak evidence.
+            evidence=replay()
+            elapsed=time.perf_counter()-start
+            if evidence!=1 or elapsed>=self.budget:
+                stats['ms']=round(elapsed*1000)
+                return text,stats
         if hit and hit[0]>start:
             self.cache.move_to_end(key)
             stats['cached']=2
-            strength=hit[1]
+            strength=modelcodes.for_topic(hit[1],item.topic)
         elif self.model_request and self.model_request[0]==key:
             stats['cached']=2
         else:
             jobs=[]
-            for query in item.queries:
+            previous=self._public_spelling(item,start)
+            for index,query in enumerate(item.queries):
+                if index and previous:
+                    jobs.extend(previous)
+                    stats['cached']=1
+                    continue
                 pair=[self._submit(item,p,query) for p in PROVIDERS]
                 jobs.extend(pair)
                 stats['searched']+=int(any(pair))
@@ -499,10 +642,11 @@ class TermLookup:
                     if job:
                         job.cancel()
         if strength:
-            evidence=replay()
+            evidence=evidence or replay()
         elif self.model_request and self.model_request[0]==key:
-            evidence=replay()
-            strength=self._collect_model(wait=bool(evidence))
+            evidence=evidence or replay()
+            strength=self._collect_model(wait=bool(evidence),strict=evidence==1,topic=item.topic,
+                                         warming=warming if stats['searched']==2 else None)
         fixed=text
         if (evidence==2 and strength) or (evidence==1 and strength==2):
             candidate=item.substitute(text)

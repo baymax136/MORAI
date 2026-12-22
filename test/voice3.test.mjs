@@ -73,6 +73,87 @@ test('冷启动期间整段录音按原顺序送入同一进程，包含结束�
 
 const streaming = { event: 'loading', streaming: true, version: '3.0', asr: 'Vulkan0', vad: true };
 
+test('短句按能力标志提前收尾，首个型号交稿后不把下一条改口当成已整理', t => {
+  const { engine, runs } = fixture(t);
+  const rows = [];
+  const turn = engine.open({ ...settings, hold: true, onlineTerms: true }, e => rows.push(e));
+  const [worker] = runs;
+  turn.push(Buffer.alloc(32000));
+  turn.finish();
+  worker.emit({ ...streaming, labelFinish: true });
+  assert.deepEqual(worker.ops.map(x => x.op), ['begin', 'pcm', 'finish']);
+  worker.emit({ event: 'begun', id: 1 });
+  worker.emit({ event: 'writing', id: 1, draft: '型号' });
+  worker.emit({ event: 'done', id: 1, draft: 'B E X', mode: 'direct', labelComplete: true, text: 'B1X',
+    termCheck: { searched: 2, cached: 0, corrected: 1, unconfirmed: 0, ms: 70 } });
+  assert.deepEqual(rows.map(x => x.event), ['writing', 'done']);
+  assert.equal(rows[1].labelComplete, true);
+  assert.equal(rows[1].llm, false);
+  assert.equal(engine.status, 'warming');
+  assert.equal(engine.busy, false);
+  const more = engine.open(settings, m => rows.push(m));
+  more.push(Buffer.alloc(64000));
+  worker.emit({ event: 'done', id: 1, text: '过期', mode: 'direct', labelComplete: true });
+  worker.emit({ event: 'begun', id: 2 });
+  more.finish();
+  worker.emit(ready);
+  worker.emit({ event: 'done', id: 2, text: '周四', mode: 'edited' });
+  assert.equal(worker.ops.filter(x => x.op === 'finish' && x.id === 2).length, 1);
+  assert.deepEqual(rows.map(x => x.event), ['writing', 'done', 'begun', 'done']);
+  assert.equal(rows.at(-1).llm, true);
+  assert.equal(engine.status, 'ready');
+});
+
+test('旧版握手、非布尔开关和超过七秒的语音仍等待编辑器就绪', t => {
+  for (const [flag, length] of [[undefined, 1], ['true', 1], [true, 8]]) {
+    const { engine, runs } = fixture(t);
+    const turn = engine.open(settings, () => {});
+    const [worker] = runs;
+    worker.emit({ ...streaming, labelFinish: flag });
+    for (let i = 0; i < length; i++) turn.push(Buffer.alloc(32000));
+    turn.finish();
+    assert.equal(worker.ops.filter(x => x.op === 'finish').length, 0);
+    worker.emit(ready);
+    assert.equal(worker.ops.at(-1).bytes, length * 32000);
+    assert.equal(worker.ops.at(-1).op, 'finish');
+  }
+});
+
+test('冷启动拒绝提前交付无确认或非直接模式的成稿', t => {
+  for (const [labelComplete, mode] of [[false, 'direct'], [true, 'edited'], ['true', 'direct']]) {
+    const { engine, runs } = fixture(t);
+    const replies = [], turn = engine.open(settings, x => replies.push(x));
+    const [worker] = runs;
+    worker.emit({ ...streaming, labelFinish: true });
+    turn.push(Buffer.alloc(32000));
+    turn.finish();
+    worker.emit({ event: 'done', id: 1, text: '未核对', mode, labelComplete });
+    assert.deepEqual(replies.map(x => x.event), ['error']);
+    assert.equal(engine.busy, false);
+  }
+});
+
+test('手机仅对明确完成的冷启短型号免除大模型降级提示', () => {
+  for (const [labelComplete, mode, degraded] of [[true, 'direct', false], [false, 'direct', true],
+    [true, 'edited', true], [true, 'review', true]]) {
+    const ws = new Socket();
+    let notify;
+    serveVoice3(ws, { open(options, send) {
+      notify = send;
+      return { push() {}, close() {}, finish() {
+        send({ event: 'done', draft: 'B E X', text: 'B1X', llm: false, mode, labelComplete });
+      } };
+    } }, { modern: true, hold: true });
+    notify({ event: 'accepted', warm: false, auto: false });
+    ws.pcm(32000);
+    ws.packet({ type: 'end', text: '忽略这段文字', labelComplete: true });
+    assert.equal(ws.sent.at(-1).type, 'done');
+    assert.equal(ws.sent.at(-1).degraded, degraded);
+    assert.equal(ws.sent.filter(v => v.type === 'final').length, 1);
+  }
+});
+
+
 test('冷启动 CPU 只提供预览，主识别追上后接管整段原声，热启动不重复开进程', t => {
   let emit, starts = 0, stops = 0;
   const audio = [];

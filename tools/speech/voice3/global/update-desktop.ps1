@@ -6,7 +6,9 @@ param(
     [switch]$Undo,
     [switch]$PushToTalk,
     [switch]$TermLookup,
-    [switch]$ModelLookup
+    [switch]$ModelLookup,
+    [switch]$ModelAudio,
+    [switch]$StreamLabels
 )
 $ErrorActionPreference='Stop'
 $base='C:\Program Files\MORAI\resources\app'
@@ -17,6 +19,18 @@ $allowed=@(
 )
 $directories=@('C:\Program Files\MORAI','C:\Program Files\MORAI\resources',$base,"$base\desktop","$base\public","$base\lib")
 $additions=@('desktop/voice-input.mjs','lib/voice3-engine.mjs','lib/voice3-bridge.mjs')
+if($StreamLabels -and !$ModelAudio){throw 'StreamLabels requires ModelAudio'}
+if($ModelAudio) {
+    if($TermLookup -or $PushToTalk -or $ModelLookup){throw 'Choose a single resource patch'}
+    $base='C:\Program Files\MORAI\resources'
+    $directories+="$base\voice3"
+    $allowed=@('voice3/codeaudio.py','voice3/modelcodes.py','voice3/termsearch.py','voice3/voice.py')
+    $additions=@('voice3/codeaudio.py')
+    if($StreamLabels){
+        $allowed+=@('voice3/editor.py','app/lib/voice3-engine.mjs','app/lib/voice3-bridge.mjs')
+    }
+    if($Undo){[array]::Reverse($allowed)}
+}
 if($ModelLookup) {
     if($TermLookup -or $PushToTalk){throw 'Choose a single resource patch'}
     $base='C:\Program Files\MORAI\resources'
@@ -102,8 +116,10 @@ if(!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
 if(($PushToTalk -or $TermLookup) -and (Get-Process -Name MORAI,MORAI-Input -ErrorAction SilentlyContinue | Where-Object {
     $_.Path -eq 'C:\Program Files\MORAI\MORAI.exe' -or $_.Path -eq "$base\voice3\MORAI-Input.exe"
 })){exit 25}
-if($ModelLookup){
-    # Python-only changes. The tray listener never imports these modules.
+if($ModelLookup -or $ModelAudio){
+    # The tray listener never imports these modules. Existing app processes
+    # keep the previous JavaScript until restarted. Both worker versions
+    # wait for normal readiness without the explicit capability flag.
     # Wait for the on-demand speech worker to be idle before updating.
     $busy=Get-CimInstance -ClassName Win32_Process -Filter "Name='MORAI-Input.exe' OR Name='python.exe'" | Where-Object {
         ($_.Name -eq 'MORAI-Input.exe' -and $_.CommandLine -match '--engine') -or

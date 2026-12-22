@@ -264,6 +264,10 @@ class Editor:
                 # The model and its spelling have already been checked.
                 # A second generation would only reformat this label.
                 return deliver(clean,'direct')
+            if mode=='edit' and not terms and modelcodes.literal_label(clean,self.lexicon):
+                # The label is still ambiguous. Preserve its exact spelling,
+                # including case, instead of asking for a new interpretation.
+                return deliver(format_result(clean),'direct')
             check_codes=modelcodes.signature(clean)
         models = chipnames.identifiers(clean)
         if speech and mode=='auto' and len(compact(clean))<=58:

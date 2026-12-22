@@ -119,7 +119,7 @@ class Voice:
         if not text_only:
             self.audio=Audio(self.root)
             self.emit('loading',asr=self.audio.rec.backend,version=VERSION,
-                      streaming=stream_early,vad=bool(self.audio.vad),
+                      streaming=stream_early,labelFinish=stream_early,vad=bool(self.audio.vad),
                       ms=round((time.perf_counter()-start)*1000))
 
         def ready():
@@ -204,6 +204,18 @@ class Voice:
             return ()
         try:
             lookup=self._terms()
+            roman=modelcodes.initial_label(source,lookup.lexicon) if not self.opts['terms'] else None
+            if roman:
+                from codeaudio import initials_views
+                from speech import utter
+                reads=initials_views(self.turn.buf,len(roman)-3)
+                return tuple(utter(self.turn.rec,view) for view in reads)
+            family=modelcodes.family_candidate(source,lookup.lexicon)
+            if family:
+                from codeaudio import label_views
+                from speech import utter
+                reads=label_views(self.turn.buf,family[1])
+                return tuple(utter(self.turn.rec,view) for view in reads)
             item=replay_span(source,lookup.lexicon)
             if not item or lookup.known(item):
                 return ()
@@ -229,8 +241,13 @@ class Voice:
         if (abs(time.perf_counter()-turn.started-len(turn.buf)/32000)>.25
                 or protected(turn.tail) or not eligible(turn.tail,self.opts['terms'])):
             return
+        # The explicit digit check begins with a complete waveform.
+        # A growing preview could never reuse that read after release.
+        if '数字' in turn.tail:
+            return
         item=modelcodes.suspect(turn.tail,self.opts['terms'])
-        if not item or not item.original.isalpha() or item.proposed[-1].isdigit():
+        labels=() if item or self.opts['terms'] else modelcodes.repairable(turn.tail)
+        if len(labels)!=1 and (not item or not item.original.isalpha() or item.proposed[-1].isdigit()):
             return
         from speech import utter
         previous=self.model_probes
@@ -243,7 +260,15 @@ class Voice:
                 self.model_reads[key]=utter(turn.rec,pcm)
             return self.model_reads[key]
         try:
-            modelcodes.acoustic(item,turn.tail,turn.buf,read)
+            if labels:
+                modelcodes.repair_labels(labels,turn.buf,read)
+            else:
+                modelcodes.acoustic(item,turn.tail,turn.buf,read)
+            if self.model_probes==previous:
+                # The vowel check already decided, or there is no reliable
+                # cut. Don't run it on every silent packet. The final pass
+                # always measures the completed audio again.
+                self.model_probes=2
         except (OSError,ValueError,RuntimeError,TypeError):
             self.model_reads.clear()
             self.model_probes=2
@@ -265,20 +290,53 @@ class Voice:
         return item,local,self.turn.parts[index],lo,hi
 
     def _finish(self, source, audio, before, original=None, acoustic="", unsure=False, heard=(),
-                model_span=None, **meta):
+                model_span=None, labels=(), **meta):
         draft=source if original is None else original
         asr_ms=round((time.perf_counter()-before)*1000)
         self.emit('writing',draft=self.display(draft) if audio and not unsure else draft,asrMs=asr_ms)
-        if self.warming is not None and self.opts['mode']!='exact':
-            self.warming.result()
         opts=self.opts
+        waiting=self.warming is not None and opts['mode']!='exact'
+        # A short, complete product label follows the deterministic path in
+        # Editor.write. Never release a provisional draft or an unchecked
+        # spelling. All ordinary prose, revisions and audits still wait.
+        early=(waiting and not self.warming.done() and audio and opts['brand']
+               and not unsure and not acoustic and self.audit is None and not self.cached
+               and 0<meta.get('audioMs',0)<=7000 and not protected(source)
+               and modelcodes.label(source))
+        if waiting and not early:
+            self.warming.result()
         # No lookup on provisional audio, typed text, audit, or conflicting
         # acoustic evidence. Check both ASR passes before deriving a query.
         if (audio and self.online and not unsure and len(opts['terms'])<=78
                 and all(not protected(s) and eligible(s,opts['terms']) for s in (draft,source))):
             try:
-                if model_span and source==draft:
+                if labels and source==draft and not opts['terms'] and not self.audit:
+                    from speech import utter
+                    def read_label(pcm):
+                        # Bound the total, including all repeated labels.
+                        if meta.get('termReplays',0)>=4:
+                            return ''
+                        meta['termReplays']=meta.get('termReplays',0)+1
+                        if self.model_reads:
+                            key=hashlib.sha256(pcm).digest()
+                            if key in self.model_reads:
+                                meta['termPrefetched']=meta.get('termPrefetched',0)+1
+                                return self.model_reads[key]
+                        return utter(self.turn.rec,pcm)
+                    repair=modelcodes.repair_labels(labels,self.turn.buf,read_label)
+                    fixed,anchors,stats=source,(),dict(searched=0,cached=0)
+                    if repair:
+                        accepted=not repair.query
+                        if repair.query:
+                            result,stats=self._terms().resolve_model(
+                                repair.query,repair.item,lambda:1,warming=self.warming if early else None)
+                            accepted=result!=repair.query
+                        if accepted:
+                            fixed,anchors=repair.text,(repair.code,)
+                elif model_span and source==draft:
                     item,local,segment,lo,hi=model_span
+                    audio_slice=self.turn.buf[lo:hi]
+                    support=modelcodes.screen(local,segment,audio_slice)
                     def replay():
                         from speech import utter
                         def decode(pcm):
@@ -289,8 +347,12 @@ class Voice:
                                     meta['termPrefetched']=meta.get('termPrefetched',0)+1
                                     return self.model_reads[key]
                             return utter(self.turn.rec,pcm)
-                        return modelcodes.acoustic(local,segment,self.turn.buf[lo:hi],decode)
-                    fixed,stats=self._terms().resolve_model(source,item,replay,opts['terms'])
+                        return modelcodes.acoustic(local,segment,audio_slice,decode,screened=support)
+                    if support < 0:
+                        fixed,stats=source,dict(searched=0,cached=0)
+                    else:
+                        fixed,stats=self._terms().resolve_model(
+                            source,item,replay,opts['terms'],warming=self.warming if early else None)
                     anchor=item.proposed if fixed!=source else item.raw
                     if (fixed==source and modelcodes.SHAPE.fullmatch(item.original)
                             and item.original in modelcodes.render(source)):
@@ -299,7 +361,32 @@ class Voice:
                         anchor=item.original
                     anchors=(anchor,)
                 else:
-                    fixed,anchors,stats=self._terms().resolve(source,opts['terms'],self.partials,heard)
+                    lookup=self._terms()
+                    family=modelcodes.family_candidate(source,lookup.lexicon) if heard else None
+                    roman=(modelcodes.initial_label(source,lookup.lexicon) if heard and
+                           source==draft and not opts['terms'] and not self.audit else None)
+                    if roman:
+                        # initials_views already checked the current vowel.
+                        # Nothing can leave the machine until both whole
+                        # labels match. Only the canonical public pair is
+                        # eligible, never the unrecognized Latin input.
+                        fixed,anchors,stats=source,(),dict(searched=0,cached=0)
+                        item=modelcodes.heard_label(
+                            roman,heard,spelled=bool(modelcodes.LOWER_LABEL.fullmatch(source)))
+                        if item:
+                            resolved,stats=lookup.resolve_model(
+                                roman,item,lambda:1,warming=self.warming if early else None)
+                            if resolved!=roman:
+                                fixed=resolved+('。' if source.endswith(('.', '。')) else '')
+                                anchors=(item.proposed,)
+                    elif family:
+                        # Local-only. Never submit the unfamiliar name or the
+                        # complete label to the search provider.
+                        fixed=modelcodes.confirm_family(source,family,heard)
+                        anchors=()
+                        stats=dict(searched=0,cached=0)
+                    else:
+                        fixed,anchors,stats=lookup.resolve(source,opts['terms'],self.partials,heard)
                 if heard:
                     meta['termReplays']=len(heard)
                 if stats['searched'] or stats['cached']:
@@ -311,9 +398,23 @@ class Voice:
                 # Local dictation must work with a missing reading index or
                 # failed search adapter. No transcript or query in diagnostics.
                 pass
-        if model_span and self.turn:
+        if (model_span or labels) and self.turn:
             self.turn.clear()
-        if unsure:
+        direct=None
+        if early:
+            # Repeat the label check *after* the normal term and fidelity
+            # checks. A temporary editor cannot observe a partially loaded
+            # decoder. Its result is usable only for a completed label.
+            if not protected(source) and modelcodes.label(source):
+                checked=Editor(None).write(source,speech=True,**opts)
+                if checked['mode']=='direct' and modelcodes.label(checked['text']):
+                    direct=checked
+            if direct is None:
+                self.warming.result()
+        if direct is not None:
+            result=direct
+            meta.update(labelComplete=True)
+        elif unsure:
             result=dict(text=draft,editMs=0,mode='review',model={},reason=acoustic+'，保留初稿')
         elif audio and self.cached and self.cached[0]==source and opts is self.opts:
             result=dict(self.cached[1].result())
@@ -445,11 +546,15 @@ class Voice:
                 source,note,unsure=verify(self.turn,source,self.opts['terms'],self.opts['brand'])
                 meta.update(acoustic=note,unsure=unsure)
             unchanged=source==original and not meta.get('unsure') and not self.audit
-            item=self._model_span(source) if unchanged else None
-            heard=self._relisten(source) if unchanged and not item else ()
-            if not item:
+            labels=()
+            if (unchanged and self.online and not self.opts['terms'] and not protected(source)
+                    and eligible(source,()) and len(self.turn.buf)<=16*32000):
+                labels=modelcodes.repairable(source)
+            item=self._model_span(source) if unchanged and not labels else None
+            heard=self._relisten(source) if unchanged and not (item or labels) else ()
+            if not (item or labels):
                 self.turn.clear()
-            self._finish(source,True,before,original=original,heard=heard,model_span=item,**meta)
+            self._finish(source,True,before,original=original,heard=heard,model_span=item,labels=labels,**meta)
         finally:
             self.clear()
 

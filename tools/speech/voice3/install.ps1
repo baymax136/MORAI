@@ -82,7 +82,7 @@ $manifest=@(foreach($name in (@($files.Keys)+@('MORAI-Voice.exe'))){
     $f=Get-Item -LiteralPath (Join-Path $dest $name)
     [ordered]@{path=$name;bytes=$f.Length;sha256=(Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
 })
-$info=[ordered]@{name='MORAI Voice';version='3.0';revision='R4.3';files=$manifest;shared=$dependencies}
+$info=[ordered]@{name='MORAI Voice';version='3.0';revision='R4.6';files=$manifest;shared=$dependencies}
 [IO.File]::WriteAllText("$dest\version.json",($info|ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($false))
 Write-Host "$dest\MORAI-Voice.exe"
 & "$PSScriptRoot\global\install.ps1" -ModelRoot $root

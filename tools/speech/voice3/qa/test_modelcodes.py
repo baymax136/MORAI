@@ -241,6 +241,43 @@ class OnlineEvidence(unittest.TestCase):
         self.assertEqual(len(self.calls),4)
         self.assertEqual(lookup.resolve_model(source,item,lambda:2,('M1',))[0],source)
 
+    def test_same_queries_reuse_only_explicitly_supported_categories(self):
+        def results(provider,query):
+            if query.endswith('BEX'):
+                return ('澎湃系统',)
+            return (query+'信号增强芯片',query+'未缓存的说明')
+        lookup=self.lookup(results)
+        checks=[]
+        def audio():
+            checks.append(True)
+            return 1
+        for suffix,approved in (('芯片',True),('信号增强芯片',True),
+                                ('充电芯片',False),('网卡',False),('芯片',True)):
+            raw='澎湃 B E X '+suffix+'。'
+            item=codes.suspect(raw)
+            self.assertEqual(item.topic,suffix)
+            text,stats=lookup.resolve_model(raw,item,audio)
+            self.assertEqual(text!=raw,approved)
+            self.assertEqual(stats['searched'],2 if len(checks)==1 else 0)
+        self.assertEqual(len(self.calls),4)
+        self.assertEqual(len(checks),5)
+        self.assertNotIn('未缓存的说明',str(lookup.cache))
+        self.assertNotIn('B E X',str(lookup.cache))
+        # A failed local read cannot inherit a numeric result.
+        self.assertEqual(lookup.resolve_model(raw,item,lambda:0)[0],raw)
+
+    def test_context_cannot_be_carried_over_from_only_one_provider(self):
+        def results(provider,query):
+            if query.endswith('BEX'):
+                return ('澎湃系统',)
+            return (query+('信号增强芯片' if provider=='bing' else '芯片'),query+'参数')
+        lookup=self.lookup(results)
+        for suffix,approved in (('芯片',True),('信号增强芯片',False)):
+            raw='澎湃 B E X '+suffix+'。'
+            text,_=lookup.resolve_model(raw,codes.suspect(raw),lambda:1)
+            self.assertEqual(text!=raw,approved)
+        self.assertEqual(len(self.calls),4)
+
     def test_offline_conflict_one_site_wrong_revision_and_hostile_rows(self):
         item=codes.suspect(SOURCE)
         for bad in ((),('小米澎湃T1S2','小米澎湃T1S-2'),('小米澎湃T1','小米澎湃T2S'),
@@ -292,6 +329,47 @@ class OnlineEvidence(unittest.TestCase):
             self.assertEqual(len(self.calls),4)
         finally:
             ready.set()
+
+    def test_decisive_veto_does_not_wait_for_the_other_provider(self):
+        item=codes.suspect(SOURCE)
+        waiting=Event()
+        released=Event()
+        def fetch(provider,query):
+            if provider=='baidu' and query==item.queries[0]:
+                waiting.set()
+                released.wait(2)
+            if provider=='bing' and query==item.queries[0]:
+                return (query+'芯片',)
+            return replies(provider,query)
+        lookup=self.lookup(fetch,.8)
+        try:
+            start=time.perf_counter()
+            answer,_=lookup.resolve_model(SOURCE,item,lambda:1)
+            self.assertTrue(waiting.wait(.2))
+            self.assertEqual(answer,SOURCE)
+            self.assertLess(time.perf_counter()-start,.5)
+        finally:
+            released.set()
+
+    def test_early_weak_votes_can_still_support_later_full_reads(self):
+        text='苹果 M E 芯片。'
+        item=codes.suspect(text)
+        stalled=Event()
+        def fetch(provider,query):
+            if query==item.queries[0]:
+                stalled.wait(2)
+                return ('苹果手机',)
+            return (query,) if provider=='bing' else (query+'参数',query+'价格')
+        lookup=self.lookup(fetch,.8)
+        try:
+            start=time.perf_counter()
+            self.assertEqual(lookup.resolve_model(text,item,lambda:1)[0],text)
+            self.assertLess(time.perf_counter()-start,.5)
+            stalled.set()
+            self.assertEqual(lookup.resolve_model(text,item,lambda:2)[0],'苹果 M1 芯片。')
+            self.assertEqual(len(self.calls),4)
+        finally:
+            stalled.set()
 
     def test_pause_is_local_and_exact_audio_is_required_at_finish(self):
         for change in ('unchanged','different','sensitive','abort'):

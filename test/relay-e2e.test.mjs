@@ -40,6 +40,11 @@ function createMockLocalMorai(internalAuthToken, workspace) {
       return void streamWorkspaceFile(workspace, 'fixture.bin', req, res, true);
     }
     if (req.method === 'GET' && url.pathname === '/api/machine') {
+      if (url.searchParams.get('pending') === '1') {
+        const timer = setTimeout(() => res.end('{}'), 5000);
+        res.on('close', () => clearTimeout(timer));
+        return;
+      }
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ id: 'mock-pc', name: 'Test Workstation', device: req.headers['x-morai-remote-device'] }));
       return;
@@ -455,6 +460,54 @@ test('dual-server Active-Standby HA failover, E2EE HTTP/binary/SSE/WS, revocatio
     await waitFor(() => wsMessages.some(m => m.type === 'output' && m.data === 'echo:whoami'));
     wsHandle.close();
 
+    // A 15-second heartbeat can remain green while the first microphone
+    // request after an idle period would be stuck behind a chat update.
+    // Also exercise a cancelled opening during a warm burst, before READY.
+    for (const cold of [true, false]) {
+      const offset = sockets.length;
+      const voice = createRelayClient({
+        hostId: identity.hostId, hostPublicKey: identity.publicKeyB64,
+        relays: [originA], clientKeyPair: phoneKey, accessToken: clusterToken,
+        enableP2p: true, RTCPeerConnectionImpl: null, WebSocketImpl: MobileSocket
+      });
+      try {
+        const path = '/api/transcribe/stream?voice3=1&hold=1';
+        const heard = [];
+        const events = { onMessage: data => heard.push(JSON.parse(data)) };
+        await voice.connect();
+        await waitFor(() => voice.status().rttMs > 0);
+        assert.equal(voice.status().transport, 'relay');
+        assert.ok(voice.status().rttMs < 160);
+        if (cold) {
+          await delay(2600);
+          sockets[offset].stalled = true;
+        } else {
+          const first = await voice.openWebSocket(path, events);
+          await waitFor(() => heard.length === 1);
+          first.close();
+          heard.length = 0;
+          sockets[offset].stalled = true;
+          const stalled = await voice.openWebSocket(path, events);
+          await delay(1250);
+          assert.equal(sockets.length, offset + 1);
+          stalled.close();
+        }
+        const mic = await voice.openWebSocket(path, events);
+        await waitFor(() => heard.length === 1);
+        assert.equal(voice.status().voiceRelay?.inUse, true);
+        assert.equal(sockets.length, offset + 2);
+        mic.send(new Uint8Array(1920));
+        mic.send(JSON.stringify({ type: 'end' }));
+        await waitFor(() => heard.at(-1).type === 'done');
+        assert.deepEqual(heard.map(m => m.type), ['ready', 'partial', 'done']);
+        assert.equal(heard.at(-1).bytes, 1920);
+        mic.close();
+        assert.equal(deviceStore.list().length, 1);
+      } finally {
+        voice.close();
+      }
+    }
+
     // 7. DUAL-SERVER ACTIVE-STANDBY FAILOVER: Kill Server A -> Client automatically switches to Server B!
     await relayA.close();
     await waitFor(() => client.status().state === 'connected' && client.status().activeRelayOrigin === originB, 8000);
@@ -601,6 +654,33 @@ test('E2EE tunnel upgrades automatically to direct WebRTC P2P DataChannel and se
     assert.equal(rest.status, 206);
     assert.deepEqual(Buffer.from(await rest.arrayBuffer()), bytes.subarray(262144));
     assert.equal(client.status().transport, 'p2p');
+
+    // Wait for an unanswered primary request. A separate authenticated
+    // stream must deliver every audio byte once, without changing pairing.
+    const controller = new AbortController();
+    const pending = client.fetch('/api/machine?pending=1', { signal: controller.signal }).catch(e => e.name);
+    await waitFor(() => client.busy());
+    await delay(1500);
+    const messages = [];
+    const mic = await client.openWebSocket('/api/transcribe/stream?voice3=1&hold=1', {
+      onMessage: text => messages.push(JSON.parse(text))
+    });
+    await waitFor(() => messages.some(m => m.type === 'ready'));
+    assert.equal(client.status().voiceRelay?.inUse, true);
+    controller.abort();
+    assert.equal(await pending, 'AbortError');
+    assert.equal(client.busy(), true);
+    mic.send(new Uint8Array(1920));
+    mic.send(new Uint8Array(960));
+    mic.send(JSON.stringify({ type: 'end' }));
+    await waitFor(() => messages.some(m => m.type === 'done'));
+    assert.deepEqual(messages.map(m => m.type), ['ready', 'partial', 'partial', 'done']);
+    assert.equal(messages.at(-1).bytes, 2880);
+    mic.close();
+    await waitFor(() => !client.busy());
+    assert.equal(deviceStore.list().length, 1);
+    assert.equal(client.status().transport, 'p2p');
+    assert.equal((await (await client.fetch('/api/machine')).json()).id, 'mock-pc');
   } finally {
     client?.close();
     hostManager.close();

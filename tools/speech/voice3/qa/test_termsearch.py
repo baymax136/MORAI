@@ -5,7 +5,7 @@ import sys
 from threading import Event
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 HERE=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(HERE))
@@ -251,6 +251,87 @@ class Worker(unittest.TestCase):
 
 
 class Provider(unittest.TestCase):
+    @staticmethod
+    def client(host, **kwargs):
+        conn = Mock()
+        conn.sock.pending.return_value = 0
+        response = conn.getresponse.return_value
+        response.status = 200
+        response.headers = Message()
+        response.headers['Content-Type'] = 'application/json'
+        response.headers['Set-Cookie'] = 'unused=1'
+        response.getheader.return_value = 'identity'
+        response.isclosed.return_value = True
+        response.will_close = False
+        response.length = 0
+        body = ('["x",["贝叶斯定理"]]' if host == 'cn.bing.com'
+                else '{"g":[{"type":"sug","q":"贝叶斯定理"}]}')
+        response.read.return_value = body.encode()
+        return conn
+
+    def test_reuse_only_in_this_session_without_headers_or_more_requests(self):
+        with patch.object(ts.http.client, 'HTTPSConnection', side_effect=self.client) as create, \
+                patch.object(ts.select, 'select', return_value=([], [], [])):
+            lookup = ts.TermLookup(None)
+            self.addCleanup(lookup.close)
+            create.assert_not_called()
+            self.assertFalse(lookup.fetch('bing', '请直接查这整句话'))
+            create.assert_not_called()
+            for p in ('bing', 'baidu'):
+                for _ in range(2):
+                    self.assertEqual(lookup.fetch(p, 'beiyesi定理'), ('贝叶斯定理',))
+            self.assertEqual(create.call_count, 2)
+            self.assertEqual(set(lookup.connections.idle), {'www.baidu.com', 'cn.bing.com'})
+            sockets = [q[0] for q in lookup.connections.idle.values()]
+            lookup.close()
+            for conn in sockets:
+                self.assertEqual(conn.request.call_count, 2)
+                self.assertNotIn('Cookie', conn.request.call_args.kwargs['headers'])
+                conn.close.assert_called_once()
+            with self.assertRaises(OSError):
+                lookup.fetch('bing', 'beiyesi定理')
+            self.assertFalse(lookup.connections.keep('cn.bing.com', sockets[0]))
+
+    def test_expired_or_readable_socket_dropped_and_no_retry_on_error(self):
+        with patch.object(ts.http.client, 'HTTPSConnection', side_effect=self.client) as create, \
+                patch.object(ts.select, 'select', return_value=([1], [], [])), \
+                patch.object(ts.threading, 'Timer') as timer:
+            lookup = ts.TermLookup(None)
+            self.addCleanup(lookup.close)
+            def get():
+                return lookup.fetch('bing', 'beiyesi定理')
+            get()
+            first = lookup.connections.idle['cn.bing.com'][0]
+            get()
+            first.close.assert_called_once()
+            self.assertEqual(create.call_count, 2)
+            self.assertEqual(timer.call_count, 1)
+            self.assertEqual(timer.call_args.args[0], 45)
+            timer.call_args.args[1]()
+            self.assertFalse(lookup.connections.idle)
+            create.side_effect = TimeoutError
+            with self.assertRaises(TimeoutError):
+                get()
+            self.assertEqual(create.call_count, 3)
+
+    def test_incomplete_and_redirected_responses_never_reenter_idle_pool(self):
+        for reason in ('will_close', 'incomplete', 'redirect', 'invalid'):
+            conn = self.client('cn.bing.com')
+            response = conn.getresponse.return_value
+            response.will_close = reason == 'will_close'
+            if reason == 'incomplete':
+                response.length = 10
+            if reason == 'redirect':
+                response.status = 302
+            if reason == 'invalid':
+                response.read.return_value = b'{}'
+            with patch.object(ts.http.client, 'HTTPSConnection', return_value=conn):
+                lookup = ts.TermLookup(None)
+                self.addCleanup(lookup.close)
+                lookup.fetch('bing', 'beiyesi定理')
+                conn.close.assert_called_once()
+                self.assertFalse(lookup.connections.idle)
+
     def test_fixed_hosts_shapes_response_limit_no_redirect_or_cookie(self):
         with patch.object(ts.http.client,'HTTPSConnection') as conn:
             self.assertFalse(ts.search('bing','请介绍一下这个词'))
