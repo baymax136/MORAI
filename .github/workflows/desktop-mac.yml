@@ -1,53 +1,65 @@
-name: 构建 macOS 桌面版
+name: 在 Intel Mac 上复核 Apple 芯片版
 on:
   workflow_dispatch:
   push:
-    branches: ['codex/github-*']
+    branches: ['codex/github-0.1.35-cross-arm']
 permissions:
   contents: read
 jobs:
-  mac:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-15
-            arch: arm64
-          - runner: macos-15-intel
-            arch: x64
-    runs-on: ${{ matrix.runner }}
+  package:
+    runs-on: macos-15-intel
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: a552959448716223fbc772bc4faef7cadf35be6d
           persist-credentials: false
+      - name: 验证正式发布源码
+        run: test "$(git rev-parse HEAD)" = "a552959448716223fbc772bc4faef7cadf35be6d"
       - uses: actions/setup-node@v4
         with:
           node-version: 24
       - run: npm ci --replace-registry-host=always --registry=https://registry.npmjs.org --no-audit --no-fund
       - run: node --test test/desktop-updates.test.mjs test/desktop-launcher.test.mjs test/cdp-port.test.mjs test/desktop-process.test.mjs test/desktop-recovery.test.mjs test/speech-strategy.test.mjs
-      - name: 使用 macOS 独立版本
-        run: npm pkg set version="$(node -p "require('./tools/release/versions.json').macos.split('-')[0]")"
-      - run: npx --no-install electron-builder --mac dmg zip --${{ matrix.arch }} --publish never
+      - name: 安装锁文件中的 Apple 芯片原生组件
+        run: |
+          npm pkg set version="$(node -p "require('./tools/release/versions.json').macos.split('-')[0]")"
+          test "$(node -p "require('./package.json').version")" = "0.1.32"
+          npm ci --cpu=arm64 --os=darwin --include=optional --replace-registry-host=always --registry=https://registry.npmjs.org --no-audit --no-fund
+          test -f node_modules/sherpa-onnx-darwin-arm64/sherpa-onnx.node
+          test -f node_modules/@napi-rs/canvas-darwin-arm64/skia.darwin-arm64.node
+      - run: npx --no-install electron-builder --mac dmg zip --arm64 --config.mac.identity=- --publish never
+      - name: 校验 Apple 芯片依赖、签名与应用程序
+        run: |
+          set -eo pipefail
+          app=release/mac-arm64/MORAI.app
+          codesign --verify --deep --strict "$app"
+          test "$(defaults read "$PWD/$app/Contents/Info.plist" CFBundleShortVersionString)" = "0.1.32"
+          lipo "$app/Contents/MacOS/MORAI" -verify_arch arm64
+          lipo "$app/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework" -verify_arch arm64
+          base="$app/Contents/Resources/app"
+          libs="$base/node_modules"
+          lipo "$libs/sherpa-onnx-darwin-arm64/sherpa-onnx.node" -verify_arch arm64
+          lipo "$libs/@napi-rs/canvas-darwin-arm64/skia.darwin-arm64.node" -verify_arch arm64
+          find "$libs/sherpa-onnx-darwin-arm64" -type f -name '*.dylib' -print0 | while IFS= read -r -d '' f; do
+            lipo "$f" -verify_arch arm64
+          done
+          test -f "$libs/sherpa-onnx-node/package.json"
+          for f in desktop/updates.mjs lib/relay-client.mjs lib/voice3-bridge.mjs public/speech-strategy.js public/voice-settings.js public/offline-dictation.js public/download.html; do
+            cmp "$base/$f" "$f"
+          done
       - name: 检查应用与镜像
         run: |
-          arch=${{ matrix.arch }}
-          app=release/mac/MORAI.app
-          if [[ "$arch" == arm64 ]]; then app=release/mac-arm64/MORAI.app; fi
-          test -f "$app/Contents/Resources/app/desktop/updates.mjs"
-          test "$(defaults read "$PWD/$app/Contents/Info.plist" CFBundleShortVersionString)" = "$(node -p "require('./package.json').version")"
-          file "$app/Contents/MacOS/MORAI"
-          ELECTRON_RUN_AS_NODE=1 "$app/Contents/MacOS/MORAI" tools/release/check-speech.cjs "$app/Contents/Resources/app" "$arch"
           cd release
-          hdiutil verify MORAI-Mac-${{ matrix.arch }}.dmg
-          unzip -tq MORAI-Mac-${{ matrix.arch }}.zip
-          shasum -a 256 MORAI-Mac-${{ matrix.arch }}.dmg MORAI-Mac-${{ matrix.arch }}.zip > SHA256SUMS-${{ matrix.arch }}.txt
+          hdiutil verify MORAI-Mac-arm64.dmg
+          unzip -tq MORAI-Mac-arm64.zip
+          shasum -a 256 MORAI-Mac-arm64.dmg MORAI-Mac-arm64.zip > SHA256SUMS-arm64.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: mac-${{ matrix.arch }}
+          name: mac-arm64
           compression-level: 0
           retention-days: 3
           path: |
-            release/MORAI-Mac-${{ matrix.arch }}.dmg
-            release/MORAI-Mac-${{ matrix.arch }}.zip
-            release/SHA256SUMS-*.txt
+            release/MORAI-Mac-arm64.dmg
+            release/MORAI-Mac-arm64.zip
+            release/SHA256SUMS-arm64.txt
