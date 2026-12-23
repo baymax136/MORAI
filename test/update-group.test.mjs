@@ -165,6 +165,61 @@ async function groupFixture(t) {
   return { ...fixture, machine, hub, peer, advance: (ms = 25000) => { now += ms; } };
 }
 
+test('本机维护不分发更新，校验已信任源码和签名，保护忙碌任务，重启后确认同一批次', async t => {
+  const { hub, root, pack, source, machine } = await groupFixture(t);
+  await hub.tick();
+  const reserve = async () => {};
+  await assert.rejects(hub.maintain({ pack, reserve }), /信任源码/);
+  hub.setSource(source);
+  const create = async path => { assert.equal(path, source); return pack(); };
+  assert.deepEqual(await hub.maintain({ pack: create, reserve }), { unchanged: true });
+  disk(source, 'desktop/main.mjs', 'changed');
+  await assert.rejects(hub.maintain({ pack: create, reserve() { throw Error('正在写入'); } }), /正在写入/);
+  await assert.rejects(hub.maintain({ pack: async () => Buffer.from('broken'), reserve }));
+  assert.equal(hub.runtime.snapshot().pending, undefined);
+  assert.equal(hub.state.quits, 0);
+  const { pending } = await hub.maintain({ pack: create, reserve });
+  assert.ok(pending);
+  assert.equal(hub.state.quits, 1);
+  assert.equal(hub.runtime.snapshot().pending.batch, pending);
+  hub.close();
+  const next = await machine('publisher');
+  await next.tick();
+  assert.equal(next.runtime.snapshot().active.batch, pending);
+  assert.equal(next.status().self.phase, 'idle');
+  assert.equal(existsSync(join(root, 'publisher', 'offer.json')), false);
+});
+
+test('后台重启串行保留启动窗口，不与更新任务重叠', async t => {
+  const { hub } = await groupFixture(t);
+  await hub.tick();
+  const { promise, resolve } = Promise.withResolvers();
+  const calls = [];
+  const restart = hub.maintain({ reserve: () => calls.push('reserve'), restart() { calls.push('restart'); return promise; } });
+  await assert.rejects(hub.maintain({}), /处理更新/);
+  assert.throws(() => hub.publish(), /处理更新/);
+  resolve();
+  await restart;
+  assert.deepEqual(calls, ['reserve', 'restart']);
+  hub.publish();
+  await assert.rejects(hub.maintain({}), /处理更新/);
+});
+
+test('本机修复无法安排重启时撤回待启用批次，不影响下次正常启动', async t => {
+  const { hub, machine, source, pack } = await groupFixture(t);
+  hub.setSource(source);
+  hub.close();
+  disk(source, 'desktop/main.mjs', 'changed');
+  const current = await machine('publisher', { relaunch() { throw Error('重启失败'); } });
+  await current.tick();
+  await assert.rejects(current.maintain({ pack: () => pack(), reserve() {} }), /重启失败/);
+  assert.equal(current.runtime.snapshot().pending, undefined);
+  assert.equal(current.runtime.snapshot().failure.reason, '重启失败');
+  current.close();
+  const next = await machine('publisher');
+  assert.equal(next.runtime.snapshot().trial, undefined);
+});
+
 test('一台发起，两台接收，断点跨进程恢复，离线端补齐，重复点击不会重装', async t => {
   const { source, machine, hub, peer, advance, pack } = await groupFixture(t);
   const windows = await peer('Windows'), mac = await peer('Mac');

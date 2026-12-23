@@ -1,6 +1,6 @@
 {
   "name": "morai-desktop-probe",
-  "version": "0.1.34",
+  "version": "0.1.35",
   "private": true,
   "homepage": "https://morai.huivos.com/",
   "repository": {
@@ -24,6 +24,7 @@
     "start": "node server.mjs",
     "start:local": "node scripts/start-local.mjs",
     "desktop": "electron .",
+    "morai": "node scripts/morai.mjs",
     "dist:win": "electron-builder --win --x64",
     "dist:mac": "electron-builder --mac --arm64 --x64",
     "build:relay": "node relay-server/build-static.mjs",

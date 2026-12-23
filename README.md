@@ -148,6 +148,23 @@ npm run dist:win      # Windows 安装包与便携版
 npm run dist:mac      # macOS DMG / ZIP（Apple 芯片 + Intel）
 ```
 
+### 从命令行管理正在运行的 MORAI
+
+在源码根目录运行以下命令。桌面版需要包含本机命令控制功能，旧版首次启用时需要完整退出并启动新版。命令通过当前用户的 Windows 命名管道或 macOS 本地套接字连接，无需操作窗口或配置 MCP。使用 `npm run --silent morai -- status` 可直接读取 JSON。
+
+| 命令 | 作用 |
+| --- | --- |
+| `npm run morai -- status` | 查看桌面版和后台进程、服务就绪状态、更新批次和设备进度 |
+| `npm run morai -- restart` | 按当前模式重启本机 MORAI 后台，等待管理接口恢复。手机会短暂断线，CDP 模式会重新接入正在运行的 Codex |
+| `npm run morai -- update` | 仅在本机打包并启用已信任的源码。有变化时重启 MORAI 桌面版，等待新进程确认本批次，无变化时跳过 |
+| `npm run morai -- update --all` | 发起整组源码更新，包含已暂存的 Android 更新包 |
+| `npm run morai -- update --all --official` | 通知更新组检查并安装官网正式版 |
+| `npm run morai -- force <批次编号>` | 按 `status` 的 `group.self.batch` 强制更新。发起端作用于本批在线且等待空闲的设备，成员端仅作用于本机 |
+
+源码更新使用发起端在「设置 → 多电脑更新」中信任的仓库，包括其中未提交的运行代码。新增文件需先纳入 Git。整组命令返回表示已提交请求，可用 `status` 逐台核对批次和进度。安装向导仍可能需要本机确认。
+
+本机 `restart` 和 `update` 默认检查会话、终端和录音。加 `--force` 会跳过这些检查，可能中断任务，仍会保护传输、备份、排队消息和正在进行的写入。共享模式正在运行时请先结束任务并退出桌面 Codex。显式指定的 `MORAI_CODEX_ARCHIVE` 和 `MORAI_CODEX_BIN` 保持固定，自动识别的安装位置在 Codex 升级后会重新查找。
+
 ### 三种运行模式
 
 | 模式 | 原理 | 适合 |

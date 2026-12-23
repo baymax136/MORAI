@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
@@ -175,6 +176,32 @@ export function createDesktopUpdates({
       nextPoll = nextCheck = attemptAt = 0;
     }
   }
+  // A local maintenance command must neither supersede a group job nor
+  // advertise a new offer. The normal bootstrap verifies and confirms it.
+  async function maintain({ pack, reserve, restart }) {
+    ready();
+    if (verifying || status().active) throw Error('正在处理更新，请稍后重试。');
+    working = true;
+    try {
+      let bytes;
+      if (pack) {
+        if (!publisher() || !group.source) throw Error('请先在更新发起端选择并信任源码目录。');
+        bytes = await pack(group.source);
+        if (slots.inspect(bytes, group.trusted).kind === 'same') return { unchanged: true };
+      }
+      await reserve();
+      if (closed) throw Error('MORAI 正在退出。');
+      if (!pack) return await restart();
+      const batch = randomUUID();
+      slots.stage(bytes, group.trusted, batch);
+      try { relaunch(); }
+      catch (error) {
+        slots.fail(safeError(error));
+        throw error;
+      }
+      return { pending: batch };
+    } finally { working = false; }
+  }
   async function synchronize() {
     if (now() < nextPoll) return;
     nextPoll = now() + 20000;
@@ -345,6 +372,6 @@ export function createDesktopUpdates({
     void tick();
   }
   function close() { closed = true; clearInterval(timer); transport.close(); }
-  return { status, enable, forget, invitation, setSource, setMobile, publish, retry, force, tick, start, close,
+  return { status, enable, forget, invitation, setSource, setMobile, publish, retry, force, maintain, tick, start, close,
     mobileGroup: () => publisher() && group.mobile === true ? mobileGroup(group) : '' };
 }

@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, rmdir, writeFile } from 'node:fs/promises';
 import { checkRelease, downloadRelease, newer, targetFor } from './updates.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createDesktopUpdates } from './update-controller.mjs';
+import { serveControl } from './control.mjs';
 import { createMobileLauncher } from './update-mobile.mjs';
 import { stagedAndroid } from './update-android.mjs';
 import { nativeInstaller } from './update-installer.mjs';
@@ -32,7 +33,7 @@ import { createMacAccessCheck, macSettingsUrl } from './mac-access.mjs';
 const execute = promisify(execFile);
 const workspace = fileURLToPath(new URL('../', import.meta.url));
 let serviceRoot = workspace;
-let updates, mobileTimer, publishing = false, rendererReady = false;
+let updates, mobileTimer, closeControl, publishing = false, rendererReady = false;
 const settingsPath = join(app.getPath('userData'), 'launcher.json');
 const relaySiteUrl = 'https://morai.huivos.com/';
 const relayPortalUrl = new URL('/portal', relaySiteUrl).href;
@@ -97,7 +98,7 @@ async function refreshMacAccess() {
 }
 
 async function checkUpdates(manual = false) {
-  if (quitting || state.updating || updates?.status().active) return;
+  if (quitting || publishing || state.updating || updates?.status().active) return;
   const status = label => {
     state.updateLabel = label;
     publish();
@@ -366,27 +367,99 @@ function desktopHealthy() {
   return !quitting && rendererReady && state.server === 'running' && Boolean(state.managementUrl);
 }
 
+async function restartService() {
+  await startServer(state.mode);
+  const child = runtime;
+  for (let i = 0; i < 180 && !quitting && runtime === child; i++) {
+    if (desktopHealthy()) {
+      await configuration.desktopUpdate('ready');
+      return;
+    }
+    await delay(250);
+  }
+  throw Error('MORAI 后台服务未能正常启动，请查看桌面运行日志。');
+}
+
 function switchService(root) {
   return enqueue(async () => {
     const previous = serviceRoot;
     serviceRoot = root;
     try {
-      await startServer(state.mode);
-      const child = runtime;
-      for (let i = 0; i < 180 && !quitting && runtime === child; i++) {
-        if (desktopHealthy()) {
-          await configuration.desktopUpdate('ready');
-          return;
-        }
-        await delay(250);
-      }
-      throw Error('新版后台服务未能正常启动。');
+      await restartService();
     } catch (error) {
       serviceRoot = previous;
       if (!quitting) await startServer(state.mode);
       throw Error('已退回旧版服务。' + error.message);
     }
   });
+}
+
+async function packTrustedSource(source) {
+  if (checkSource(source).root !== source) throw Error('源码路径已变化，请重新选择。');
+  const bytes = await packInBackground(source, {
+    dataDir: dataDirectory(), installed: app.isPackaged ? app.getAppPath() : undefined
+  });
+  if (quitting || updates.status().source !== source || checkSource(source).root !== source) throw Error('更新组已更改，请重新打包。');
+  return bytes;
+}
+
+function controlStatus() {
+  const slots = app[Symbol.for('morai.updateSlots')]?.snapshot();
+  const view = updates?.status();
+  return {
+    version: state.version, pid: process.pid, mode: state.mode, server: state.server,
+    servicePid: runtime?.child.pid, ready: desktopHealthy(), activeBatch: slots?.active?.batch,
+    codex: state.engines.includes('codex') ? { running: state.cdp.running, cdp: state.cdp.cdp } : undefined,
+    trialBatch: slots?.trial?.batch, failedBatch: slots?.failure?.batch,
+    group: view && {
+      role: view.role, hasSource: Boolean(view.source), active: Boolean(view.active || publishing),
+      canForce: view.canForce, forcing: view.forcing, self: view.self,
+      members: view.members.map(({ name, platform, version, phase, detail, batch, online, progress, supportsForce, forced }) =>
+        ({ name, platform, version, phase, detail, batch, online, progress, supportsForce, forced }))
+    }
+  };
+}
+
+async function maintenanceBusy(reserve, forced, automatic = true) {
+  if (!desktopHealthy() || state.updating) return '正在等待桌面服务就绪';
+  if (!forced && state.voiceInput?.activity && state.voiceInput.activity !== 'idle') return '语音输入正在使用';
+  if (automatic && !forced && powerMonitor.getSystemIdleTime() < 30) return '电脑仍在使用';
+  const action = reserve ? 'reserve' : 'ready';
+  const result = await configuration.desktopUpdate(forced ? 'force-' + action : action);
+  if (typeof result.busy !== 'string') throw Error('旧版服务不支持空闲检测。');
+  return result.busy;
+}
+
+async function controlDesktop({ action, forced, batch }) {
+  if (action === 'status') return controlStatus();
+  if (quitting || publishing || state.updating || (action !== 'force' && updates?.status().active)) {
+    throw Error('正在处理更新，请稍后重试。');
+  }
+  if (action === 'restart' || action === 'update') {
+    if (!updates) throw Error('本机更新组件不可用，请查看桌面运行日志。');
+    publishing = true;
+    let result;
+    try {
+      await enqueue(async () => {
+        result = await updates.maintain({
+          pack: action === 'update' ? packTrustedSource : undefined,
+          async reserve() {
+            if (quitting) throw Error('MORAI 正在退出。');
+            if (state.mode === 'shared' && runtime) throw Error('共享模式下请先结束任务并退出桌面 Codex，再启动服务。');
+            if (!runtime) return;
+            const busy = await maintenanceBusy(true, forced, false);
+            if (busy) throw Error(busy);
+          },
+          restart: restartService
+        });
+      });
+    } finally { publishing = false; }
+    return { ...controlStatus(), ...result };
+  }
+  await updateAction(action, batch, () => {
+    if (quitting) throw Error('MORAI 正在退出。');
+  });
+  return controlStatus();
 }
 
 function setupUpdates() {
@@ -415,15 +488,7 @@ function setupUpdates() {
         try { slots.dispose(previous); } catch { /* Retry at exit. */ }
       }
     },
-    async busy(reserve, forced) {
-      if (!desktopHealthy() || state.updating) return '正在等待桌面服务就绪';
-      if (!forced && state.voiceInput?.activity && state.voiceInput.activity !== 'idle') return '语音输入正在使用';
-      if (!forced && powerMonitor.getSystemIdleTime() < 30) return '电脑仍在使用';
-      const action = reserve ? 'reserve' : 'ready';
-      const result = await configuration.desktopUpdate(forced ? 'force-' + action : action);
-      if (typeof result.busy !== 'string') throw Error('旧版服务不支持空闲检测。');
-      return result.busy;
-    }
+    busy: maintenanceBusy
   });
   updates.start();
   const mobile = createMobileLauncher({
@@ -494,11 +559,7 @@ async function performUpdate(action, value, guard) {
       updates.setSource(source);
     }
     if (action === 'source') {
-      if (checkSource(source).root !== source) throw Error('源码路径已变化，请重新选择。');
-      const bytes = await packInBackground(source, {
-        dataDir: dataDirectory(), installed: app.isPackaged ? app.getAppPath() : undefined
-      });
-      if (quitting || updates.status().source !== source || checkSource(source).root !== source) throw Error('更新组已更改，请重新打包。');
+      const bytes = await packTrustedSource(source);
       guard?.();
       updates.publish(bytes, stagedAndroid(source));
     }
@@ -769,6 +830,7 @@ else {
     if (quitting) return;
     event.preventDefault();
     quitting = true;
+    closeControl?.();
     clearInterval(mobileTimer);
     updates?.close();
     accessAbort.abort();
@@ -901,6 +963,8 @@ else {
     startCdpPolling();
     void enqueue(() => startServer(state.mode));
     try { setupUpdates(); } catch (error) { appendLog('多电脑更新未启用。' + error.message); }
+    try { closeControl = await serveControl(dirname(settingsPath), controlDesktop); }
+    catch (error) { appendLog('本机命令控制未启用。' + error.message); }
     if (app.isPackaged) {
       setTimeout(() => void checkUpdates(), 5000).unref();
       setInterval(() => void checkUpdates(), 6 * 3600000).unref();

@@ -40,7 +40,7 @@ import { createManagedThreads } from './lib/managed-threads.mjs';
 import { cdpDesktopEndpoint, createCdpDesktop } from './lib/cdp-desktop.mjs';
 import { windowsCaptureBinary } from './lib/windows-capture.mjs';
 import { attachmentStore, composeDocumentInput } from './lib/attachments.mjs';
-import { codexInstall } from './lib/platform.mjs';
+import { createCodexInstallResolver } from './lib/platform.mjs';
 import { machineIdentity } from './lib/machine.mjs';
 import { openSendLedger, sendRequestId } from './lib/send-ledger.mjs';
 import { takeQueuedMessage } from './lib/queued-message.mjs';
@@ -212,18 +212,19 @@ const fixedBinary = options['codex-bin'] && resolve(options['codex-bin']);
 if (codexEnabled && !cdp && fixedBinary && !(await stat(fixedBinary).catch(() => null))?.isFile()) {
   throw new Error('找不到指定的 Codex CLI 可执行文件。');
 }
-let installation;
+const resolveCodexInstall = createCodexInstallResolver({
+  archive: options.archive, hint: process.env.MORAI_CODEX_ARCHIVE_HINT
+});
 
 function codexBinary() {
   if (!codexEnabled) throw new Error('电脑端未允许接入 Codex。');
   if (fixedBinary) return fixedBinary;
-  if (!installation || !existsSync(installation.binary)) installation = codexInstall(options.archive);
-  return installation.binary;
+  return resolveCodexInstall().binary;
 }
 
 if (codexEnabled && !cdp) {
   try {
-    installation = codexInstall(options.archive);
+    resolveCodexInstall();
   } catch (error) {
     if (!shared && !fixedBinary && options.archive) throw error;
   }
@@ -593,7 +594,7 @@ if (process.env.MORAI_CDP_RECOVERY === '1' && ['win32','darwin'].includes(proces
   };
   if (cdp) desktopTargets.codex = {
     label: 'Codex',
-    install: () => desktopExecutable(codexInstall(options.archive).archive),
+    install: () => desktopExecutable(resolveCodexInstall().archive),
     tasks: () => [...tracks.values()].some(isCodexTrackActive) || runningCodexTasks(codexHome),
     close: pid => closeCodexDesktop(pid, { force: false }),
     attach: ({ endpoint }) => cdp.setCdpEndpoint(endpoint)

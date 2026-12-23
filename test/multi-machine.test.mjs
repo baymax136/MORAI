@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { machineIdentity } from '../lib/machine.mjs';
-import { codexInstall, dataDirectory, nativeWorkspacePath } from '../lib/platform.mjs';
+import { codexInstall, createCodexInstallResolver, dataDirectory, nativeWorkspacePath } from '../lib/platform.mjs';
 import { buildThreadIndex, mergeThreadIndex, pathKey } from '../lib/thread-index.mjs';
 import { webAccess } from '../lib/web-access.mjs';
 import { cleanMachines, machineUrl, mergeMachines, transferMachineUrl } from '../public/machine-directory.js';
@@ -24,6 +24,41 @@ test('macOS resolves the CLI from the selected desktop bundle in both layouts', 
     writeFileSync(current, '', { mode: 0o755 });
     assert.deepEqual(codexInstall(archive), { archive, binary: current });
   } finally { rmSync(resources, { recursive: true, force: true }); }
+});
+
+test('Codex follows package upgrades during service and guard restarts without overriding a pin', t => {
+  const root = mkdtempSync(join(tmpdir(), 'morai-packages-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  function install(version) {
+    const resources = join(root, version);
+    mkdirSync(resources);
+    const archive = join(resources, 'app.asar');
+    const binary = join(resources, process.platform === 'win32' ? 'codex.exe' : 'codex');
+    writeFileSync(archive, '');
+    writeFileSync(binary, '', { mode: 0o755 });
+    return { archive, binary };
+  }
+  const old = install('old'), next = install('next');
+  let calls = 0;
+  const discover = () => { calls++; return codexInstall(next.archive); };
+  const resolve = createCodexInstallResolver({ hint: old.archive, discover });
+  assert.deepEqual(resolve(), old);
+  assert.equal(calls, 0);
+  rmSync(old.binary); // The running desktop can still have its app.asar open.
+  assert.deepEqual(resolve(), next);
+  assert.deepEqual(resolve(), next);
+  assert.equal(calls, 1);
+  assert.deepEqual(createCodexInstallResolver({ hint: old.archive, discover })(), next);
+  assert.throws(createCodexInstallResolver({ archive: old.archive, hint: next.archive, discover }), /Codex/);
+  assert.equal(calls, 2);
+  rmSync(next.archive);
+  assert.throws(resolve, /Codex/);
+  const retry = createCodexInstallResolver({ hint: old.archive, discover });
+  assert.throws(retry, /Codex/);
+  writeFileSync(old.binary, '', { mode: 0o755 });
+  writeFileSync(next.archive, '');
+  assert.deepEqual(resolve(), next);
+  assert.deepEqual(retry(), next);
 });
 
 test('different computers keep their identities and same-host ports use separate cookie names', () => {

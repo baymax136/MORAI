@@ -103,7 +103,7 @@ export async function prepareCdp() {
       MORAI_CODEX_RECOVERY: codexInfo ? '1' : '',
       // Reuse the verified installation. Querying Get-AppxPackage again in
       // the web process would block all subscriptions on its first read.
-      ...(codexInfo && { MORAI_CODEX_ARCHIVE: codexInfo.archive }),
+      ...(codexInfo && { MORAI_CODEX_ARCHIVE_HINT: codexInfo.archive }),
       MORAI_CDP_ENDPOINT: endpoint,
       MORAI_DESKTOP_CONTROL_ENDPOINT: '',
       MORAI_ANTIGRAVITY_CDP_ENDPOINT: antigravityEndpoint

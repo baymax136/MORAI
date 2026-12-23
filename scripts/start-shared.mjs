@@ -50,7 +50,8 @@ async function main() {
     const child = spawn(process.execPath, args, {
       cwd: workspace, windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'],
       env: {
-        ...process.env, CODEX_HOME: home, MORAI_CODEX_BIN: binary,
+        ...process.env, CODEX_HOME: home, MORAI_CODEX_ARCHIVE_HINT: install.archive,
+        ...(process.env.MORAI_CODEX_BIN && { MORAI_CODEX_BIN: binary }),
         MORAI_SHARED_APP_SERVER_URL: runtime.endpoint.url, MORAI_SHARED_APP_SERVER_TOKEN: runtime.endpoint.token,
         MORAI_CDP_ENDPOINT: '', MORAI_DESKTOP_CONTROL_ENDPOINT: controlEndpoint ?? ''
       }
