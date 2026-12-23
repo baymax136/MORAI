@@ -85,6 +85,17 @@ test('共用工作区按会话合并，优先跳到实际处理账号，任一�
   assert.equal((await activity()).agents[1].threads.find(row => row.id === 'reply').status, 'unread');
 });
 
+test('Codex 原生聚合与共享账号同时发现相同会话时回到聚合，独立工作区不受影响', async t => {
+  const reads = createThreadReads(':memory:');
+  t.after(() => reads.close());
+  const provider = (id, workspaceMode) => ({ id, client: 'codex', workspaceMode,
+    listThreads: () => ({ threads: [{ id: 'test', running: true }] }) });
+  const activity = createConversationActivity({ machine: {}, reads, sources: () => [
+    provider('codex'), provider('codex-a', 'shared'), provider('codex-pool', 'shared'), provider('codex-b', 'isolated')
+  ] });
+  assert.deepEqual((await activity()).agents.filter(agent => agent.threads.length).map(a => a.id), ['codex-pool', 'codex-b']);
+});
+
 test('首次打开保留客户端明确的未读结果，查看后不会因客户端状态滞后而重复出现', t => {
   const reads = createThreadReads(':memory:', () => 500);
   t.after(() => reads.close());
@@ -165,6 +176,27 @@ test('Kimi 只检查已经运行的 KAP，不启动客户端或切换会话', as
   const { threads } = await provider.listThreads({ overview: true });
   assert.equal(threads[0].pending, 'question');
   assert.deepEqual(options, [{ start: false }]);
+});
+
+test('只有已确认在 KAP 运行的 Kimi 轮次允许自动重启，等待审批仍保持阻塞', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'morai-activity-kap-'));
+  const dir = join(home, 'sessions', 'test', 'active');
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, 'wire.jsonl'), '{"type":"turn.prompt"}\n');
+  const reads = createThreadReads(':memory:');
+  let runtime;
+  const provider = createKimiProvider({ home, acpClient: { close() {} }, kapClient: {
+    findSession: async () => runtime, close() {}
+  } });
+  t.after(async () => { reads.close(); await provider.close(); await rm(home, { recursive: true, force: true }); });
+  const activity = createConversationActivity({ machine: {}, sources: () => [provider], reads });
+  const row = async () => (await activity()).agents[0].threads[0];
+  assert.equal((await row()).restartSafe, undefined);
+  runtime = { session: { activity: 'turn' }, prompts: { active: { status: 'running' } } };
+  assert.equal((await row()).restartSafe, true);
+  runtime.session.pending_interaction = 'approval';
+  assert.equal((await row()).status, 'approval');
+  assert.equal((await row()).restartSafe, undefined);
 });
 
 test('消息推送按权限合并扫描，只发送变化，断开最后一个订阅即停止', async t => {

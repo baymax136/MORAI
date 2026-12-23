@@ -1,4 +1,4 @@
-import { listenOnPhone, finishPhoneText, phoneModels } from './phone-speech.js?v=voice-center-4';
+import { dictateOnDevice, listenOnPhone, finishPhoneText, phoneModels } from './phone-speech.js?v=voice-center-4';
 
 // Independent of sessions, project terms, server settings and relay credentials.
 // Only the native recognizer and the on-device text formatter see this draft.
@@ -40,7 +40,7 @@ export function installOfflineDictation({ android, phone, copyText, focus }) {
       selector.add(new Option('需要本机识别模型', ''));
       packs.open = true;
       tell('请先联网下载离线引擎和一个流式模型，或导入已准备好的模型。');
-    } else if (!editor.value) tell('准备就绪。点开始后说话，停顿或点结束完成。');
+    } else if (!editor.value) tell('准备就绪。停顿时自动整理，点结束完成听写。');
     controls();
   }
   async function open() {
@@ -61,7 +61,6 @@ export function installOfflineDictation({ android, phone, copyText, focus }) {
   }
   function stop(session, cancel) {
     if (!session || active !== session) return;
-    clearTimeout(session.silence);
     if (cancel) {
       session.controller.abort();
       active = null;
@@ -103,27 +102,21 @@ export function installOfflineDictation({ android, phone, copyText, focus }) {
       session.started = true;
       controls();
       if (model === 'system') {
-        const text = await android.dictate({ partial: render, hotwords: [] });
+        const { text, original } = await dictateOnDevice(android, session, format, render);
         if (active !== session) return;
         render(text);
+        if (text && original !== text) prior = { before: prefix + original, after: editor.value };
         tell(text ? '已完成系统离线听写。' : '没有听清，请再试一次。');
       } else {
         await listenOnPhone(android, { model, mode, focus: focus?.(), share: false, livePcm: false,
           canShare: () => false, provider: '', speakerCheck: false, speakerFilter: false }, session, format, message => {
           if (active !== session || !dialog.open) return;
-          if (message.type === 'partial' || message.type === 'backlog') clearTimeout(session.silence);
           if (message.type === 'partial') render(body() + (message.paragraphBreak ? '\n' : '') + message.text);
           if (message.type === 'final' || message.type === 'revision') {
             const old = parts.get(message.frame);
             if (message.type === 'revision' && !old) return;
             parts.set(message.frame, { ...old, ...message });
             render(body());
-            if (message.type === 'final' && session.quietEndpointAt != null && !session.stopping) {
-              clearTimeout(session.silence);
-              session.silence = setTimeout(() => {
-                if (session.quietEndpointAt != null) stop(session, false);
-              }, 2300);
-            }
           }
           if (message.type === 'done') {
             const output = finishPhoneText(body(), message.joins, format);
@@ -137,10 +130,9 @@ export function installOfflineDictation({ android, phone, copyText, focus }) {
       }
     } catch (error) {
       if (session !== active) return;
-      render(body());
+      if (model !== 'system') render(body());
       tell((error.message || '离线听写中断。') + (parts.size ? ' 已保留识别完成的部分。' : ''));
     } finally {
-      clearTimeout(session.silence);
       if (active === session) {
         active = null;
         controls();

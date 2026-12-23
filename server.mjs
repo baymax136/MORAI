@@ -444,6 +444,9 @@ const providerRegistry = createProviderRegistry(
   providersForEngines(engines, [codexProviderDescriptor, antigravity, kimi, ...desktopChats, ...extraAccountProviders]),
   engines[0]
 );
+for (const provider of providerRegistry.list()) {
+  if (provider.resumeKapTasks) void provider.resumeKapTasks().catch(() => {});
+}
 const codexPool = codexEnabled ? createCodexPool({
   moraiData, binary: codexBinary,
   accounts: () => [{ id: 'codex', client: 'codex', label: '默认', homeDir: codexHome }, ...accountStore.load()],
@@ -572,10 +575,15 @@ const workspaceCopy = createWorkspaceCopy({
     if (conversations.length) {
       const dest = importStore(client, account, true);
       // Native Kimi / Antigravity pools choose a member on the first send.
-      ids.push(...dest.importConversations(conversations, dest === target ? undefined : account));
+      const stats = {};
+      ids.push(...dest.importConversations(conversations, dest === target ? undefined : account, stats));
+      if (stats.updated || stats.unchanged || stats.skipped) {
+        warning = '会话新增 ' + stats.created + ' 条，更新 ' + stats.updated + ' 条，保留已有版本 ' + stats.unchanged + ' 条。';
+        if (stats.skipped) warning += '跳过 ' + stats.skipped + ' 条，可能已续聊、内容冲突或无法唯一匹配。';
+      }
       if (createdProject && client === 'kimi' && !account.endsWith('-pool')) {
         try { await target.createWorkspace({ ...workspace, preserveExisting: true }); }
-        catch { warning = '已保存到 MORAI 的 Kimi 工作区，未能更新 Kimi 的本地项目列表。'; }
+        catch { warning = (warning || '') + '已保存到 MORAI 的 Kimi 工作区，未能更新 Kimi 的本地项目列表。'; }
       }
     } else {
       if (account === 'codex') saveCustomWorkspace(codexSharedWorkspacesPath, workspace);
@@ -2676,6 +2684,10 @@ async function desktopReadiness(reserve, forced = false) {
       return '正在写入数据或发送消息';
     }
     if ([...deferredCodexSends.values()].some(queue => queue.length)) return '有排队消息，请先发送或取消';
+    for (const provider of providerRegistry.list()) {
+      const busy = provider.restartBlocker?.();
+      if (busy) return busy;
+    }
     if (forced) return '';
     return blockingWork({
       terminal: terminalWsServer.clients.size > 0, recording: speechWsServer.clients.size > 0,
@@ -4553,7 +4565,7 @@ const chatActivitySource = {
 const conversationActivity = createConversationActivity({
   machine, reads: threadReads,
   sources(includeChatgpt) {
-    const sources = providerRegistry.list().map(provider => provider.id === 'codex' ? codexNotificationSource : provider);
+    const sources = providerRegistry.visibleList().map(provider => provider.id === 'codex' ? codexNotificationSource : provider);
     if (includeChatgpt) sources.push(chatActivitySource);
     return sources;
   }
@@ -4562,6 +4574,7 @@ const activityFeed = createActivityFeed(conversationActivity);
 const activityAccess = createActivityAccess(conversationActivity, () => longPairing?.enabled && longPairing.revision,
   activityFeed, endpoint => access.endpoints.includes(endpoint));
 const taskNotifications = createDesktopTaskNotifications({
+  activity: conversationActivity,
   enabled: () => Boolean(notificationConfig.enabled && notificationConfig.webhookUrl),
   sources: () => providerRegistry.list().map(provider => provider.id === 'codex' ? codexNotificationSource : provider),
   notify: notifyDispatcher

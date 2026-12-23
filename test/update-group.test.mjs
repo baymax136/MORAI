@@ -441,4 +441,8 @@ test('待确认、传输、语音、终端及备份都会推迟自动重启，�
   assert.ok(status('running'));
   assert.ok(status('question'));
   assert.equal(status('unread'), '');
+  const kap = status => blockingWork({ activities: [{ threads: [{ status, restartSafe: true }] }] });
+  assert.equal(kap('running'), '');
+  assert.ok(kap('approval'));
+  assert.ok(kap('question'));
 });

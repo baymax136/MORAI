@@ -1,3 +1,15 @@
+export function sessionSyncRequest(row) {
+  const spec = row.retrySpec;
+  if (row.status !== 'done' || !row.dest || !spec?.withThreads || !spec.targetAgent || !spec.sourceAgent) return;
+  const ids = spec.selection?.threadIds || (spec.threadId ? [spec.threadId] : []);
+  if (!Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== 'string' || !id)) return;
+  // A fresh job. Never resume the old transfer or broaden a saved selection.
+  return { ownerId: row.id, title: row.title, targetMachine: row.targetMachine, totalThreads: ids.length,
+    retrySpec: { ...spec, kind: 'sessions', directory: row.dest, name: '', withFiles: false,
+      keepFolders: !!(spec.withFiles || spec.keepFolders), selection: { threadIds: ids },
+      includeGit: false, includeBuild: false, includeSecrets: false } };
+}
+
 const PAGE_SIZE = 50;
 const parent = path => path.slice(0, Math.max(0, path.lastIndexOf('/')));
 const leaf = path => path.slice(path.lastIndexOf('/') + 1);

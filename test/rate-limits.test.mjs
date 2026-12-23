@@ -1,7 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { remainingQuota } from '../lib/rate-limits.mjs';
-import { usageTone } from '../public/usage-circles.js';
+import { displayQuota, usageTone } from '../public/usage-circles.js';
+
+test('聚合优先显示当前账号的各时段额度，尚未分配时显示首个可用账号', () => {
+  const windows = [{ id: '5h', percent: 27 }, { id: 'weekly', percent: 60 }];
+  const result = { pool: [
+    { id: 'a', percent: 90, available: false, blockedUntil: Date.now() + 10000 },
+    { id: 'b', percent: 65, available: true },
+    { id: 'c', percent: 27, available: true, windows },
+    { id: 'd', available: true }
+  ] };
+  assert.equal(displayQuota(result).percent, 65);
+  assert.equal(displayQuota(result, 'a').percent, 0);
+  assert.deepEqual(displayQuota(result, 'c').windows, windows);
+  assert.equal(displayQuota(result, 'd'), result);
+  assert.equal(displayQuota(result, 'missing'), result);
+});
 
 test('remaining quota uses the most restrictive rate-limit window', () => {
   assert.deepEqual(remainingQuota({ rateLimits: {

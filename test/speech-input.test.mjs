@@ -789,6 +789,13 @@ test('Voice 3 只改写自己的初稿，忽略过期停顿，收尾后不叠加
   ws.emit('voiceEndpoint', '', { audioMs: 940 });
   ws.emit('voiceEndpoint', '', { audioMs: 940 });
   await delay(340);
+  assert(!ws.sent.some(packet => typeof packet === 'string'));
+  ws.emit('partial', '先定九份，还是七份？', { refined: true });
+  assert.equal(ui.input.value, '先定九份，还是七份？');
+  ws.emit('partial', '先定九份，还是七份？就七份');
+  assert.equal(ui.input.value, '先定九份，还是七份？就七份');
+  ui.button.click();
+  await delay(340);
   assert.deepEqual(ws.sent.filter(packet => typeof packet === 'string'), ['{"type":"end"}']);
   ws.emit('refining', '', { model: 'voice3' });
   ws.emit('final', '午餐定七份。', { whole: true });
@@ -1292,6 +1299,35 @@ test('手机端只接受回听也确认的端口末位，拒绝单次精修改�
   assert.equal(ui.input.value, '端口改成 18081。\n端口改成 1808。');
 });
 
+test('Android 系统返回单句或静音超时后继续听写，手动停止保留两段结果', async t => {
+  const input = control(), button = control();
+  const calls = [];
+  setGlobal(t, 'document', new EventTarget());
+  setGlobal(t, 'window', Object.assign(new EventTarget(), { __moraiAndroid: {
+    dictate({ partial }) {
+      const call = Promise.withResolvers();
+      calls.push({ ...call, partial });
+      return call.promise;
+    },
+    stopDictation: () => calls.at(-1).resolve('然后检查通知')
+  } }));
+  installVoice(button, input, () => {}, assert.fail, { useDictation: () => true });
+  button.click();
+  calls[0].resolve('嗯明天上午开会');
+  await delay(250);
+  assert.equal(input.value, '明天上午开会。');
+  calls[1].reject(Error('没有听清，请再说一次。'));
+  await delay(250);
+  calls[2].partial('然后');
+  calls[0].partial('迟到的上一段');
+  assert.equal(input.value, '明天上午开会。然后');
+  button.click();
+  await delay(250);
+  assert.equal(input.value, '明天上午开会。然后检查通知。');
+  assert.equal(calls.length, 3);
+  assert.equal(button.dataset.voiceState, '');
+});
+
 test('Android 离线听写共享热词、局部预览和文字整理，不调用网络精修', async t => {
   let done;
   const input = control(), button = control();
@@ -1309,6 +1345,7 @@ test('Android 离线听写共享热词、局部预览和文字整理，不调用
   });
   button.click();
   assert.equal(input.value, '端口');
+  button.click();
   done('端口设为幺八零八零。接下来我们测试录音。');
   await delay(5);
   assert.equal(input.value, '端口设为 18080。\n接下来我们测试录音。');
@@ -1325,6 +1362,7 @@ test('Android 本机离线听写修正英文近音和重复字，保留原始文
     speechTools: { begin: () => ({ id: 'mobile', correct: projectCorrector('GitHub WebSocket') }),
       review: (...args) => { review = args; } }
   });
+  button.click();
   button.click();
   await delay(5);
   assert.equal(input.value, '看看 GitHub 上的开源项目。\n还有一个问题，连接 WebSocket 时会莫名其妙地消失。');

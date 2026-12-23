@@ -488,6 +488,7 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
   mode.id = 'copy-mode';
   mode.append(
     option(spec.threadId ? '仅复制这条会话' : '仅复制会话（可多选）', 'sessions'),
+    option('仅同步已有会话', 'syncSessions'),
     option('会话和项目文件', 'project'),
     option('仅复制项目文件（不含历史会话）', 'filesOnly')
   );
@@ -524,7 +525,7 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
     workspaces.replaceChildren();
     existingWorkspace.hidden = true;
     chooseWorkspace.disabled = false;
-    chooseWorkspace.hidden = !supportsWorkspaces || mode.value !== 'sessions';
+    chooseWorkspace.hidden = !supportsWorkspaces || !['sessions', 'syncSessions'].includes(mode.value);
   }
   chooseWorkspace.onclick = async () => {
     const version = ++pickerVersion;
@@ -666,6 +667,9 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
     const targetInfo = selectedTarget();
     const targetClient = targetInfo?.client || client;
     const notes = [];
+    if (mode.value === 'sessions' && currentDest) notes.push(currentDest.sessionSync
+      ? '已复制的会话会核对来源和内容后原地更新。同名但有冲突的副本不会被覆盖。'
+      : '接收端版本较旧，重复复制可能产生多份会话。建议先更新接收端。');
     if (targetClient && targetClient !== client) notes.push(`跨客户端转移，历史将交给 ${CLIENT_LABELS[targetClient] || targetClient} 继续对话。`);
     if (targetInfo?.pool && mode.value !== 'filesOnly') notes.push('会话将直接进入此聚合工作区。首次续聊时由聚合选择账号，请确认允许成员共享历史。');
     if (!availableTargets.some(item => item.pool) && !currentDest?.local) notes.push('要复制到聚合，请先在目标电脑的「配置中心 → 多账号管理」启用聚合，并更新接收端。');
@@ -688,19 +692,17 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
 
   function sync() {
     const isLocal = currentDest?.local === true;
-    if (isLocal) {
-      mode.value = 'sessions';
-      mode.disabled = true;
-    } else {
-      mode.disabled = false;
-    }
+    for (const item of mode.options) if (['project', 'filesOnly'].includes(item.value)) item.disabled = isLocal;
+    if (isLocal && !['sessions', 'syncSessions'].includes(mode.value)) mode.value = 'sessions';
     const project = (mode.value === 'project' || mode.value === 'filesOnly') && !isLocal;
     folder.hidden = gitRow.hidden = includeBuildRow.hidden = includeSecretsRow.hidden = !project;
     gitHint.hidden = !project || !includeGit.checked;
     name.required = project;
     transportField.hidden = isLocal;
     lanAddressField.hidden = isLocal || transport.value === 'relay';
-    info.textContent = isLocal
+    info.textContent = mode.value === 'syncSessions'
+      ? '从当前电脑单向更新接收端的已有副本。未匹配、已续聊或存在冲突的会话会跳过，不新增会话，不改动文件。'
+      : isLocal
       ? '保留原会话，导入选中的对话到目标工作区。直接使用所选目录，不复制项目文件。'
       : mode.value === 'filesOnly'
         ? '仅复制项目文件到目标新文件夹（不读取历史会话），并在目标电脑绑定为工作区；优先走局域网加密二进制直传。'
@@ -796,7 +798,7 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
         agents = agents.filter(a => a.id !== agent && (!spec.poolOnly || a.pool));
       }
       if (!agents.length) {
-        if (spec.poolOnly) throw new Error('暂无可转入的聚合。请先在本机「配置中心 → 多账号管理」启用目标聚合，再从独立账号或「已接收」中选择会话。');
+        if (spec.poolOnly) throw new Error('暂无可转入的聚合。请先在本机「配置中心 → 多账号管理」启用目标聚合，再从独立账号中选择会话。');
         throw new Error(dest.local ? '本机暂无其他已接入的客户端或账号可接收。' : '目标电脑尚未接入支持的客户端（Codex / Kimi / Antigravity）。');
       }
       // Put same client first for remote machine; put other clients first for local machine
@@ -809,7 +811,7 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
       });
       availableTargets = agents;
       supportsWorkspaces = data.workspacePicker === true;
-      currentDest = { ...dest, machineId: data.machineId };
+      currentDest = { ...dest, machineId: data.machineId, sessionSync: data.sessionSync === true };
       account.replaceChildren(...agents.map(a => {
         const badge = a.client && a.client !== client ? ` [跨客户端 · ${CLIENT_LABELS[a.client] || a.client}]` : '';
         return option((a.label || a.id) + badge, a.id);
@@ -864,8 +866,11 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
         const isLocal = currentDest?.local === true;
         const withFiles = !isLocal && (mode.value === 'project' || mode.value === 'filesOnly');
         const withThreads = isLocal || mode.value !== 'filesOnly';
+        const sessionSync = mode.value === 'syncSessions';
+        if (sessionSync && !currentDest.sessionSync) throw new Error('请先更新接收端 MORAI，再同步会话。');
         const meta = await source('prepare', {
           agent,
+          sessionSync,
           threadId: spec.threadId,
           workspaceId: spec.workspaceId,
           withFiles,
@@ -877,6 +882,7 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
         });
         if (closed) { void source('cancel', { id: meta.id }).catch(() => {}); return; }
         preview = meta;
+        if (sessionSync && !meta.sessionSync) throw new Error('请先更新发送端 MORAI，再同步会话。');
         if (isLocal && !directory.value.trim() && meta.root) {
           directory.value = meta.root;
         }
@@ -914,7 +920,7 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
           element, node: review, meta, workspace: !spec.threadId, formatSize, onChange: update
         });
         else update({ ...meta, valid: true });
-        start.textContent = '确认复制';
+        start.textContent = sessionSync ? '确认同步会话' : '确认复制';
         form.closest('dialog')?.scrollTo(0, 0);
         return;
       }
@@ -968,7 +974,8 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
         const sourceHostId = relay?.active ? (relay.getStatus?.().hostId || '') : '';
         const pinnedSource = createPinnedSource(api, relay, sourceHostId);
         const retrySpec = {
-          kind: 'copy',
+          kind: meta.sessionSync ? 'sessions' : 'copy',
+          sourceMachineId: meta.machineId,
           title: spec.title || meta.name || '项目与会话',
           sourceHostId,
           sourceAgent: agent,
@@ -1037,7 +1044,7 @@ export function openWorkspaceCopy({ content, element, api, relay, agent, client,
         currentFile: '校验通过，已保存'
       });
       const doneLines = [
-        '复制完成 · ' + res.ids.length + ' 条会话' + (res.transport ? ' · ' + transportLabel(res) : ''),
+        (meta.sessionSync ? '会话同步完成 · ' : '复制完成 · ') + res.ids.length + ' 条会话' + (res.transport ? ' · ' + transportLabel(res) : ''),
         res.dest,
         '在目标电脑的「管理客户端」选择「' + res.label + '」。'
       ];
@@ -1158,6 +1165,7 @@ export async function retryWorkspaceCopy({ row, api, relay, copyTasks, onToast, 
   }
 
   const isSync = spec.kind === 'sync';
+  const sessionSync = spec.kind === 'sessions';
   const pull = isSync && spec.syncDirection === 'pull';
   const direct = !spec.destLocal && spec.destOrigin;
   if (automatic && (!row.resume || direct && (pull || row.resume.mode !== 'lan'))) return;
@@ -1182,7 +1190,8 @@ export async function retryWorkspaceCopy({ row, api, relay, copyTasks, onToast, 
   let targetConn = null;
 
   const handle = copyTasks.startTask({
-    existing: row,
+    existing: row.id ? row : undefined,
+    ownerId: row.ownerId,
     title: spec.title || row.title || '项目与会话',
     targetMachine: spec.destLabel || row.targetMachine || '',
     sourceClient: spec.sourceClient || row.sourceClient || '',
@@ -1271,9 +1280,17 @@ export async function retryWorkspaceCopy({ row, api, relay, copyTasks, onToast, 
           }, onProgress, signal);
         }
 
+        if (sessionSync) {
+          const info = await targetConn.call('targets', { all: true });
+          if (!info.sessionSync) throw new Error('请先更新接收端 MORAI，再同步会话。');
+          if (spec.destMachineId && info.machineId !== spec.destMachineId) throw new Error('接收电脑与原任务不一致。');
+          if (!spec.selection?.threadIds?.length && !spec.threadId) throw new Error('原任务缺少会话范围，请重新选择。');
+        }
         onProgress(0, { phase: 'preparing', currentFile: '正在清点会话与项目文件…' });
         const meta = await prepareRetry(localPinned, {
           agent: spec.sourceAgent,
+          sessionSync,
+          keepFolders: sessionSync && spec.keepFolders,
           threadId: spec.threadId || undefined,
           workspaceId: spec.workspaceId || undefined,
           withFiles: Boolean(spec.withFiles),
@@ -1284,6 +1301,8 @@ export async function retryWorkspaceCopy({ row, api, relay, copyTasks, onToast, 
         }, spec.selection);
         preparedMeta = meta;
         preparedSender = localPinned;
+        if (sessionSync && !meta.sessionSync) throw new Error('请先更新发送端 MORAI，再同步会话。');
+        if (sessionSync && spec.sourceMachineId && meta.machineId !== spec.sourceMachineId) throw new Error('发送电脑与原任务不一致。');
         signal.throwIfAborted();
 
         onProgress(0, {

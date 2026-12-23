@@ -267,8 +267,8 @@ test('两台 MORAI 直连，手机配置 Kimi 聚合并复制项目到指定目�
   await page.locator('.activity-tabs button[data-tab="transfers"][aria-pressed="true"]').waitFor();
   const doneCard = page.locator('.copy-task-card[data-status="done"]').filter({ hasText: /项目会话/ });
   await doneCard.waitFor();
-  // 成功卡片上应出现「同步」按钮，点击进入统一增量同步面板（支持增量推送与增量回传）
-  await doneCard.getByRole('button', { name: '同步' }).click();
+  await doneCard.getByRole('button', { name: '同步会话' }).waitFor();
+  await doneCard.getByRole('button', { name: '同步文件' }).click();
   await page.locator('#sync-direction').waitFor();
   assert.deepEqual(await page.locator('#sync-direction option').evaluateAll(opts => opts.map(o => o.value)), ['push', 'pull']);
   await page.getByRole('button', { name: '返回消息中心', exact: true }).click();
@@ -356,6 +356,7 @@ test('旧版已接收的 79 条对话原地显示在 Kimi 目标账号，可整�
   await enablePool(page, source);
   const index = async agent => (await page.request.get(source.origin + '/api/agents/' + agent + '/threads')).json();
   const ordinary = await index('kimi');
+  assert.equal(ordinary.machine.agents.some(a => a.id === 'kimi-inbox'), false);
   const root = join(source.dir, 'ERP');
   assert.equal(ordinary.workspaces.find(w => w.path === root).count, 79);
   assert.equal(ordinary.threads.filter(t => t.imported).length, 79);
@@ -436,7 +437,14 @@ test('远端聚合作为直接目标，本机工作区和单条会话可转入�
   await page.getByRole('button', { name: '转入本机聚合' }).click();
   await page.locator('#copy-account').waitFor();
   await confirm();
-  assert.equal((await poolIndex(source)).threads.length, 2);
+  assert.deepEqual((await poolIndex(source)).threads.map(t => t.id), [local.threads[0].id]);
+  await page.locator('.app-toast .app-toast-btn').last().click();
+  const sessionCard = page.locator('.copy-task-card[data-status="done"]').first();
+  assert.equal(await sessionCard.getByRole('button', { name: '同步文件' }).count(), 0);
+  page.once('dialog', dialog => dialog.accept());
+  await sessionCard.getByRole('button', { name: '同步会话' }).click();
+  await page.locator('.copy-task-card[data-status="done"]').filter({ hasText: '[会话同步]' }).waitFor();
+  assert.deepEqual((await poolIndex(source)).threads.map(t => t.id), [local.threads[0].id]);
   assert.deepEqual(await readdir(source.cwd), before);
   assert.deepEqual(errors, []);
 });
@@ -511,7 +519,7 @@ test('手机选择工作区部分会话、Git 和大文件，再按目录增量�
   await writeFile(join(source.cwd, 'features', 'nested', 'two'), 'two');
   await writeFile(join(source.cwd, 'hello.txt'), 'do not overwrite');
   await writeFile(join(source.cwd, 'single.txt'), 'single');
-  await cards.first().getByRole('button', { name: '同步' }).click();
+  await cards.first().getByRole('button', { name: '同步文件' }).click();
   await approve('比对差异');
   const sync = page.locator('#sync-selection');
   assert.equal(await sync.getByRole('checkbox', { name: 'exclude.bin' }).isChecked(), false);
@@ -538,7 +546,7 @@ test('手机选择工作区部分会话、Git 和大文件，再按目录增量�
   assert.ok(!existsSync(join(copied, 'exclude.bin')));
   await writeFile(join(copied, 'from-target.txt'), 'pull');
   await writeFile(join(copied, 'ignore.txt'), 'ignore');
-  await pushed.getByRole('button', { name: '同步' }).click();
+  await pushed.getByRole('button', { name: '同步文件' }).click();
   await page.locator('#sync-direction').selectOption('pull');
   await approve('比对差异');
   await sync.getByRole('button', { name: '取消全选' }).click();

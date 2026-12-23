@@ -113,13 +113,13 @@ async function integration(t) {
     oldHelper() { supports = false; } };
 }
 
-test('按住时忽略停顿，松手保全尾音，只提交一次，切回点按仍自动判停', async t => {
+test('按住和点按时停顿只更新初稿，松手保全尾音，只提交一次', async t => {
   const { input, send, engine, ops, logs, stored } = await integration(t);
   await input.save(hold);
   assert.deepEqual(await stored(), hold);
   send({ event: 'start', id: 51 });
   assert.equal(ops[0].op, 'begin');
-  assert.equal(ops[0].auto, false);
+  assert.equal(ops[0].auto, true);
   assert.equal(ops[0].onlineTerms, true);
   for (const size of [32000, 32000, 32000, 258]) send({ event: 'pcm', id: 51, data: Buffer.alloc(size, 4).toString('base64') });
   engine({ event: 'draft', id: 1, live: '初稿', stable: '' });
@@ -138,11 +138,14 @@ test('按住时忽略停顿，松手保全尾音，只提交一次，切回点�
   engine({ event: 'done', id: 1, text: '重复结果' });
   assert.deepEqual(logs.filter(x => x.event === 'done').map(x => x.text), ['成稿']);
   await input.save({ ...legacy, trigger: 'toggle' });
+  assert.equal(logs.findLast(msg => msg.op === 'configure').silenceMs, 0);
   send({ event: 'start', id: 52 });
   assert.equal(ops.at(-1).auto, true);
   assert.equal(ops.at(-1).onlineTerms, undefined);
+  engine({ event: 'draft', id: 2, live: '明天上午开会' });
   engine({ event: 'endpoint', id: 2, audioMs: 0 });
-  assert(logs.some(x => x.id === 52 && x.event === 'endpoint'));
+  assert(!logs.some(x => x.event === 'endpoint'));
+  assert(logs.some(x => x.id === 52 && x.event === 'draft' && x.stable === '明天上午开会。'));
   send({ event: 'cancel', id: 52 });
   assert.equal(ops.at(-1).op, 'abort');
   engine({ event: 'done', id: 2, text: '已取消' });

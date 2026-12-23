@@ -1,8 +1,8 @@
 import { openVoiceStream } from './voice-stream.js';
-import { finishPhoneText, listenOnPhone, phoneModels } from './phone-speech.js?v=voice-center-4';
+import { dictateOnDevice, finishPhoneText, listenOnPhone, phoneModels } from './phone-speech.js?v=voice-center-4';
 import { writeSpeechRange } from './speech-tools.js';
 import { finalNumberChoices } from './speech-numbers.js';
-import { invalidSpeechPorts, repairPauseText, checkTranscriptRevision, polishTranscript, shouldStartNewParagraph } from './speech-format.js';
+import { invalidSpeechPorts, repairPauseText, checkTranscriptRevision, shouldStartNewParagraph } from './speech-format.js';
 import { focusMicrophone, prepareVoiceFocus, voiceConstraints } from './voice-focus.js?v=voice-focus-6';
 import { localizeError, microphonePermissionMessage } from './error-text.js';
 
@@ -613,7 +613,7 @@ export function installVoice(button, input, feedback, transcribe, {
     if (session.voice3) {
       setStatus(session.stopping ? 'processing' : 'recording');
       const label = delivery === 'whole' ? '整段录音' : '实时初稿';
-      const cue = session.autoStop && !isHold ? '停顿自动完成，也可再点结束' : endCue;
+      const cue = session.pauseRefine && delivery !== 'whole' ? '停顿自动精修 · ' + endCue : endCue;
       const hint = session.stopping ? '正在整理成稿…' :
         session.undoPreview ? '本地快速预览，正在核对原声' :
         session.warming ? '模型加载中，已保留开头的录音' : label + ' · ' + cue;
@@ -1182,14 +1182,9 @@ export function installVoice(button, input, feedback, transcribe, {
         if (msg.type === 'ready' && !msg.voice3) return finishSession(session, { message: '电脑语音设置已变化，请刷新后重试。', error: true });
         session.reconnecting = false;
         session.warming = !!msg.warming;
-        if (msg.type === 'ready') session.autoStop = msg.autoStop;
-        if (msg.vad === false) session.autoStop = false;
+        if (msg.type === 'ready') session.pauseRefine = msg.pauseRefine;
+        if (msg.vad === false) session.pauseRefine = false;
         if (session.started) updateLiveHint(session);
-        return;
-      }
-      if (msg.type === 'voiceEndpoint') {
-        if (session.started && !session.stopping && session.triggerMode !== 'hold' &&
-            session.sentBytes / 32 - msg.audioMs <= 550) stopGracefully(session);
         return;
       }
       if (msg.type === 'refining') {
@@ -1215,6 +1210,7 @@ export function installVoice(button, input, feedback, transcribe, {
         session.manualEdited = true;
         return;
       }
+      if (msg.refined) stable('');
       if (!final && !preview && stable(msg.text) === null) return;
       const text = msg.text.trim();
       if (!text) return;
@@ -1855,17 +1851,13 @@ export function installVoice(button, input, feedback, transcribe, {
       feedback(phone ? '正在加载手机语音模型…' : '本机离线听写中…', false, true);
       try {
         if (phone) return await startStreamingSession(session);
-        const text = await window.__moraiAndroid.dictate({
-          hotwords: terms?.words || [],
-          partial: deliveryMode() === 'whole' ? undefined : value => {
-            if (active === session && !session.manualEdited) enqueueInsert(value, 'partial');
-          }
-        });
+        const { text, original } = await dictateOnDevice(window.__moraiAndroid, session, getDictationFormat(),
+          value => enqueueInsert(value, 'partial'));
         if (active !== session) return;
         if (session.manualEdited) return finishSession(session, { message: '已保留手动修改的听写内容。' });
         // Keep native dictation entirely on-device, including text cleanup.
-        enqueueInsert(polishTranscript(text, getDictationFormat()) || text, 'commit');
-        session.original = text;
+        enqueueInsert(text, 'commit');
+        session.original = original;
         if (text) review(session, session.spanStart, session.spanEnd);
         finishSession(session, { clearFeedback: true });
       } catch (error) {

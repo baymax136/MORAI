@@ -1081,8 +1081,8 @@ test('Codex 请求单选自动进入下一题，保留多选和错误，完成�
   let question = 1, selected = false, sends = 0;
   let flow, stream;
   const clicks = [];
-  const update = otherRequests => stream.write('event: state\ndata: ' + JSON.stringify({
-    threadId: 't', connection: 'live', cdp: true, items: [], turns: [], approvals: [], otherRequests
+  const update = (otherRequests, items = []) => stream.write('event: state\ndata: ' + JSON.stringify({
+    threadId: 't', connection: 'live', cdp: true, items, turns: [], approvals: [], otherRequests
   }) + '\n\n');
   const server = createServer(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://127.0.0.1');
@@ -1097,10 +1097,13 @@ test('Codex 请求单选自动进入下一题，保留多选和错误，完成�
     if (pathname.endsWith('/native-panels')) {
       let raw = '';
       for await (const chunk of req) raw += chunk;
-      const { control } = JSON.parse(raw);
+      const input = JSON.parse(raw);
+      const { control } = input;
       if (flow) {
         if (control) clicks.push(control);
-        return data({ panels: flow(control) });
+        const panels = flow(control, input);
+        if (panels instanceof Error) return data({ error: panels.message }, 409);
+        return data({ panels });
       }
       if (control === 'choice') selected = true;
       if (control === 'send') {
@@ -1189,6 +1192,175 @@ test('Codex 请求单选自动进入下一题，保留多选和错误，完成�
   update(0);
   await sheet.waitFor({ state: 'hidden' });
   assert.deepEqual(clicks, ['radio', 'next', 'finish', 'radio', 'proceed']);
+
+  update(1);
+  const prompt = { ...first, text: '请选择颜色', fields: [
+    { key: 'reply', title: '或自行撰写回复', multiline: true, limit: 6000 }
+  ], controls: [first.controls[0], { key: 'ignore', title: '忽略' }, { key: 'dictate', title: '听写' },
+    { key: 'send', title: '发送', disabled: true }] };
+  const ready = { ...prompt, key: 'selected', controls: [
+    { ...first.controls[0], checked: true }, { key: 'submit', title: '发送' }
+  ] };
+  // A submitted answer can appear in the stream before the native card goes away.
+  clicks.length = 0;
+  flow = control => {
+    if (control === 'radio') {
+      update(1, [{ id: 'new', kind: 'userMessage', text: '选蓝色',
+        questionReplies: [{ question: prompt.text, answer: '选蓝色' }] }]);
+    }
+    return [clicks.length ? ready : prompt];
+  };
+  await open();
+  await sheet.getByText('选蓝色').click();
+  await sheet.waitFor({ state: 'hidden' });
+  assert.deepEqual(clicks, ['radio']);
+
+  // The same historical reply must not count again. Handle a stale automatic Send.
+  clicks.length = 0;
+  flow = control => {
+    if (control === 'submit') return Error('请求或菜单已经变化，请刷新后继续。');
+    if (clicks.length === 2) return [];
+    return [clicks.length ? ready : prompt];
+  };
+  await open();
+  await sheet.getByText('选蓝色').click();
+  await sheet.waitFor({ state: 'hidden' });
+  assert.deepEqual(clicks, ['radio', 'submit']);
+
+  // Free text enables Send locally. Use the replacement control after fill,
+  // preserving the draft if the actual submission fails.
+  clicks.length = 0;
+  const actions = [];
+  const written = { ...ready, key: 'written', controls: [first.controls[0], ready.controls[1]] };
+  flow = (control, input) => {
+    if (control) actions.push(input);
+    if (clicks.length === 4) return [];
+    if (control === 'submit') return Error('提交失败，请重试。');
+    return [clicks.length ? written : prompt];
+  };
+  await open();
+  const reply = sheet.getByLabel('或自行撰写回复');
+  await reply.waitFor();
+  assert.equal(await sheet.getByRole('button', { name: /填入|忽略|听写/ }).count(), 0);
+  assert.equal(await send.isDisabled(), true);
+  await reply.fill('我选橙色');
+  await send.click();
+  await sheet.getByText('提交失败，请重试。').waitFor();
+  assert.equal(await reply.inputValue(), '我选橙色');
+  assert.deepEqual(actions, [
+    { operation: 'fill', panel: 'one', control: 'reply', value: '我选橙色' },
+    { operation: 'click', panel: 'written', control: 'submit', value: '我选橙色' }
+  ]);
+  await reply.fill('改选紫色');
+  await send.click();
+  await sheet.waitFor({ state: 'hidden' });
+  assert.deepEqual(clicks, ['reply', 'submit', 'reply', 'submit']);
+  assert.equal(actions.at(-1).value, '改选紫色');
+
+  // A different question that appeared during fill must not receive the old answer.
+  clicks.length = 0;
+  flow = () => [clicks.length ? { ...written, text: '请选择尺码' } : prompt];
+  await open();
+  await reply.fill('绿色');
+  await send.click();
+  await sheet.getByText('请选择尺码').waitFor();
+  assert.equal(await reply.inputValue(), '');
+  assert.deepEqual(clicks, ['reply']);
+});
+
+test('聚合额度环跟随会话切换，详情保留所有成员的额度与可用数', { skip: !chrome }, async t => {
+  const machine = { id: 'fixture', agents: [
+    { id: 'kimi-pool', client: 'kimi', label: 'Kimi Code · 聚合', capabilities: { quota: true } }
+  ] };
+  const quota = { available: 2, pool: [
+    { id: 'kimi', label: '默认', available: true, percent: 80 },
+    { id: 'kimi-2', label: '工作', available: true, percent: 24, windows: [
+      { id: '5h', label: '5小时额度', percent: 24 }, { id: 'weekly', label: '周额度', percent: 71 }
+    ] }
+  ] };
+  let publish;
+  const server = createServer(async (req, res) => {
+    const { pathname } = new URL(req.url, 'http://127.0.0.1');
+    const data = value => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+    if (pathname === '/api/machine') return data(machine);
+    if (pathname.endsWith('/threads')) return data({ threads: [{ id: 'test', title: '测试' }], workspaces: [], machine });
+    if (pathname.endsWith('/rate-limits')) return data(quota);
+    if (pathname === '/api/quotas') return data({ quotas: { 'kimi-pool': quota } });
+    if (pathname.endsWith('/stream')) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      publish = id => res.write('event: state\ndata: ' + JSON.stringify({
+        threadId: 'test', connection: 'live', items: [], turns: [], approvals: [], questions: [], pool: { id }
+      }) + '\n\n');
+      return publish('kimi-2');
+    }
+    if (pathname.startsWith('/api/')) return data({});
+    return serveFrontend(pathname, res);
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 710 } });
+  page.setDefaultTimeout(6000);
+  await page.addInitScript(() => localStorage.setItem('morai:client-list:v1:browser:fixture', '["kimi-pool"]'));
+  await page.goto(`http://127.0.0.1:${server.address().port}/?agent=kimi-pool&thread=test`);
+  await page.locator('#quota .usage-circle').filter({ hasText: '24%' }).waitFor();
+  assert.deepEqual(await page.locator('#quota .usage-circle').allTextContents(), ['24%', '71%']);
+  await page.click('#quota');
+  await page.locator('#sheet .quota-detail-group[data-active=true]').filter({ hasText: '工作' }).waitFor();
+  assert.equal(await page.locator('#sheet .quota-detail-group').count(), 2);
+  assert.match(await page.textContent('#sheet'), /2\/2 可用/);
+  await page.click('#sheet-close');
+  publish('kimi');
+  await page.locator('#quota .usage-circle').filter({ hasText: '80%' }).waitFor();
+  assert.match(await page.getAttribute('#quota', 'title'), /默认/);
+});
+
+test('Kimi 聚合的 YOLO 设置与工具审批卡片说明仍需确认的情况', { skip: !chrome }, async t => {
+  const machine = { id: 'fixture', agents: [
+    { id: 'kimi-pool', client: 'kimi', label: 'Kimi Code · 聚合', capabilities: {} }
+  ] };
+  let publish;
+  const writes = [];
+  const server = createServer((req, res) => {
+    const { pathname } = new URL(req.url, 'http://127.0.0.1');
+    const data = value => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+    if (pathname === '/api/machine') return data(machine);
+    if (pathname.endsWith('/threads')) return data({ threads: [{ id: 'test', title: '测试' }], workspaces: [], machine });
+    if (pathname.endsWith('/stream')) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      publish = currentPermission => res.write('event: state\ndata: ' + JSON.stringify({
+        threadId: 'test', connection: 'live', currentPermission, items: [], turns: [], questions: [],
+        approvals: [{ id: 'one', kind: 'permissions', reason: 'Bash', choices: ['accept', 'decline'] }]
+      }) + '\n\n');
+      return publish('yolo');
+    }
+    if (req.method === 'POST' && /\/(approval|settings)$/.test(pathname)) writes.push(pathname);
+    if (pathname.endsWith('/settings')) return data({ desktopPermissions: { current: 'auto', modes: ['auto', 'yolo'] } });
+    if (pathname.startsWith('/api/')) return data({});
+    return serveFrontend(pathname, res);
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 710 } });
+  page.setDefaultTimeout(5000);
+  await page.addInitScript(() => localStorage.setItem('morai:client-list:v1:browser:fixture', '["kimi-pool"]'));
+  await page.goto(`http://127.0.0.1:${server.address().port}/?agent=kimi-pool&thread=test`);
+  const note = page.locator('#approval').getByText(/YOLO.*未能自动处理/);
+  await note.waitFor();
+  await page.locator('#approval').getByRole('button', { name: '本轮允许' }).waitFor();
+  publish('auto');
+  await note.waitFor({ state: 'hidden' });
+  await page.locator('#approval-trigger').click();
+  const yolo = page.locator('.perm-choice-item[data-mode-id="yolo"]');
+  assert.match(await yolo.textContent(), /高风险命令.*敏感文件/);
+  let confirmation;
+  page.once('dialog', dialog => { confirmation = dialog.message(); void dialog.dismiss(); });
+  await yolo.click();
+  assert.match(confirmation, /自动同意.*删除文件.*问题仍由你回答/);
+  assert.deepEqual(writes, []);
 });
 
 test('Kimi quota offers login and refresh instead of hiding when authorization expires', { skip: !chrome }, async t => {

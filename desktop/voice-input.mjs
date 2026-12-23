@@ -64,9 +64,7 @@ export function createVoiceInput({ directory, publish, program = voice3Program()
     const current = session = { id };
     if (engine.status !== 'ready') control({ op: 'engine', event: 'warming', id });
     try {
-      // Hold is local to the Windows gesture. The paired phone and web choose
-      // their own end-of-speech behavior, including their own pause duration.
-      current.stream = engine.open({ ...config, hold: config.trigger === 'hold' }, message => {
+      current.stream = engine.open(config, message => {
         if (session !== current) return;
         const ok = control({ op: 'engine', ...message, id });
         if (!ok || message.event === 'error' || message.event === 'done') release();
@@ -146,7 +144,8 @@ export function createVoiceInput({ directory, publish, program = voice3Program()
         finish(reply.error);
       });
       if (!control({ op: 'configure', request: id, enabled: next.enabled, shortcut: next.shortcut,
-        trigger: next.trigger, mic: next.mic, silenceMs: next.silenceMs })) finish('failed');
+        // Older native overlays interpret a positive delay as automatic stop.
+        trigger: next.trigger, mic: next.mic, silenceMs: 0 })) finish('failed');
     });
   }
   function syncWorker() {

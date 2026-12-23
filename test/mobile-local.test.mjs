@@ -502,7 +502,7 @@ test('device speech stays off the desktop path, falls back on failure, and dicta
     await new Promise(resolve => setTimeout(resolve, 0));
     return [requests, input.value];
   });
-  assert.deepEqual(result, [['https://speech.test/v1/audio/speech', '/api/tts/speak'], '本地识别']);
+  assert.deepEqual(result, [['https://speech.test/v1/audio/speech', '/api/tts/speak'], '本地识别。']);
 });
 
 test('安卓冷启动保留首尾，积压提示不会丢掉整段听写或改变授权', { skip: !executablePath }, async t => {
@@ -691,9 +691,10 @@ test('手机未配对可直接离线听写，预览、追加、还原和取消�
         options.push(settings);
         emit({ type: 'ready', refine: true });
         emit({ type: 'partial', text: '周四' });
+        window.pauseSpeech = () => emit({ type: 'final', frame: 1, text: '周四下午三点开会', quiet: 800 });
         return new Promise(resolve => {
           onStop = cancel => {
-            emit({ type: 'final', frame: 1, text: cancel ? '取消后不应出现' : '周四下午三点开会', quiet: 800 });
+            emit({ type: 'final', frame: 2, text: cancel ? '取消后不应出现' : '记得带资料', quiet: 800 });
             resolve({});
           };
         });
@@ -711,10 +712,13 @@ test('手机未配对可直接离线听写，预览、追加、还原和取消�
   await page.locator('#offline-model').selectOption('xasr480:balanced');
   await page.click('#offline-record');
   await page.waitForFunction(() => document.getElementById('offline-text').value === '周四');
+  await page.evaluate(() => window.pauseSpeech());
+  await page.waitForTimeout(2500);
+  assert.equal(await page.getAttribute('#offline-record', 'aria-pressed'), 'true');
   await page.click('#offline-record');
   await page.locator('#offline-copy:enabled').waitFor();
   const output = await page.inputValue('#offline-text');
-  assert.match(output, /周四下午.*开会/);
+  assert.match(output, /周四下午.*开会[\s\S]*记得带资料/);
   await page.click('#offline-copy');
   assert.equal(await page.evaluate(() => window.copied), output);
   await page.click('#offline-clear');

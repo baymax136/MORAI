@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import test from 'node:test';
 import { createNotificationDispatcher, sendWebhookNotification } from '../lib/notifications.mjs';
 import { createDesktopTaskNotifications, petStatusStream } from '../lib/task-notifications.mjs';
+import { createConversationActivity } from '../lib/conversation-activity.mjs';
 import { createTaskAlertMonitor, requestTaskNotificationPermission } from '../public/notifications.js';
 
 const old = { id: 'old', status: 'completed', saved: true };
@@ -158,9 +159,11 @@ test('the desktop discovers a busy conversation and sends Webhooks with no conne
       emit({ ...started, title: '电脑任务', approvals: [{ id: 'a1', reason: '请确认第一项' }] });
     }
   };
+  const sources = () => [source];
   const desktop = createDesktopTaskNotifications({
     enabled: () => config.enabled,
-    sources: () => [source],
+    sources,
+    activity: createConversationActivity({ machine: {}, sources, reads: { decorate: (_, index) => index } }),
     notify: event => deliveries.push(dispatch(event))
   });
   t.after(() => desktop.close());

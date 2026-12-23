@@ -36,7 +36,9 @@ export function mergeSharedActivity(agents, peers) {
   const keep = new Set();
   for (const ids of new Set(peers.values())) {
     const winners = new Map();
-    for (const id of ids) {
+    // Native Codex pools share their thread ID. Break otherwise equal ties
+    // in favor of the pool so a tap returns to the routed conversation.
+    for (const id of [...ids].sort((a, b) => Number(b.endsWith('-pool')) - Number(a.endsWith('-pool')))) {
       const agent = byId.get(id);
       if (!agent) continue;
       for (const row of [...agent.threads, ...(agent.recent || [])]) {

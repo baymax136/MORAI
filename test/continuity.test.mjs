@@ -8,6 +8,8 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { createAccountPool } from '../lib/providers/account-pool.mjs';
 import { createContinuityProvider } from '../lib/providers/continuity.mjs';
 import { accountImports } from '../lib/workspace-imports.mjs';
+import { createConversationActivity } from '../lib/conversation-activity.mjs';
+import { createThreadReads } from '../lib/thread-reads.mjs';
 
 async function until(predicate) {
   for (let i = 0; i < 100; i++) {
@@ -64,6 +66,42 @@ async function setup(t, client) {
 }
 
 for (const client of ['kimi', 'antigravity']) {
+  test(client + ' 聚合按真实绑定合并成员动态，保留独立同名任务和待处理请求，重启后沿用聚合入口', async t => {
+    const { provider, pool, threadId, send } = await setup(t, client);
+    let now = 100;
+    const reads = createThreadReads(':memory:', () => now);
+    t.after(() => reads.close());
+    const nativeId = client + '-A';
+    const activity = { running: true };
+    const member = (id, shared) => ({ id, client, workspaceMode: shared ? 'shared' : 'isolated',
+      listThreads: () => ({ threads: [{ id: nativeId, title: '示例', ...activity }] }) });
+    let current = provider;
+    const scan = createConversationActivity({ machine: {}, reads, sources: () => [
+      member(client, true), member(nativeId, true), member(client + '-C', false), current
+    ] });
+    await send('测试');
+    const statuses = async () => (await scan()).agents.map(a => a.threads.map(r => [r.id, r.status]));
+    assert.deepEqual(await statuses(), [[], [], [[nativeId, 'running']], [[threadId, 'running']]]);
+    activity.pending = 'approval';
+    activity.requestKey = 'request';
+    assert.equal((await scan()).agents.at(-1).threads[0].requestKey, 'request');
+    await provider.close();
+    current = createContinuityProvider({ client, moraiData: provider.findThread(threadId).cwd,
+      pool, lookup: assert.fail });
+    t.after(() => current.close());
+    delete activity.pending;
+    assert.deepEqual(await statuses(), [[], [], [[nativeId, 'running']], [[threadId, 'running']]]);
+    activity.running = false;
+    activity.resultAt = ++now;
+    assert.deepEqual((await statuses()).at(-1), [[threadId, 'unread']]);
+    reads.mark(current.id, threadId, now);
+    const result = await scan();
+    assert.equal(result.agents.at(-1).recent[0].id, threadId);
+    assert.ok(!JSON.stringify(result).includes('nativeId'));
+    assert.equal(result.agents[0].threads.length, 0);
+    assert.equal(result.agents[1].threads.length, 0);
+  });
+
   test(client + ' 直接导入聚合只保存历史，首次发送由成员接手并可按额度切换', async t => {
     const { provider, calls, threadId, emit } = await setup(t, client);
     const cwd = provider.findThread(threadId).cwd;

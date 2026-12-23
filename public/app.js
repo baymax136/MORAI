@@ -25,7 +25,7 @@ import { defaultConversationId } from './conversation-selection.js';
 import { showRemoteControl } from './remote-control.js';
 import { createSendQueue, reconcileOptimisticRows } from './send-queue.js';
 import { dismissibleError, localizeError, localizeErrorMessage } from './error-text.js';
-import { createUsageCircle, exhaustedQuotaInfo, formatQuotaCountdown } from './usage-circles.js';
+import { createUsageCircle, displayQuota, exhaustedQuotaInfo, formatQuotaCountdown } from './usage-circles.js';
 import { createTaskAlertMonitor, notificationSound, saveNotificationSound, playNotificationTone, requestTaskNotificationPermission } from './notifications.js?v=activity-1';
 import * as workspaceDownloads from './workspace-download.js';
 import {
@@ -123,7 +123,7 @@ function permissionModeMeta(id, client = activeClientType()) {
     'full-access': { label: '完全自动', tone: 'danger', icon: 'shield-alert', description: '所有操作和判断自动完成；只有计划模式下的计划仍会等你审阅' },
     never: { label: '完全自动', tone: 'danger', icon: 'shield-alert', description: '所有操作和判断自动完成；只有计划模式下的计划仍会等你审阅' },
     ':danger-full-access': { label: '完全自动', tone: 'danger', icon: 'shield-alert', description: '所有操作和判断自动完成；只有计划模式下的计划仍会等你审阅' },
-    yolo: { label: '完全自动 (YOLO)', tone: 'danger', icon: 'shield-alert', description: '所有操作和判断自动完成，不再弹出审批确认' },
+    yolo: { label: '完全自动 (YOLO)', tone: 'danger', icon: 'shield-alert', description: 'MORAI 会逐次自动同意 Kimi 的工具审批，包括执行高风险命令、删除文件和访问敏感文件。问题仍由你回答。' },
     turbo: { label: '完全自动 (Turbo)', tone: 'danger', icon: 'shield-alert', description: '自动放行文件修改与终端操作，减少人工确认中断' }
   };
   return map[key] || {
@@ -2687,18 +2687,36 @@ const questionNext = /^(?:下一题|下一问|下一个问题|下一步|继续|n
 const questionSubmit = /^(?:发送(?:答案)?|提交(?:答案|回答)?|(?:send|submit)(?: answers?)?)$/i;
 const questionAction = label => questionNext.test(label) || questionSubmit.test(label);
 
+function currentQuestion(rows, panel) {
+  const choices = row => row.controls.filter(item => item.number).map(item => [item.number, item.title, item.description]);
+  const matches = rows.filter(row => row.question && row.multiple === panel.multiple && row.heading === panel.heading &&
+    row.text === panel.text && JSON.stringify(choices(row)) === JSON.stringify(choices(panel)) &&
+    (row.key === panel.key || panel.text || panel.heading !== '问题' ||
+      row.controls.some(item => panel.controls.some(previous => item.key === previous.key))));
+  if (matches.length === 1) return matches[0];
+}
+
 function confirmedQuestionAction(rows, { panel, control }) {
   // Only advance the exact answer just chosen. Codex can already have moved to another question.
-  const choices = row => row.controls.filter(item => item.number).map(item => [item.number, item.title, item.description]);
-  const matches = rows.filter(row => row.question && row.multiple === false && row.heading === panel.heading &&
-    row.text === panel.text && (row.key === panel.key || row.controls.some(item => item.key === control.key) ||
-      (panel.text || panel.heading !== '问题') && JSON.stringify(choices(row)) === JSON.stringify(choices(panel))));
-  if (matches.length !== 1) return;
-  const [row] = matches;
+  const row = currentQuestion(rows, panel);
+  if (!row) return;
   const selected = row.controls.filter(item => item.number && item.checked);
   if (selected.length !== 1 || selected[0].number !== control.number || selected[0].title !== control.title) return;
   const actions = row.controls.filter(item => !item.number && !item.disabled && questionAction(item.title));
   if (actions.length === 1) return { panel: row, control: actions[0] };
+}
+
+// A desktop can append the submitted answer before dismissing its native card.
+// Ignore older answers to a repeated question, including identical replies.
+function watchQuestionReply(panel, answer) {
+  if (!panel?.question || !answer) return () => false;
+  const clean = value => value?.trim().replace(/\s+/g, ' ');
+  const question = clean(panel.text || panel.heading);
+  const expected = clean(answer);
+  const matches = item => item.questionReplies?.some(reply =>
+    clean(reply.question) === question && clean(reply.answer) === expected);
+  const previous = new Set(state?.items?.filter(matches).map(item => item.id));
+  return () => state?.items?.some(item => !previous.has(item.id) && matches(item));
 }
 
 let closeSubmittedRequest;
@@ -2729,47 +2747,74 @@ async function nativeRequestSheet(thread, { title = `处理 ${agentLabel()} 请�
   const current = () => sheet.open && body.isConnected && conversationMode === 'codex' && selected === thread && agentBase() === base;
   body.addEventListener('input', () => { closeSubmittedRequest = undefined; });
   let reading;
-  function click(panel, control) {
-    // Older desktops don't distinguish radio buttons from checkboxes. Keep manual confirmation there.
-    const selection = panel.question && panel.multiple === false && control.number ? { panel, control } : undefined;
-    const advancing = panel.question && (selection
-      ? panel.controls.some(item => !item.number && questionNext.test(item.title))
-      : !control.number && questionNext.test(control.title));
-    return load({ operation: 'click', panel: panel.key, control: control.key }, selection, advancing);
+  function click(panel, control, reply) {
+    return load({ operation: 'click', panel: panel.key, control: control.key }, { panel, control, reply });
   }
-  async function followClick(rows, selection, advancing) {
+  async function submitReply({ panel, control, reply }, resolved) {
+    // Filling a controlled input can replace the panel and its buttons.
+    // Send only through the current action for this exact question.
+    let { panels: rows } = await api(url, {
+      operation: 'fill', panel: panel.key, control: panel.fields[0].key, value: reply
+    });
+    for (const delay of [0, 150, 350, 600]) {
+      if (delay) {
+        await new Promise(resolve => setTimeout(resolve, delay));
+        if (!current() || resolved()) return rows;
+        ({ panels: rows } = await api(url, {}));
+      }
+      if (!current() || resolved()) return rows;
+      if (!rows.length) continue;
+      const row = currentQuestion(rows, panel);
+      if (!row) return rows;
+      const actions = row.controls.filter(item => !item.number && !item.disabled && item.title === control.title);
+      if (actions.length === 1 && row.fields.length === 1 && row.fields[0].title === panel.fields[0].title) {
+        const result = await api(url, { operation: 'click', panel: row.key, control: actions[0].key, value: reply });
+        return result.panels;
+      }
+    }
+    if (!rows.length) return rows;
+    throw Error('暂时无法提交，请确认答案后重试。');
+  }
+  async function followClick(rows, { panel, selection, advancing, answered, draft }) {
     const close = () => { if (current()) sheet.close(); };
     // A zero count between questions can arrive before the next panel or linger in the stream.
     const settlingUntil = advancing ? Date.now() + 1000 : 0;
-    const onEmpty = () => { if (Date.now() >= settlingUntil) close(); };
-    closeSubmittedRequest = onEmpty;
-    const watching = () => current() && closeSubmittedRequest === onEmpty;
+    const onState = () => {
+      if (Date.now() >= settlingUntil && (state.otherRequests === 0 || answered())) close();
+    };
+    closeSubmittedRequest = onState;
+    const watching = () => current() && closeSubmittedRequest === onState;
     // Desktop controls may be remounted or dismissed after the click response.
     // Re-read without replaying clicks or blocking the user from editing the next question.
-    for (const delay of [0, 180, 400, 800, 1500, 2500]) {
-      if (delay) {
-        await new Promise(resolve => setTimeout(resolve, delay));
-        if (!watching()) return;
-        let latest;
-        try {
-          reading = api(url, {});
-          latest = (await reading).panels;
-        } catch { continue; }
-        finally { reading = undefined; }
-        if (!watching()) return;
-        if (!latest.length) {
-          if (Date.now() < settlingUntil) continue;
-          return close();
-        }
-        if (JSON.stringify(latest) === JSON.stringify(rows)) continue;
-        rows = latest;
-        render(rows);
+    for (const delay of [180, 400, 800, 1500, 2500]) {
+      await new Promise(resolve => setTimeout(resolve, delay));
+      if (!watching()) return;
+      let latest;
+      try {
+        reading = api(url, {});
+        latest = (await reading).panels;
+      } catch { continue; }
+      finally { reading = undefined; }
+      if (!watching()) return;
+      if (!latest.length) {
+        if (Date.now() < settlingUntil) continue;
+        return close();
       }
+      if (JSON.stringify(latest) !== JSON.stringify(rows)) {
+        rows = latest;
+        render(rows, undefined, draft);
+        if (panel.question && !currentQuestion(rows, panel)) {
+          closeSubmittedRequest = undefined;
+          return;
+        }
+      }
+      // Some versions submit immediately on a radio click. Only send if a
+      // fresh snapshot still asks us to confirm that same selection.
       const action = selection && confirmedQuestionAction(rows, selection);
       if (action) return click(action.panel, action.control);
     }
   }
-  async function load(operation = {}, selection, advancing = false) {
+  async function load(operation = {}, { panel, control, reply } = {}) {
     if (busy || !current()) return;
     closeSubmittedRequest = undefined;
     busy = true;
@@ -2779,15 +2824,26 @@ async function nativeRequestSheet(thread, { title = `处理 ${agentLabel()} 请�
     status.hidden = false;
     status.textContent = '正在与 Codex 同步…';
     const requestClick = !token && operation.operation === 'click';
+    // Older desktops don't distinguish radio buttons from checkboxes.
+    const selection = panel?.question && panel.multiple === false && control.number ? { panel, control } : undefined;
+    const advancing = panel?.question && (selection
+      ? panel.controls.some(item => !item.number && questionNext.test(item.title))
+      : !control.number && questionNext.test(control.title));
+    const answer = reply || (selection ? control.title : panel?.question && questionSubmit.test(control.title) &&
+      panel.controls.find(item => item.number && item.checked)?.title);
+    const answered = watchQuestionReply(panel, answer);
+    const draft = reply ? { panel, control, reply } : undefined;
     const hadRequests = state?.otherRequests > 0;
+    const resolved = () => requestClick && !advancing && state?.connection === 'live' &&
+      (answered() || hadRequests && state.otherRequests === 0);
+    const changedQuestion = rows => panel?.question && rows?.length && !currentQuestion(rows, panel);
     let rows;
     try {
       if (reading) await reading.catch(() => {});
       if (!current()) return;
-      ({ panels: rows } = await api(url, { token, ...operation }));
+      rows = draft ? await submitReply(draft, resolved) : (await api(url, { token, ...operation })).panels;
       if (!current()) return;
-      if (requestClick && !advancing && hadRequests && state?.connection === 'live' && state.otherRequests === 0 &&
-          !rows.some(row => row.question && row.key !== operation.panel)) {
+      if (resolved() && !changedQuestion(rows)) {
         sheet.close();
         return;
       }
@@ -2806,9 +2862,22 @@ async function nativeRequestSheet(thread, { title = `处理 ${agentLabel()} 请�
         sheet.close();
         return;
       }
-      render(rows, operation);
+      render(rows, operation, draft);
     } catch (error) {
-      if (current()) status.textContent = error.message;
+      if (!current()) return;
+      if (requestClick) {
+        // A click can race the desktop closing or replacing its card. Read
+        // back the result even on a stale-control error. Never retry a click.
+        if (resolved()) return sheet.close();
+        const latest = await api(url, {}).catch(() => null);
+        if (!current()) return;
+        if (resolved() || !advancing && latest?.panels?.length === 0) return sheet.close();
+        if (latest?.panels?.length) render(latest.panels, undefined, draft);
+        if (changedQuestion(latest?.panels)) return;
+        void followClick(latest?.panels, { panel, advancing, answered, draft });
+      }
+      status.hidden = false;
+      status.textContent = error.message;
       return;
     } finally {
       busy = false;
@@ -2816,13 +2885,14 @@ async function nativeRequestSheet(thread, { title = `处理 ${agentLabel()} 请�
       for (const control of inputs) control.disabled = false;
       if (cancelled) cancelCommand();
     }
-    if (requestClick) void followClick(rows, selection, advancing);
+    if (requestClick && !changedQuestion(rows)) void followClick(rows, { panel, selection, advancing, answered, draft });
   }
-  function render(rows, operation) {
+  function render(rows, operation, draft) {
     status.textContent = rows.length ? '' : token ? '当前命令没有后续操作。' : '当前没有可继续处理的请求。';
     status.hidden = !status.textContent;
     body.replaceChildren();
     sheet.scrollTop = 0;
+    const draftPanel = draft && currentQuestion(rows, draft.panel);
     for (const panel of rows) {
       const card = element('section', '', 'native-request-card');
       if (panel.heading !== title) card.append(element('h3', panel.heading));
@@ -2834,8 +2904,13 @@ async function nativeRequestSheet(thread, { title = `处理 ${agentLabel()} 请�
       if (text) card.append(element('p', text, 'native-request-text'));
       const options = element('div', '', 'native-request-options');
       const actions = element('div', '', 'approval-actions native-request-actions');
+      const submitters = controls.filter(item => !item.option && questionAction(item.title));
+      const submit = !token && panel.question && panel.fields.length === 1 && !panel.fields[0].options &&
+        !panel.fields[0].secret && submitters.length === 1 ? submitters[0] : undefined;
+      let replyInput, sendButton;
       for (const control of controls) {
         const label = control.option?.title ?? control.title;
+        if (panel.question && !control.option && /^(?:忽略|听写|dismiss|dictate|dictation)$/i.test(label)) continue;
         const primary = panel.question && questionAction(label);
         const button = control.option ? element('button', '', 'request-option native-request-option') :
           element('button', label, 'action-button' + (primary ? ' primary' : ''));
@@ -2847,11 +2922,12 @@ async function nativeRequestSheet(thread, { title = `处理 ${agentLabel()} 请�
         }
         button.type = 'button';
         button.disabled = control.disabled === true;
+        if (control === submit) sendButton = button;
         if (control.checked !== undefined) button.setAttribute('aria-pressed', String(control.checked));
         button.addEventListener('click', () => {
           if (!token && /^(?:allow|approve|always allow|accept|implement|允许|批准|始终允许|实施|执行)/i.test(label) &&
               !window.confirm('确认「' + label + '」？')) return;
-          void click(panel, control);
+          void click(panel, control, control === submit ? replyInput.value.trim() : undefined);
         });
         (control.option ? options : actions).append(button);
       }
@@ -2874,6 +2950,25 @@ async function nativeRequestSheet(thread, { title = `处理 ${agentLabel()} 请�
           input.autocomplete = 'off';
         }
         label.append(input);
+        if (submit) {
+          replyInput = input;
+          if (draftPanel === panel) input.value = draft.reply;
+          const checked = panel.multiple === false ? options.querySelectorAll('[aria-pressed="true"]') : [];
+          const update = () => {
+            const hasText = Boolean(input.value.trim());
+            sendButton.disabled = !hasText && (submit.disabled === true || draftPanel === panel);
+            for (const option of checked) option.setAttribute('aria-pressed', String(!hasText));
+          };
+          input.addEventListener('input', update);
+          update();
+          form.append(label);
+          form.addEventListener('submit', event => {
+            event.preventDefault();
+            sendButton.click();
+          });
+          card.append(form);
+          continue;
+        }
         const apply = element('button', panel.question ? '填入' : '应用', 'action-button');
         apply.type = 'submit';
         form.append(label, apply);
@@ -4464,10 +4559,13 @@ function renderSettingsMenu() {
         : (entry.label || entry.id);
       const subParts = [entry.mode || (entry.capabilities?.cdp ? '桌面 CDP' : '已就绪')];
       if (!entry.isDefaultAccount && entry.workspaceMode === 'shared') subParts.push('共用工作区');
+      const info = agentQuotas.get(entry.id);
+      const display = displayQuota(info, isCurrent ? state?.pool?.id : undefined);
+      if (display !== info) subParts.push(quotaNotice(info));
       copy.append(element('strong', displayName));
       copy.append(element('small', subParts.join(' · ')));
       btn.append(copy);
-      const miniQuota = buildMiniQuotaRings(agentQuotas.get(entry.id));
+      const miniQuota = buildMiniQuotaRings(display);
       if (miniQuota) btn.append(miniQuota);
       if (isCurrent) btn.append(icon('check'));
       btn.addEventListener('click', () => {
@@ -5328,7 +5426,8 @@ function formatQuotaReset(entry) {
   return '';
 }
 
-function renderQuotaIndicator(result) {
+function renderQuotaIndicator(data) {
+  const result = displayQuota(data, state?.pool?.id);
   const quota = byId('quota');
   const visible = preferenceFlag('show-quota') && byId('pairing').hidden;
   if (!visible || !result) {
@@ -5343,13 +5442,13 @@ function renderQuotaIndicator(result) {
     quota.replaceChildren(element('span', notice, 'settings-client-countdown'));
     return;
   }
+  const prefix = result.group ? `${agentLabel()} · ${result.group}` : agentLabel();
   const windows = Array.isArray(result.windows) ? result.windows.filter(win => Number.isFinite(win?.percent)) : [];
   if (windows.length) {
     const parts = windows.map(win => {
       const reset = formatQuotaReset(win);
       return `${win.label || win.shortLabel} ${win.percent}%${reset ? `（${reset}）` : ''}`;
     });
-    const prefix = result.group ? `${agentLabel()} · ${result.group}` : agentLabel();
     const summary = `${prefix}：${parts.join(' / ')}${result.stale ? '（缓存）' : ''}`;
     quota.hidden = false;
     quota.title = summary;
@@ -5371,11 +5470,12 @@ function renderQuotaIndicator(result) {
     return;
   }
   const reset = formatQuotaReset(result);
-  const title = `${agentLabel()} 剩余额度 ${result.percent}%${reset ? '，' + reset : ''}`;
+  const title = `${prefix} 剩余额度 ${result.percent}%${reset ? '，' + reset : ''}${result.stale ? '（缓存）' : ''}`;
   quota.hidden = false;
   quota.title = title;
   quota.setAttribute('aria-label', title);
   quota.replaceChildren(createUsageCircle(result.percent, title, { remaining: true }));
+  if (result.stale) quota.append(element('span', '缓存', 'quota-tag'));
 }
 
 function openQuotaSheet() {
@@ -5390,6 +5490,7 @@ function openQuotaSheet() {
     body.replaceChildren();
     status.textContent = '';
     if (Array.isArray(data?.pool)) {
+      status.textContent = quotaNotice(data);
       for (const member of data.pool) {
         const card = element('section', '', 'quota-detail-group');
         const head = element('div', '', 'quota-detail-head');
@@ -5401,7 +5502,13 @@ function openQuotaSheet() {
         const message = member.blockedUntil > Date.now() ? '额度用完，' + new Date(member.blockedUntil).toLocaleString() + ' 后重试'
           : !member.available ? '请重新登录' : Number.isFinite(member.percent) ? '剩余 ' + member.percent + '% ' + formatQuotaReset(member)
           : '尚未获取额度';
-        card.append(head, element('small', message, 'subtext'));
+        card.append(head);
+        if (member.available && member.windows?.length) {
+          if (member.stale) head.append(element('small', '缓存', 'subtext'));
+          appendWindows(card, member.windows);
+        } else {
+          card.append(element('small', message + (member.available && member.stale ? '（缓存）' : ''), 'subtext'));
+        }
         body.append(card);
       }
       body.append(sheetAction('shield', '管理聚合账号', () => {
@@ -5441,7 +5548,11 @@ function openQuotaSheet() {
       head.append(element('strong', group.name));
       if (isCurrent) head.append(element('span', '当前模型', 'quota-detail-badge'));
       card.append(head);
-      for (const win of group.windows ?? []) {
+      appendWindows(card, group.windows ?? []);
+      body.append(card);
+    }
+    function appendWindows(card, windows) {
+      for (const win of windows) {
         if (!Number.isFinite(win?.percent)) continue;
         const row = element('div', '', 'quota-detail-row');
         const label = win.label || (win.id === '5h' ? '5小时额度' : win.id === 'weekly' ? '周额度' : '剩余额度');
@@ -5453,7 +5564,6 @@ function openQuotaSheet() {
         row.append(createUsageCircle(win.percent, `${label} ${win.percent}%`, { remaining: true }), copy, pct);
         card.append(row);
       }
-      body.append(card);
     }
     if (Number.isFinite(data?.updatedAt)) {
       status.textContent = (data.stale ? '刷新失败，上次更新于 ' : '更新于 ') + new Date(data.updatedAt).toLocaleTimeString('zh-CN');
@@ -5970,11 +6080,16 @@ function buildPermissionChoiceList({ modes, activeMode, defaultMode, disabled, o
   return { list, sync };
 }
 
+function confirmAutomaticMode(mode, client) {
+  const meta = permissionModeMeta(mode, client);
+  return window.confirm(`允许 ${agentLabel()} 使用「${meta.label}」权限？${mode === 'yolo' ? meta.description : '这会解除审批限制。'}`);
+}
+
 async function applyPermissionMode(target, permissionMode, activeMode, { saveDefault = false } = {}) {
   const client = activeClientType();
   if (permissionMode && permissionMode !== activeMode) {
     const confirmFullAccess = isFullAutoMode(permissionMode);
-    if (confirmFullAccess && !window.confirm(`允许 ${agentLabel()} 使用「${permissionModeMeta(permissionMode, client).label}」权限？这会解除审批限制。`)) {
+    if (confirmFullAccess && !confirmAutomaticMode(permissionMode, client)) {
       return false;
     }
     await api(agentBase() + '/threads/' + target + '/settings', { permissionMode, confirmFullAccess });
@@ -6114,7 +6229,7 @@ async function openApprovalSheet(preloaded) {
         const permissionMode = chosenMode;
         if (!permissionMode || permissionMode === activeMode) return {};
         const confirmFullAccess = isFullAutoMode(permissionMode);
-        if (confirmFullAccess && !window.confirm(`允许 ${agentLabel()} 使用「${permissionModeMeta(permissionMode, client).label}」权限？这会解除审批限制。`)) return;
+        if (confirmFullAccess && !confirmAutomaticMode(permissionMode, client)) return;
         return { permissionMode, confirmFullAccess };
       }, () => {
         if (!saveAsDefault.checked || !chosenMode) return null;
@@ -6164,7 +6279,8 @@ byId('approval-trigger').addEventListener('click', event => {
 });
 
 function renderApprovals(requests, otherRequests, result) {
-  const signature = JSON.stringify([requests, otherRequests, result, [...approvalsInFlight]]);
+  const kimiYolo = activeClientType() === 'kimi' && state?.currentPermission === 'yolo';
+  const signature = JSON.stringify([requests, otherRequests, result, kimiYolo, [...approvalsInFlight]]);
   if (signature === approvalSignature) return;
   approvalSignature = signature;
   approval.replaceChildren();
@@ -6176,6 +6292,7 @@ function renderApprovals(requests, otherRequests, result) {
     const titleText = { file: '等待批准文件改动', command: '等待批准命令', desktop: '等待桌面审批', permissions: '等待授权工具权限' };
     title.append(icon('shield'), element('span', titleText[request.kind] ?? '等待审批'));
     card.append(title);
+    if (kimiYolo) card.append(element('p', '已开启 YOLO。MORAI 未能自动处理这次工具审批，请手动确认。', 'subtext'));
     if (request.command) card.append(element('pre', request.command));
     if (request.reason) card.append(element('p', request.reason));
     if (request.permissions) card.append(element('pre', JSON.stringify(request.permissions, null, 2)));
@@ -6336,7 +6453,9 @@ function render(next, { keepPosition = false } = {}) {
   const newlyWritable = next.connection === 'live' && next.canSend !== false &&
     (state?.connection !== 'live' || state?.canSend === false);
   const poolChanged = next.pool?.notice && next.pool.notice !== state?.pool?.notice;
+  const memberChanged = next.pool?.id !== state?.pool?.id;
   state = next;
+  if (memberChanged && lastQuotaResult?.agent === activeAgent) renderQuotaIndicator(lastQuotaResult.data);
   if (poolChanged && !next.pool.switching) {
     showFeedback(next.pool.notice, false);
     void refreshQuota();
@@ -6406,7 +6525,7 @@ function render(next, { keepPosition = false } = {}) {
   updateActivation();
   if (readable) drawHistory(next, { allowAutoSpeak: true });
   updateSession();
-  if (live && next.otherRequests === 0) closeSubmittedRequest?.();
+  if (live) closeSubmittedRequest?.();
   renderApprovals(live ? next.approvals ?? [] : [], live ? next.otherRequests : 0, live ? next.approvalResult : undefined);
   renderQuestions(selected, live ? next.questions ?? [] : []);
   renderTaskPanels(selected, next);

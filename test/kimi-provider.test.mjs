@@ -105,7 +105,7 @@ function makeTempKimiHome() {
   return { root, workDir, sessionId, sessionDir };
 }
 
-function createFakeAcpSpawn({ promptError } = {}) {
+function createFakeAcpSpawn({ promptError, permissionOptions } = {}) {
   const received = [];
   const spawnProcess = () => {
     const proc = new EventEmitter();
@@ -191,6 +191,7 @@ function createFakeAcpSpawn({ promptError } = {}) {
             params: { sessionId: sid, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '正在处理请求…' } } }
           });
           // Simulate agent requesting tool approval before finishing prompt.
+          proc.pendingPromptId = msg.id;
           writeOut({
             jsonrpc: '2.0',
             id: 9001,
@@ -198,14 +199,13 @@ function createFakeAcpSpawn({ promptError } = {}) {
             params: {
               sessionId: sid,
               toolCall: { toolCallId: 'tc-perm', title: 'Run git status', kind: 'execute', rawInput: { command: 'git status' } },
-              options: [
+              options: permissionOptions ?? [
                 { optionId: 'opt-allow', name: 'Allow once', kind: 'allow_once' },
                 { optionId: 'opt-session', name: 'Allow session', kind: 'allow_always' },
                 { optionId: 'opt-reject', name: 'Reject', kind: 'reject_once' }
               ]
             }
           });
-          proc.pendingPromptId = msg.id;
         } else if (msg.id === 9001 && msg.result) {
           if (proc.pendingPromptId !== undefined) {
             const promptId = proc.pendingPromptId;
@@ -513,6 +513,161 @@ test('Kimi prioritizes exactly the selected message when ACP does not offer stee
     await provider.close();
     rmSync(fixture.root, { recursive: true, force: true });
   }
+});
+
+test('Kimi ACP 仅在 YOLO 自动选择明确的单次允许，退出后恢复手动', { timeout: 5000 }, async t => {
+  const { root: home, sessionId, workDir } = makeTempKimiHome();
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  for (const permissionOptions of [undefined, [{ optionId: 'all', kind: 'allow_always' }], [{ optionId: 'other', kind: 'unknown' }]]) {
+    const fake = createFakeAcpSpawn({ permissionOptions });
+    const acp = createKimiAcpClient({ home, cliSpec: { command: 'fixture', argsPrefix: [] }, spawnProcess: fake.spawnProcess });
+    try {
+      await acp.setMode(sessionId, workDir, 'yolo');
+      const start = () => acp.sendPrompt(sessionId, workDir, [{ type: 'text', text: 'test' }]);
+      const pending = start();
+      if (!permissionOptions) {
+        await pending;
+        assert.deepEqual(fake.received.filter(row => row.id === 9001).map(row => row.result.outcome.optionId), ['opt-allow']);
+        assert.equal(acp.getSessionState(sessionId).approvals.length, 0);
+        await acp.setMode(sessionId, workDir, 'auto');
+      }
+      const manual = permissionOptions ? pending : start();
+      await new Promise(resolve => setTimeout(resolve, 30));
+      const [request] = acp.getSessionState(sessionId).approvals;
+      assert.ok(request);
+      await acp.respondApproval(sessionId, { id: request.id, decision: 'decline' });
+      await manual;
+      assert.ok(!fake.received.some(row => ['other', 'all'].includes(row.result?.outcome?.optionId)));
+    } finally { await acp.close(); }
+  }
+});
+
+function approvalSession(t) {
+  const { root: home, sessionId } = makeTempKimiHome();
+  const posts = [];
+  const tool = id => ({ kind: 'approval', interaction_id: id, session_id: sessionId,
+    request: { tool_name: 'Bash', action: 'fixture' } });
+  const fixture = { mode: 'yolo', items: [tool('first')], tool, posts, sessionId, states: [] };
+  const prompts = { active: { prompt_id: 'p', status: 'running', metadata: { morai: {} } }, queued: [] };
+  const server = {
+    readPermission: async () => fixture.mode,
+    async request(path, body) {
+      if (path.endsWith('/interactions')) return { items: fixture.items };
+      if (path.endsWith('/profile')) {
+        fixture.mode = body.agent_config.permission_mode;
+        return { agent: body.agent_config };
+      }
+      if (path.endsWith('/prompts')) {
+        prompts.active = { ...body, status: 'running' };
+        return {};
+      }
+      posts.push([path.split('/').at(-1), body]);
+      if (fixture.reject) throw Error('fixture failed');
+    }
+  };
+  const runtime = { server, prompts, session: { id: sessionId, pending_interaction: 'approval', activity: 'turn' } };
+  const provider = createKimiProvider({ home, acpClient: { close() {} }, kapClient: {
+    available: () => true, close() {}, findSession: async () => runtime,
+    servers: async options => {
+      assert.equal(options?.start, undefined);
+      return [{ request: async path => {
+        assert.equal(path, '/api/v1/sessions?activity=turn');
+        return { items: [runtime.session] };
+      } }];
+    }
+  } });
+  const response = new EventEmitter();
+  response.writeHead = () => {};
+  response.write = data => {
+    if (data.startsWith('event: state')) fixture.states.push(JSON.parse(data.split('data: ')[1]));
+  };
+  t.after(async () => { response.emit('close'); await provider.close(); rmSync(home, { recursive: true, force: true }); });
+  return Object.assign(fixture, { provider, server, prompts, open: () => provider.stream(sessionId, response),
+    leave: () => response.emit('close'), refresh: () => provider.activate(sessionId) });
+}
+
+async function waitForKimi(check) {
+  for (let i = 0; i < 150; i++) {
+    if (check()) return;
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.ok(check(), '未收到预期的 Kimi 状态');
+}
+
+test('KAP 接回 MORAI 会话后只逐次批准工具，保留问题、去重并在断开后继续', async t => {
+  const fixture = approvalSession(t);
+  const { open, leave, posts, items, states, refresh, tool } = fixture;
+  items.push({ kind: 'question', interaction_id: 'q', request: { questions: [{ id: 'q1', question: '你的选择？' }] } });
+  open();
+  await waitForKimi(() => states.at(-1)?.questions.length);
+  assert.equal(states.at(-1).approvals.length, 0);
+  assert.deepEqual(posts, [['first', { kind: 'approval', decision: 'approved' }]]);
+  await refresh();
+  leave();
+  items.push(tool('second'));
+  await waitForKimi(() => posts.length >= 2);
+  assert.deepEqual(posts.map(([id]) => id), ['first', 'second']);
+});
+
+test('KAP 自动审批失败保留手动入口，不重试同一个交互', async t => {
+  const fixture = approvalSession(t);
+  fixture.reject = true;
+  fixture.open();
+  await waitForKimi(() => fixture.states.at(-1)?.approvals.length);
+  assert.equal(fixture.posts.length, 1);
+  fixture.reject = false;
+  fixture.items.push(fixture.tool('new'));
+  await fixture.refresh();
+  await waitForKimi(() => fixture.posts.length > 1);
+  assert.deepEqual(fixture.posts.map(([id]) => id), ['first', 'new']);
+  await fixture.provider.approve(fixture.sessionId, { id: 'first', decision: 'decline' });
+  assert.equal(fixture.posts.at(-1)[1].decision, 'rejected');
+});
+
+test('KAP 未确认 YOLO、规划模式和外部任务均不代批，手动切换后才处理', async t => {
+  for (const mode of ['manual', 'plan', 'auto', undefined, 'external']) {
+    const f = approvalSession(t);
+    if (mode === 'external') delete f.prompts.active.metadata;
+    else f.mode = mode;
+    f.open();
+    await waitForKimi(() => f.states.at(-1)?.approvals.length);
+    assert.equal(f.posts.length, 0);
+    await f.provider.setSettings(f.sessionId, { permissionMode: 'yolo', confirmFullAccess: true });
+    await waitForKimi(() => f.posts.length === 1);
+    f.leave();
+    f.prompts.active = null;
+  }
+});
+
+test('KAP 切回手动使正在核对的旧 YOLO 结果失效', async t => {
+  const f = approvalSession(t);
+  const started = Promise.withResolvers(), finish = Promise.withResolvers();
+  f.server.readPermission = async () => { started.resolve(); return finish.promise; };
+  f.open();
+  await started.promise;
+  await f.provider.setSettings(f.sessionId, { permissionMode: 'default' });
+  finish.resolve('yolo');
+  await waitForKimi(() => f.states.at(-1)?.approvals.length);
+  assert.equal(f.posts.length, 0);
+});
+
+test('KAP 从 MORAI 发送后未打开界面也会响应 YOLO 工具审批', async t => {
+  const f = approvalSession(t);
+  f.prompts.active = null;
+  await f.provider.send(f.sessionId, { text: 'test', requestId: 'sent' });
+  await waitForKimi(() => f.posts.length === 1);
+  assert.deepEqual(f.posts, [['first', { kind: 'approval', decision: 'approved' }]]);
+});
+
+test('KAP 重启后在无客户端时恢复 MORAI 任务的审批，跳过外部任务', async t => {
+  const local = approvalSession(t);
+  const external = approvalSession(t);
+  delete external.prompts.active.metadata;
+  await external.provider.resumeKapTasks();
+  await local.provider.resumeKapTasks();
+  await waitForKimi(() => local.posts.length === 1);
+  assert.deepEqual(external.posts, []);
+  assert.deepEqual(local.posts, [['first', { kind: 'approval', decision: 'approved' }]]);
 });
 
 test('Kimi KAP 只取消仍在排队的指定手机消息', async t => {

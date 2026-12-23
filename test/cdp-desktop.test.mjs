@@ -1865,7 +1865,11 @@ test('CDP reads a numbered request without duplicating the options and footer in
   await page.reload();
   panel = await read();
   [panel] = await act(panel, panel.fields[0], { operation: 'fill', value: '手动填写' });
-  assert.deepEqual(await act(panel, panel.controls.find(c => c.title === '发送')), []);
+  const submit = panel.controls.find(c => c.title === '发送');
+  await page.fill('#request textarea', '桌面已修改');
+  await assert.rejects(act(panel, submit, { value: '手动填写' }), /请求或菜单已经变化/);
+  await page.fill('#request textarea', '手动填写');
+  assert.deepEqual(await act(panel, submit, { value: '手动填写' }), []);
   assert.equal(await page.evaluate(() => window.answer), '手动填写');
 
   await page.reload();

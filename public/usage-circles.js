@@ -1,3 +1,15 @@
+// A pool routes each conversation to one account. Percentages from different
+// subscriptions cannot be added or averaged into a meaningful quota.
+export function displayQuota(result, accountId) {
+  if (!Array.isArray(result?.pool)) return result;
+  const member = accountId ? result.pool.find(row => row.id === accountId) : result.pool.find(row => row.available);
+  if (member?.blockedUntil > Date.now()) {
+    return { group: member.label, percent: 0, resetsAt: member.blockedUntil / 1000 };
+  }
+  if (!member?.available || !Number.isFinite(member.percent)) return result;
+  return { ...member, group: member.label };
+}
+
 export function usageTone(percent, remaining = false) {
   const health = remaining ? percent : 100 - percent;
   return health >= 50 ? 'green' : health >= 20 ? 'yellow' : 'red';

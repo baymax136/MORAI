@@ -14,6 +14,42 @@ import { normalizeSpokenNumbers, revisionGuard } from './speech-text.js';
 const providerNames = { aliyun: '阿里云', doubao: '豆包', tencent: '腾讯混元' };
 export const phoneModels = { 'morai-lite': 'MORAI Lite', xasr160: 'X-ASR 160 ms', xasr480: 'X-ASR 480 ms', zipformer: 'Zipformer', paraformer: 'Paraformer' };
 
+// Android's system recognizer returns one result per utterance. Keep a
+// single editable draft across restarts, including silent timeouts.
+export async function dictateOnDevice(android, session, format, preview) {
+  const { signal } = session.controller;
+  const originals = [];
+  let text = '';
+  while (!session.stopping && !signal.aborted) {
+    const start = performance.now();
+    let raw, listening = true;
+    try {
+      raw = await android.dictate({
+        hotwords: session.terms?.words || [],
+        partial: session.deliveryMode === 'whole' ? undefined : value => {
+          if (listening && !signal.aborted && !session.manualEdited) preview(text + value);
+        }
+      });
+    } catch (error) {
+      if (signal.aborted) break;
+      // Older Android bridges report NO_MATCH and SPEECH_TIMEOUT as text.
+      if (!['没有听清，请再说一次。', '未识别到语音。', '本机听写超时，请重试。'].includes(error.message)) throw error;
+    } finally {
+      listening = false;
+    }
+    if (signal.aborted) break;
+    if (raw?.trim()) {
+      originals.push(raw);
+      const part = polishTranscript(repairPauseText(raw, format), format) || raw;
+      text += format?.autoPunctuation === false ? part : applyFallbackPunctuation(part);
+    }
+    if (session.deliveryMode !== 'whole' && !session.manualEdited) preview(text);
+    // Bound retries if the system service returns immediately.
+    if (!session.stopping && performance.now() - start < 200) await new Promise(resolve => setTimeout(resolve, 200));
+  }
+  return { text, original: originals.join('\n') };
+}
+
 export function choosePhoneModel(status, choice, mode) {
   const installed = id => status.models.some(pack => pack.id === id && pack.installed);
   const preferred = status.limited || mode === 'fast' ? ['xasr160', 'xasr480', 'zipformer', 'paraformer']
@@ -98,7 +134,7 @@ export function installPhoneSpeech({ android, preference, savePreference, getMac
   });
   const hints = {
     host: '沿用配对电脑的识别、隐私和精修设置。',
-    system: '使用手机系统离线语音服务。系统可能在长停顿时结束录音。',
+    system: '使用手机系统离线语音服务。停顿后整理上一句并继续听写。',
     fast: '录音留在手机。实时显示文字，停顿时整理标点和用词。',
     balanced: '录音留在手机。停顿时用 SenseVoice 核对上一句，省电或发热时只做实时识别。',
     paired: '授权后边说边传给配对电脑做本地复核，断网时保留手机结果。旧版按整句传输。',

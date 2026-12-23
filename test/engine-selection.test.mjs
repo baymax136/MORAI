@@ -222,7 +222,7 @@ test('全局听写支持侧键、键盘录入与按住说话，切换时保留�
   assert.match(await page.textContent('.voice-terms'), /百度和必应/);
   await page.check('#voice-online-terms');
   await page.selectOption('#voice-trigger', 'hold');
-  assert.equal(await page.isVisible('#voice-silence-field'), false);
+  assert.equal(await page.isVisible('#voice-silence-field'), true);
   await page.selectOption('#voice-shortcut', 'Mouse5');
   assert.match(await page.textContent('#voice-key-hint'), /前进/);
   await page.click('#voice-bind');

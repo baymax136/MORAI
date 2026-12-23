@@ -51,6 +51,7 @@ test('client-defaults validates, persists atomically, preserves untouched client
     const view = publicClientDefaults(partial, { kimi: [{ id: 'kimi-k2.5', name: 'Kimi K2.5' }] });
     assert.equal(view.clients.kimi.permissionModes.length, 4);
     assert.equal(view.clients.kimi.permissionModes.find(m => m.id === 'yolo')?.tone, 'danger');
+    assert.match(view.clients.kimi.permissionModes.find(m => m.id === 'yolo')?.description, /自动同意.*高风险命令.*敏感文件.*问题仍由你回答/);
     assert.equal(view.clients.kimi.permissionModes.find(m => m.id === 'auto')?.tone, 'warn');
     assert.equal(view.clients.kimi.permissionModes.find(m => m.id === 'default')?.tone, 'safe');
     assert.equal(view.clients.kimi.permissionModes.find(m => m.id === 'plan')?.tone, 'plan');

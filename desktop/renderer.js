@@ -271,13 +271,12 @@ function showShortcut(value) {
 }
 function shortcutHint() {
   const hold = $('voice-trigger').value === 'hold';
-  $('voice-silence-field').hidden = hold;
   const hint = $('voice-key-hint');
   const key = shortcutField.value;
   const mouse = ['Mouse4', 'Mouse5'].includes(key);
   const win = key === 'Ctrl+Win';
   hint.dataset.warn = String(mouse || win);
-  const gesture = hold ? '按住期间停顿不会结束，松开即整理。' : '可以手动结束，也可以设置停顿自动结束。';
+  const gesture = hold ? '按住期间可停顿，松开结束。' : '停顿后可继续说话，再按一次结束。';
   hint.textContent = gesture + (mouse ? '启用后会占用该侧键的' + (key === 'Mouse4' ? '后退' : '前进') + '功能。'
     : win ? '同时按住 Ctrl 和 Win。其他输入法如占用同一组合，请换键。'
     : '点「自定义」录入按键，也可在列表里选鼠标侧键。');

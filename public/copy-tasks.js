@@ -1,3 +1,4 @@
+import { sessionSyncRequest } from './copy-selection.js';
 import { element } from './message.js';
 import { iconButton } from './icons.js';
 
@@ -300,7 +301,7 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
         emitChange({ type: 'done', task: row, result });
 
         const channelText = copyTransportLabel(row);
-        const actionTitle = row.syncDirection === 'pull'
+        const actionTitle = row.retrySpec?.kind === 'sessions' ? '会话同步完成' : row.syncDirection === 'pull'
           ? '增量回传完成'
           : row.syncDirection === 'push'
             ? '增量同步完成'
@@ -312,7 +313,7 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
         onToast?.({
           kind: 'success',
           title: `${actionTitle} · ${row.title}`,
-          detail: [summaryPart, channelText, row.dest || targetHint].filter(Boolean).join(' · '),
+          detail: [row.warning || summaryPart, channelText, row.dest || targetHint].filter(Boolean).join(' · '),
           actionLabel: '消息中心',
           onAction: () => onOpenCenter?.('transfers')
         });
@@ -411,7 +412,8 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
 
     const head = element('div', '', 'copy-task-head');
     const titleWrap = element('div', '', 'copy-task-title');
-    const dirPrefix = row.syncDirection === 'pull' ? '[回传] ' : row.syncDirection === 'push' ? '[同步] ' : '';
+    const dirPrefix = row.retrySpec?.kind === 'sessions' ? '[会话同步] ' :
+      row.syncDirection === 'pull' ? '[回传] ' : row.syncDirection === 'push' ? '[同步] ' : '';
     const name = element('strong', dirPrefix + row.title);
     const routeParts = [];
     if (row.targetMachine) {
@@ -453,12 +455,6 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
         };
         head.append(retryBtn);
       }
-      if (canSyncRow(row) && onSync) {
-        const syncBtn = element('button', '同步', 'action-button primary copy-task-action');
-        syncBtn.type = 'button';
-        syncBtn.onclick = () => onSync(row);
-        head.append(syncBtn);
-      }
       const del = iconButton('trash', '删除记录 · ' + row.title);
       del.classList.add('download-history-delete');
       del.onclick = () => removeTask(row.id);
@@ -466,6 +462,30 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
     }
 
     card.append(head);
+    if (!compact && row.status === 'done') {
+      const actions = element('div', '', 'copy-task-head');
+      const request = sessionSyncRequest(row);
+      if (request && onRetry) {
+        const button = element('button', '同步会话', 'action-button primary copy-task-action');
+        button.type = 'button';
+        button.onclick = () => {
+          if (!window.confirm('将原选中的 ' + request.totalThreads + ' 条会话单向同步到 ' +
+              [row.targetMachine, row.label, row.dest].filter(Boolean).join(' · ') +
+              '？\n只更新已匹配的副本，跳过已续聊或有冲突的会话。不会新增会话或修改项目文件。')) return;
+          button.disabled = true;
+          Promise.resolve(onRetry(request)).catch(error => onToast?.({ kind: 'error', title: '无法同步会话',
+            detail: error.message })).finally(() => { button.disabled = false; });
+        };
+        actions.append(button);
+      }
+      if (canSyncRow(row) && onSync) {
+        const syncBtn = element('button', '同步文件', 'action-button copy-task-action');
+        syncBtn.type = 'button';
+        syncBtn.onclick = () => onSync(row);
+        actions.append(syncBtn);
+      }
+      if (actions.childElementCount) card.append(actions);
+    }
 
     if (row.status === 'running') {
       const total = row.totalBytes || 0;
@@ -501,7 +521,7 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
         detailParts.push(`${row.totalFiles || 0} 个变更文件 (${formatCopySize(row.totalBytes)})`);
         if (row.unchangedFiles > 0) detailParts.push(`跳过 ${row.unchangedFiles} 个未变`);
       } else {
-        detailParts.push(`${row.sessionCount || row.totalThreads || 0} 条会话`);
+        detailParts.push(`${row.sessionCount ?? row.totalThreads ?? 0} 条会话`);
         if (row.withFiles) detailParts.push(`${row.totalFiles || 0} 文件 (${formatCopySize(row.totalBytes)})`);
       }
       if (row.wireBytes > 0 && row.totalBytes > 65536 && row.wireBytes < row.totalBytes * 0.92) {

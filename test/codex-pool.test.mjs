@@ -44,6 +44,27 @@ test('聚合默认关闭，只能按明确顺序添加已登录的 Codex 账号�
   assert.equal(createCodexPool(setup).enabled(), false);
 });
 
+test('聚合保留各账号额度窗口，短暂读取失败时标注缓存并能重新刷新', async t => {
+  const windows = [{ id: '5h', percent: 72 }, { id: 'weekly', percent: 58 }];
+  let failed = false;
+  const { pool, save } = fixture(t, { readQuota: async id => {
+    if (id !== 'codex') return { percent: 85 };
+    if (failed) throw Error('offline');
+    return { percent: 58, windows, privateData: 'never-export' };
+  } });
+  save();
+  const first = await pool.quota();
+  assert.deepEqual(first.pool[0].windows, windows);
+  assert.doesNotMatch(JSON.stringify(first), /never-export/);
+  failed = true;
+  const cached = await pool.quota();
+  assert.equal(cached.pool[0].stale, true);
+  assert.equal(cached.pool[0].percent, 58);
+  assert.equal(cached.pool[1].percent, 85);
+  failed = false;
+  assert.ok(!(await pool.quota({ force: true })).pool[0].stale);
+});
+
 test('真实耗尽会隔离账号并按重置时间恢复，临时 429、服务错误和重试通知不触发', async t => {
   let clock = 100000;
   const { pool, setup, save } = fixture(t, { now: () => clock, readQuota: async id => id === 'codex'

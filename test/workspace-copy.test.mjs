@@ -8,6 +8,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createWorkspaceCopy } from '../lib/workspace-copy.mjs';
 import { retryWorkspaceCopy, transferParts } from '../public/workspace-copy.js';
+import { sessionSyncRequest } from '../public/copy-selection.js';
+import { createProviderRegistry } from '../lib/providers/registry.mjs';
+import { compareCopies, copySource } from '../lib/conversation-import.mjs';
 import { createContinuityProvider } from '../lib/providers/continuity.mjs';
 import { historyPrompt, portableHistory, readConversation } from '../lib/portable-history.mjs';
 import { conversationDigest } from '../lib/workspace-copy-recovery.mjs';
@@ -70,6 +73,95 @@ async function retryCopy({ src, recv, dest }, row, automatic = false) {
   });
   return pending;
 }
+
+function sampleHistory({ rich = true, extra = false, output = '完整输出', prompt = '问题' } = {}) {
+  return portableHistory({
+    turns: [{ id: 'a', status: 'completed' }, ...(extra ? [{ id: 'b', status: 'completed' }] : [])],
+    items: [
+      { turnId: 'a', kind: 'userMessage', text: prompt, timestamp: 10 },
+      ...(rich ? [{ turnId: 'a', kind: 'reasoning', text: '摘要' },
+        { turnId: 'a', kind: 'tool', text: '读取', label: '工具', summary: '结果', output }] :
+        [{ turnId: 'a', kind: 'event', text: '工具\n读取\n结果' }]),
+      { turnId: 'a', kind: 'agentMessage', text: '回复' },
+      ...(extra ? [{ turnId: 'b', kind: 'userMessage', text: '下一轮' }] : [])
+    ]
+  });
+}
+
+test('工作区同时包含旧版文字和新版卡片，顺序互换、重复导入及重启都只保留完整版本', async t => {
+  const { inbox, dest, makeInbox } = await pair(t);
+  const plain = { title: '工作', cwd: dest, history: sampleHistory({ rich: false }) };
+  const full = { ...plain, copySource: 'original', history: sampleHistory() };
+  const [id] = inbox.importConversations([plain], 'kimi');
+  await inbox.setPin(id, true);
+  const result = {};
+  assert.deepEqual(inbox.importConversations([full, { ...plain, copySource: 'legacy' }], 'kimi', result), [id]);
+  assert.deepEqual(result, { created: 0, updated: 1, unchanged: 1, skipped: 0 });
+  assert.equal(inbox.findThread(id).pinned, true);
+  const other = inbox.importConversations([{ ...plain, copySource: 'legacy' }, full], 'kimi-B');
+  assert.equal(other.length, 1);
+  assert.notEqual(other[0], id);
+  const reopened = makeInbox();
+  t.after(() => reopened.close());
+  assert.deepEqual(reopened.importConversations([{ ...full, history: sampleHistory() }], 'kimi'), [id]);
+  for (const key of [id, other[0]]) assert.equal(reopened.importedHistory(key).items[2].output, '完整输出');
+  assert.equal((await readdir(inbox.home)).filter(f => f.endsWith('.json')).length, 3);
+  const registry = createProviderRegistry([{ id: 'kimi', client: 'kimi' }, reopened]);
+  assert.equal(registry.summaries().some(a => a.id === 'kimi-inbox'), true);
+  registry.register({ id: 'kimi-B', client: 'kimi' });
+  assert.equal(registry.summaries().some(a => a.id === 'kimi-inbox'), false);
+  assert.equal(registry.get('kimi-inbox').findThread(id).pinned, true);
+});
+
+test('相同来源只补齐完整后续轮次，保护改名、独有消息、卡片输出、已续聊和不同工作区', async t => {
+  const { inbox, dest, root } = await pair(t);
+  const item = { title: '标题', cwd: dest, copySource: 'first', history: sampleHistory() };
+  const send = change => inbox.importConversations([{ ...item, ...change }], 'kimi');
+  const [id] = send();
+  await inbox.renameThread(id, '目标改名');
+  assert.deepEqual(send({ history: sampleHistory({ extra: true }) }), [id]);
+  assert.equal(inbox.findThread(id).title, '目标改名');
+  assert.deepEqual(send(), [id]);
+  assert.equal(inbox.importedHistory(id).turns.length, 2);
+  assert.deepEqual(send({ history: sampleHistory({ output: '不同输出' }) }), []);
+  assert.deepEqual(send({ history: sampleHistory({ prompt: '其他问题' }) }), []);
+  assert.deepEqual(send({ cwd: root, sessionSync: true }), []);
+  assert.notEqual(send({ cwd: root })[0], id);
+  inbox.findThread(id).nativeId = 'continued';
+  assert.deepEqual(send({ sessionSync: true, history: sampleHistory({ extra: true }) }), []);
+  assert.equal(inbox.listThreads().threads.length, 2);
+  const old = sampleHistory({ rich: false });
+  old.items[1].text += '\n旧版独有输出';
+  assert.equal(compareCopies(old, sampleHistory()), 'conflict');
+  assert.notEqual(copySource({ machineId: 'a' }, 'id'), copySource({ machineId: 'b' }, 'id'));
+});
+
+test('项目转移后可按原选择单独同步会话，保留子目录，不恢复旧任务或改写文件', async t => {
+  const data = await pair(t);
+  const { src, transfer, inbox, provider, root } = data;
+  let extra = false;
+  provider.readFullHistory = () => sampleHistory({ extra });
+  const selection = { threadIds: ['beta'] };
+  const result = await transfer(await src('prepare', { agent: 'kimi', workspaceId: 'project', withFiles: true, selection }));
+  const row = { id: 'original', dest: result.dest, status: 'done', resume: { sourceId: 'expired' },
+    retrySpec: { kind: 'copy', withFiles: true, withThreads: true, sourceAgent: 'kimi', targetAgent: 'kimi',
+      selection: { ...selection, excludedFiles: ['nothing'] }, workspaceId: 'project' } };
+  const request = sessionSyncRequest(row);
+  assert.deepEqual(request.retrySpec.selection, selection);
+  assert.equal(request.resume, undefined);
+  assert.equal(sessionSyncRequest({ ...row, retrySpec: { ...row.retrySpec, selection: undefined } }), undefined);
+  extra = true;
+  await writeFile(join(root, 'nothing'), '不应传输');
+  const updated = await retryCopy(data, request);
+  assert.deepEqual(updated.ids, result.ids);
+  assert.equal(inbox.findThread(result.ids[0]).cwd, join(result.dest, 'src'));
+  assert.equal(inbox.importedHistory(result.ids[0]).turns.length, 2);
+  assert.equal(await readFile(join(result.dest, 'nothing'), 'utf8'), '');
+  assert.equal(inbox.listThreads().threads.length, 1);
+  await inbox.deleteThread(result.ids[0]);
+  assert.deepEqual((await retryCopy(data, request)).ids, []);
+  assert.equal(inbox.listThreads().threads.length, 0);
+});
 
 test('旧版同名重试只认逐个校验通过的会话和目录，改动文件或历史后不覆盖', async t => {
   const pairData = await pair(t);

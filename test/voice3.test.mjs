@@ -46,7 +46,8 @@ test('语音偏好只接受已知快捷键、停顿、麦克风和模式，不�
   assert.deepEqual(voiceOptions({ path: 'sample.wav', mode: 'wav', brand: false, terms: ['RTX 4080','A'.repeat(41),'a\nb',7] }),
     { mode: 'auto', brand: true, terms: ['RTX 4080'], auto: true, silenceMs: 2300 });
   assert.equal(voiceOptions({ silenceMs: 0 }).auto, false);
-  assert.equal(voiceOptions({ hold: true }).auto, false);
+  assert.equal(voiceOptions({ hold: true }).auto, true);
+  assert.equal(voiceOptions({ mode: 'exact' }).auto, false);
   for (const mode of ['exact', 'invalid', undefined]) assert.equal(voiceOptions({ mode, onlineTerms: true }).onlineTerms, undefined);
   assert.equal(voiceOptions({ mode: 'edit', onlineTerms: 'true' }).onlineTerms, undefined);
   assert.equal(voiceOptions({ mode: 'auto', onlineTerms: true }).onlineTerms, true);
@@ -300,10 +301,11 @@ test('取消、重新录制、进程退出、过期端点都不会串稿或提�
   b.push(Buffer.alloc(64000));
   runs[0].emit({ event: 'done', text: '旧稿', id: 1 });
   runs[0].emit({ event: 'draft', live: '旧稿', id: 1 });
+  runs[0].emit({ event: 'draft', live: '明天上午开会', id: 2 });
   runs[0].emit({ event: 'endpoint', audioMs: 200, id: 2 });
-  assert.equal(first.length + second.length, 0);
+  assert.equal(first.length + second.length, 1);
   runs[0].emit({ event: 'endpoint', audioMs: 1950, id: 2 });
-  assert.equal(second.length, 1);
+  assert.equal(second.at(-1).stable, '明天上午开会。');
   runs[0].lost();
   assert.equal(second.at(-1).reason, 'engine');
   const c = engine.open(settings, () => {});
@@ -346,6 +348,8 @@ test('网页流式会话仅接受 PCM 与结束，忽略客户端伪造的文字
     onlineTerms: true, allowTermSearch: true });
   assert.deepEqual(param, { terms: ['MORAI'], hold: false });
   target({ event: 'accepted', warm: true, auto: true });
+  assert.equal(ws.sent.at(-1).autoStop, false);
+  target({ event: 'endpoint', audioMs: 0 });
   for (let i = 0; i < 5; i++) ws.pcm(3200);
   target({ event: 'draft', stable: '说吧', live: '四B' });
   assert.equal(ws.sent.at(-1).text, '说吧\n四B');
@@ -460,18 +464,32 @@ test('手机重连补传 150 秒，冷启动和热启动均保持每个采样点
   assert.equal(runs.length, 1);
 });
 
-test('长按说话和关闭自动停录均忽略停顿，正常模式保留自动结束能力', t => {
+test('停顿只精修初稿一次，继续接收语音，逐字和仅结束时整理模式保留原稿', t => {
   const { engine, runs } = fixture(t);
   engine.warm();
   const [worker] = runs;
   worker.emit(ready);
-  const modes = [{ hold: true }, { silenceMs: 0 }, { silenceMs: 3500 }];
+  const modes = [{ hold: true }, { silenceMs: 0 }, { silenceMs: 3500 }, { mode: 'exact' }];
   for (const [n, mode] of modes.entries()) {
     const received = [];
     const session = engine.open(mode, reply => received.push(reply));
     session.push(Buffer.alloc(32000));
-    worker.emit({ event: 'endpoint', id: n + 1, audioMs: 960 });
-    assert.equal(received.length, n === 2 ? 1 : 0);
+    worker.emit({ event: 'draft', id: n + 1, live: '嗯明天上午开会' });
+    for (let i = 0; i < 4; i++) {
+      worker.emit({ event: 'endpoint', id: n + 1, audioMs: 960 + i * 1000 });
+      session.push(Buffer.alloc(32000));
+    }
+    assert.equal(received.length, n === 0 || n === 2 ? 2 : 1);
+    if (received.length === 2) assert.equal(received.at(-1).stable, '明天上午开会。');
+    if (received.length === 2) {
+      worker.emit({ event: 'draft', id: n + 1, live: '嗯明天上午开会下午休息' });
+      assert.equal(received.at(-1).stable, '明天上午开会。');
+      assert.equal(received.at(-1).live, '下午休息');
+    }
+    worker.emit({ event: 'draft', id: n + 1, live: '明天上午开会下午休息' });
+    assert.equal(received.at(-1).live, '明天上午开会下午休息');
+    assert(received.every(event => event.event === 'draft'));
+    assert.equal(worker.ops.at(-1).op, 'pcm');
     session.close();
     assert.equal(worker.ops.at(-1).op, 'abort');
   }
