@@ -14,6 +14,104 @@ const chrome = [chromium.executablePath(), 'C:/Program Files/Google/Chrome/Appli
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/chromium',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(existsSync);
 
+test('Codex 文件引用和复制后的链接都打开工作区文件，代码示例保持原样', { skip: !chrome }, async t => {
+  const relay = createRelayServer({ accessToken: 'citations', staticDir: '', stunUrls: [], logger: { log() {} } });
+  const { port } = await relay.listen({ host: '127.0.0.1', port: 0 });
+  t.after(() => relay.close());
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ serviceWorkers: 'block' });
+  await page.goto('http://127.0.0.1:' + port + '/download.html');
+  const result = await page.evaluate(async () => {
+    const { renderMarkdown, renderMessageMarkup, transcriptSearchContent } = await import('/message.js');
+    const { downloadWorkspaceLink } = await import('/workspace-files.js');
+    const cwd = 'D:/file/git/huivos';
+    const path = cwd + '/output/pdf/AI销售增长-自带ERP对账-20261224.pdf';
+    const raw = ':codex-file-citation{path="' + path + '" purpose="output"}';
+    const copied = raw.replace(path, '[' + path + '](https://morai.huivos.com/?relayHost=demo\\&thread=test#)');
+    const box = document.createElement('div');
+    const opened = [];
+    for (const text of [raw, copied]) {
+      await renderMarkdown(box, text, { cwd });
+      const link = box.querySelector('a');
+      if (link?.getAttribute('href') !== '#' || link.target) throw Error('引用不应跳转到中继网页');
+      await downloadWorkspaceLink({ target: link, button: 0, preventDefault() {} }, {
+        cwd, current: () => true, openFile: relative => opened.push([box.textContent.trim(), relative])
+      });
+    }
+    await renderMessageMarkup(box, '<p>查看 ' + raw.replace(path, '<a href="#">' + path + '</a>') +
+      ' 或 :codex-file-citation{purpose="output" path="./页面/报告 1.html"}</p>');
+    const markup = [box.textContent, ...Array.from(box.querySelectorAll('a'), a => a.dataset.moraiWorkspaceLink)];
+    const search = transcriptSearchContent({ kind: 'agentMessage', text: copied }, copied).textContent.trim();
+    const special = './output/2026 _版本_ (一) & 二.html';
+    await renderMarkdown(box, '报告 ' + raw.replace(path, special) + ' · ' + copied);
+    const targets = Array.from(box.querySelectorAll('a'), a => a.dataset.moraiWorkspaceLink);
+    await renderMarkdown(box, '`' + raw + '`\n\n```\n' + raw + '\n```' +
+      '\n\n' + raw.replace(path, '../private.txt') + '\n\n' + raw.replace(path, 'https://example.org/file.pdf'), { cwd });
+    return { opened, markup, search, targets, links: box.querySelectorAll('a').length,
+      code: Array.from(box.querySelectorAll('code'), node => node.textContent === raw) };
+  });
+  const name = 'AI销售增长-自带ERP对账-20261224.pdf';
+  const relative = 'output/pdf/' + name;
+  assert.deepEqual(result.opened, [[name, relative], [name, relative]]);
+  assert.deepEqual(result.markup, ['查看 ' + name + ' 或 报告 1.html', 'D:/file/git/huivos/' + relative, './页面/报告 1.html']);
+  assert.equal(result.search, name);
+  assert.deepEqual(result.targets, ['./output/2026 _版本_ (一) & 二.html', 'D:/file/git/huivos/' + relative]);
+  assert.equal(result.links, 0);
+  assert.deepEqual(result.code, [true, true]);
+});
+
+test('中继禁止嵌入交互预览时，HTML 自动显示包含 256 KB 后内容的隔离静态页面', { skip: !chrome }, async t => {
+  const relay = createRelayServer({ accessToken: 'html-preview', staticDir: '', stunUrls: [], logger: { log() {} } });
+  const { port } = await relay.listen({ host: '127.0.0.1', port: 0 });
+  t.after(() => relay.close());
+  const origin = 'http://127.0.0.1:' + port;
+  assert.equal((await fetch(origin + '/workspace-runner.html')).headers.get('x-frame-options'), 'SAMEORIGIN');
+  assert.equal((await fetch(origin + '/')).headers.get('x-frame-options'), 'DENY');
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ serviceWorkers: 'block', viewport: { width: 390, height: 800 } });
+  page.setDefaultTimeout(4500);
+  await page.route('**/app.js?*', route => route.abort());
+  await page.route('**/workspace-runner.html', route => route.fulfill({
+    contentType: 'text/html', headers: { 'Content-Security-Policy': "frame-ancestors 'none'", 'X-Frame-Options': 'DENY' },
+    body: '<!doctype html>'
+  }));
+  const html = '<!doctype html><style>h1 { color: rgb(4, 5, 6) }</style><!--' + 'x'.repeat(270000) +
+    '--><h1 onclick="bad()">完整报告</h1><script>document.body.replaceChildren()</script>';
+  const name = '测试 报告.html';
+  await page.route('**/api/threads/demo/file?*', route => {
+    const query = new URL(route.request().url()).searchParams;
+    if (query.get('path') !== name) return route.abort();
+    if (query.has('preview')) return route.fulfill({ json: {
+      kind: 'text', relPath: name, projectHtml: true, size: Buffer.byteLength(html), truncated: true, text: html.slice(0, 256 * 1024)
+    } });
+    return route.fulfill({ body: html, contentType: 'text/plain; charset=utf-8' });
+  });
+  await page.goto(origin + '/?html-test');
+  await page.evaluate(async name => {
+    const { renderMarkdown } = await import('/message.js');
+    const { downloadWorkspaceLink } = await import('/workspace-files.js');
+    const box = document.createElement('article');
+    document.body.replaceChildren(box);
+    await renderMarkdown(box, ':codex-file-citation{path="' + name + '" purpose="output"}');
+    box.onclick = event => void downloadWorkspaceLink(event, {
+      base: '/api/threads/demo', current: () => true, api: async path => (await fetch(path)).json()
+    });
+  }, name);
+  await page.getByRole('link', { name }).click();
+  const dialog = page.getByRole('dialog');
+  const frame = dialog.frameLocator('iframe');
+  await frame.getByText('完整报告').waitFor();
+  assert.equal(await frame.locator('h1').evaluate(h => getComputedStyle(h).color), 'rgb(4, 5, 6)');
+  assert.equal(await frame.locator('script, [onclick]').count(), 0);
+  assert.equal(await dialog.locator('iframe').getAttribute('sandbox'), '');
+  await dialog.getByText('源码', { exact: true }).click();
+  assert.equal(await dialog.locator('code').textContent(), html.slice(0, 256 * 1024));
+  await dialog.getByText('预览', { exact: true }).click();
+  await frame.getByText('完整报告').waitFor();
+});
+
 test('消息文件先预览，支持 Markdown、源代码、图像、视频、中文表格和手动下载', {skip: !chrome}, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'morai-preview-'));
   t.after(() => rmSync(dir,{ recursive:true,force:true }));
@@ -47,6 +145,8 @@ test('消息文件先预览，支持 Markdown、源代码、图像、视频、�
   };
   Object.assign(contents, {
     'project.html': '<!doctype html><link rel="stylesheet" href="style.css"><button onclick="this.textContent=window.value">运行</button><img src="pic.png"><script type="module" src="./app.mjs"></script><script src="https://example.org/preview-cdn.js"></script>',
+    'windows.htm': Buffer.from('\ufeff<!doctype html><!--' + '甲'.repeat(135000) +
+      '--><body><script>document.body.textContent="完整的交互预览"</script></body>', 'utf16le'),
     'style.css': 'button { color: rgb(12, 34, 56) }',
     'app.mjs': 'import {msg} from "./part.mjs"; const data = await fetch("values.json").then(r=>r.json()); window.value = msg + data.n;',
     'part.mjs': 'export const msg="已完成";',
@@ -142,6 +242,9 @@ test('消息文件先预览，支持 Markdown、源代码、图像、视频、�
   assert.equal(await button.innerText(), '已完成42');
   await dialog.getByText('源码', {exact:true}).click();
   await dialog.locator('.workspace-preview-code code').waitFor();
+  await dialog.getByText('关闭').click();
+  await page.getByRole('link', { name: 'windows.htm' }).click();
+  await dialog.frameLocator('iframe').getByText('完整的交互预览').waitFor();
   await dialog.getByText('关闭').click();
   await page.getByRole('link',{name:'pages.pdf'}).click();
   await dialog.getByText('1 / 2').waitFor({timeout:8000});

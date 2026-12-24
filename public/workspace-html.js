@@ -46,7 +46,7 @@ async function assemble(data, url, signal) {
   if (api.origin !== location.origin || !/^\/api\/(?:agents\/[\w-]+\/)?threads\/[\w-]+\/file$/.test(api.pathname) ||
       api.searchParams.get('path') !== data.relPath) throw Error('项目文件路径不匹配。');
   const resources = new Map(), imports = {}, assets = {};
-  let bytes = 0, skipped = 0;
+  let bytes = data.size || 0, skipped = 0;
   async function file(path) {
     const query = new URLSearchParams({ path });
     const response = await fetchWorkspaceDownload(api.pathname + '?' + query, signal);
@@ -117,13 +117,10 @@ async function assemble(data, url, signal) {
     return modules;
   }
 
-  const html = data.truncated ? await (await file(data.relPath)).text() : data.text;
   const doc = document.implementation.createHTMLDocument('');
-  doc.documentElement.innerHTML = html;
+  doc.documentElement.innerHTML = data.text;
   const base = doc.querySelector('base[href]') || doc.createElement('base');
   const documentBase = new URL(base.getAttribute('href') || '', entry).href;
-  base.href = documentBase;
-  doc.head.prepend(base);
   for (const el of doc.querySelectorAll('script[src],link[href],img[src],source[src],video[src],video[poster],audio[src],track[src],image[href],use[href]')) {
     if (el.localName === 'link' && !/(stylesheet|icon|preload)/i.test(el.rel)) continue;
     for (const attr of ['href', 'src', 'poster']) {
@@ -150,8 +147,13 @@ async function assemble(data, url, signal) {
   const referrer = doc.createElement('meta');
   referrer.name = 'referrer';
   referrer.content = 'no-referrer';
-  base.after(referrer, map, loader);
-  return { html: '<!doctype html>' + doc.documentElement.outerHTML, skipped };
+  // The synthetic base belongs to the sandbox, not the shell with base-uri 'none'.
+  const root = doc.documentElement;
+  const head = doc.head;
+  root.remove();
+  base.href = documentBase;
+  head.prepend(base, referrer, map, loader);
+  return { html: '<!doctype html>' + root.outerHTML, skipped };
 }
 
 export async function projectPreview(box, data, url, signal, status) {
@@ -167,17 +169,39 @@ export async function projectPreview(box, data, url, signal, status) {
   // handshake in both cases before sending any project content.
   if (!navigator.serviceWorker?.controller) frame.sandbox = policy;
   frame.referrerPolicy = 'no-referrer';
-  const ready = event => {
-    if (event.source !== frame.contentWindow || event.origin !== 'null' || event.data !== 'morai:preview-ready') return;
-    window.removeEventListener('message', ready);
-    clearTimeout(timer);
-    frame.sandbox = policy;
-    frame.contentWindow.postMessage({ type: 'morai:preview', html: result.html }, '*');
-    status.textContent = result.skipped ? '部分项目资源不可用（' + result.skipped + '）' : '项目预览 · 已启用脚本和资源';
-  };
-  const timer = setTimeout(() => { status.textContent = '无法启动项目预览，请刷新页面或更新客户端。'; }, 12000);
-  window.addEventListener('message', ready, { signal });
-  signal.addEventListener('abort', () => { clearTimeout(timer); frame.remove(); }, { once: true });
-  frame.src = '/workspace-runner.html';
-  box.append(frame);
+  await new Promise((resolve, reject) => {
+    function cleanup() {
+      clearTimeout(timer);
+      frame.onload = frame.onerror = null;
+      window.removeEventListener('message', ready);
+      signal.removeEventListener('abort', fail);
+    }
+    function fail() {
+      cleanup();
+      frame.remove();
+      reject(Error('无法启动 HTML 项目预览。'));
+    }
+    function ready(event) {
+      if (event.source !== frame.contentWindow || event.origin !== 'null' || event.data !== 'morai:preview-ready') return;
+      cleanup();
+      resolve();
+    }
+    let timer = setTimeout(fail, 12000);
+    // Browsers also fire load for a blocked frame. Allow its queued ready
+    // message to arrive, then let the caller show the isolated static preview.
+    frame.onload = () => {
+      clearTimeout(timer);
+      timer = setTimeout(fail, 500);
+    };
+    frame.onerror = fail;
+    window.addEventListener('message', ready);
+    signal.addEventListener('abort', fail, { once: true });
+    frame.src = '/workspace-runner.html';
+    box.append(frame);
+  });
+  if (signal.aborted) return frame.remove();
+  signal.addEventListener('abort', () => frame.remove(), { once: true });
+  frame.sandbox = policy;
+  frame.contentWindow.postMessage({ type: 'morai:preview', html: result.html }, '*');
+  status.textContent = result.skipped ? '部分项目资源不可用（' + result.skipped + '）' : '项目预览 · 已启用脚本和资源';
 }

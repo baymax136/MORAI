@@ -602,7 +602,8 @@ function openFilePreview({ base, path, api, current, panel, back, locate, batch,
       fileSize = data.size;
       mime = data.mime;
       onLoaded?.(data.size);
-      size.textContent = formatBytes(data.size) + (data.truncated ? '（仅前 256 KB）' : '');
+      size.textContent = formatBytes(data.size) + (data.truncated
+        ? (/\.x?html?$/i.test(name) ? '（源码仅前 256 KB）' : '（仅前 256 KB）') : '');
       box.replaceChildren();
       await renderPreview(box, { ...data, name }, url, signal, value => { cached = value; }, reading.update, message => {
         if (!valid()) return;

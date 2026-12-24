@@ -38,7 +38,20 @@ const cjkStrongExtension = {
   }
 };
 
-const markdown = new Marked({ breaks: true, extensions: [...mathExtensions, cjkStrongExtension] });
+const citationPrefix = ':codex-file-citation{';
+const fileCitation = /:codex-file-citation\{\s*(?:[\w-]+="[^"\n]*"\s+)*?path="([^"\n]+)"(?:\s+[\w-]+="[^"\n]*")*\s*\}/g;
+const fileCitationExtension = {
+  name: 'codexFileCitation', level: 'inline',
+  start(src) { return src.indexOf(citationPrefix); },
+  tokenizer(src) {
+    // Keep Markdown punctuation in filenames literal until the same pass
+    // that handles already-rendered desktop messages.
+    if (!src.startsWith(citationPrefix)) return;
+    const match = src.matchAll(fileCitation).next().value;
+    if (match?.index === 0) return { type: 'text', raw: match[0], text: match[0] };
+  }
+};
+const markdown = new Marked({ breaks: true, extensions: [...mathExtensions, cjkStrongExtension, fileCitationExtension] });
 // Keep native paths out of src, including while the sanitized fragment is adopted.
 const workspaceImages = new WeakMap();
 DOMPurify.addHook('beforeSanitizeAttributes', node => {
@@ -205,6 +218,40 @@ export function renderMarkdown(container, text, workspace) {
   return renderMessageMarkup(container, markdown.parse(text), workspace);
 }
 
+function renderFileCitations(fragment) {
+  // A copied citation can already contain a link to the relay page. Only its
+  // visible local path identifies the file, never the enclosing page URL.
+  for (const anchor of fragment.querySelectorAll('a')) {
+    if (/:codex-file-citation\{[^{}\n]*\bpath="$/.test(anchor.previousSibling?.nodeValue) &&
+        anchor.nextSibling?.nodeValue?.startsWith('"') && !anchor.closest('pre,code')) {
+      anchor.replaceWith(anchor.dataset.moraiWorkspaceLink || anchor.textContent);
+    }
+  }
+  fragment.normalize();
+  const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT);
+  const texts = [];
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    if (node.data.includes(citationPrefix) && !node.parentElement?.closest('a,pre,code,[data-morai-math]')) texts.push(node);
+  }
+  for (const node of texts) {
+    const parts = [];
+    let start = 0;
+    for (const match of node.data.matchAll(fileCitation)) {
+      const raw = /^\[(.+)\]\(.*\)$/.exec(match[1])?.[1] ?? match[1];
+      const link = parseWorkspaceLink(raw, { fileReference: true });
+      if (!link) continue;
+      const anchor = element('a', link.path.split('/').at(-1));
+      anchor.href = '#';
+      anchor.dataset.moraiWorkspaceLink = raw;
+      anchor.title = link.path;
+      parts.push(node.data.slice(start, match.index), anchor);
+      start = match.index + match[0].length;
+    }
+    if (parts.length) node.replaceWith(...parts, node.data.slice(start));
+  }
+}
+
 function sanitizeMessageMarkup(markup, options) {
   const fragment = DOMPurify.sanitize(markup, {
     RETURN_DOM_FRAGMENT: true,
@@ -224,6 +271,7 @@ function sanitizeMessageMarkup(markup, options) {
     ...options
   });
   for (const node of fragment.querySelectorAll('[class]:not(code)')) node.removeAttribute('class');
+  if (markup.includes(citationPrefix)) renderFileCitations(fragment);
   return fragment;
 }
 

@@ -221,6 +221,13 @@ function htmlPreview(box, source) {
   box.append(frame);
 }
 
+async function readHtml(blob) {
+  // Match the host's BOM detection for Windows-generated UTF-16 reports.
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const bom = bytes[0] * 256 + bytes[1];
+  return new TextDecoder(bom === 0xfffe ? 'utf-16le' : bom === 0xfeff ? 'utf-16be' : 'utf-8').decode(bytes);
+}
+
 async function sourcePreview(box, name, ext, text) {
   if (!text) return box.append(element('p', '（空文件）', 'subtext'));
   const pre = element('pre', '', 'workspace-preview-code');
@@ -276,7 +283,8 @@ function structuredPreview(box, ext, source) {
   }
 }
 
-async function switchablePreview(box, data, ext, signal, svgBlob, url) {
+async function switchablePreview(box, data, ext, signal, fileBlob, url) {
+  const svgBlob = ext === 'svg' && fileBlob;
   const toolbar = element('div', '', 'workspace-modes');
   const preview = element('button', '预览', 'action-button');
   const source = element('button', '源码', 'action-button');
@@ -310,21 +318,25 @@ async function switchablePreview(box, data, ext, signal, svgBlob, url) {
     signal.addEventListener('abort', () => URL.revokeObjectURL(image.src), { once: true });
     image.onerror = () => image.replaceWith(element('p', '图片加载失败，可切换到源码查看。', 'subtext'));
     zoomableImage(rendered, image, signal);
-  } else if (/^x?html?$/.test(ext) && data.projectHtml && data.relPath) {
-    const status = element('span', '', 'subtext');
+  } else if (/^x?html?$/.test(ext)) {
+    const status = element('span', '静态页面 · 已禁用脚本和外部资源', 'subtext');
     toolbar.append(status);
-    try {
-      const { projectPreview } = await import('./workspace-html.js');
-      await projectPreview(rendered, data, url, signal, status);
-    } catch (error) {
-      if (!signal.aborted) {
-        status.textContent = '资源加载失败，已显示静态预览。';
-        htmlPreview(rendered, text);
+    // The source tab keeps the bounded excerpt. Both rendering modes need the
+    // whole document, including images and markup after the first 256 KB.
+    const html = fileBlob ? await readHtml(fileBlob) : text;
+    if (signal.aborted) return;
+    if (data.projectHtml && data.relPath) {
+      try {
+        const { projectPreview } = await import('./workspace-html.js');
+        const project = fileBlob ? { ...data, text: html, size: fileBlob.size, truncated: false } : data;
+        await projectPreview(rendered, project, url, signal, status);
+        return;
+      } catch {
+        if (signal.aborted) return;
+        status.textContent = '无法启动交互预览，已显示静态页面。';
       }
     }
-  } else if (/^x?html?$/.test(ext)) {
-    toolbar.append(element('span', '静态页面 · 已禁用脚本和外部资源', 'subtext'));
-    htmlPreview(rendered, text);
+    htmlPreview(rendered, html);
   } else if (data.kind === 'markdown') {
     const md = element('div', '', 'workspace-preview-md markdown');
     renderMarkdown(md, text);
@@ -340,12 +352,13 @@ export async function renderPreview(box, data, url, signal, cache, onProgress, u
   const spreadsheet = /^(xlsx?|xlsm|xlsb|ods)$/.test(ext);
   const video = /^(mp4|webm|m4v|mov|ogv|mkv)$/.test(ext);
   const audio = /^(mp3|wav|m4a|ogg|flac|aac)$/.test(ext);
-  if (documentFile || spreadsheet || video || audio || data.kind === 'image') {
+  const fullHtml = data.kind === 'text' && /^x?html?$/.test(ext) && data.truncated;
+  if (fullHtml || documentFile || spreadsheet || video || audio || data.kind === 'image') {
     const media = audio || video;
     const direct = media && !window.__moraiRelay?.active;
     let src = url;
     if (!direct) {
-      const limit = spreadsheet ? 12 : media ? 96 : 32;
+      const limit = fullHtml ? 64 : spreadsheet ? 12 : media ? 96 : 32;
       if (data.size > limit * 1024 ** 2) {
         unavailable('此文件超出预览上限（' + limit + ' MB）。');
         return;
@@ -360,9 +373,10 @@ export async function renderPreview(box, data, url, signal, cache, onProgress, u
       }
       const blob = await response.blob();
       if (signal.aborted) return;
+      if (blob.size > limit * 1024 ** 2) throw Error('文件过大，请下载后查看。');
       progress.remove();
       cache(blob);
-      if (ext === 'svg') return switchablePreview(box, data, ext, signal, blob);
+      if (fullHtml || ext === 'svg') return switchablePreview(box, data, ext, signal, blob, url);
       if (documentFile) {
         const { previewDocument } = await import('./workspace-document.js');
         if (!signal.aborted) await previewDocument(box, ext, blob, signal);
