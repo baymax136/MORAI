@@ -9,7 +9,7 @@ function node(tag, text, style) {
   return item;
 }
 
-export function installPrimaryPanel(api, { copyText, report, changed }) {
+export function installPrimaryPanel(api, { copyText, report, changed, onConnectedStatus }) {
   // The selected computer owns this panel only. Voice and chat stay on the active connection.
   let connected, current, generation = 0, timer, busy = false, reading = false;
   let remote, managedId = '';
@@ -116,8 +116,10 @@ export function installPrimaryPanel(api, { copyText, report, changed }) {
     el('join').hidden = primary;
     if (managedId) return;
     connected = state;
+    onConnectedStatus?.(state);
     for (const note of document.querySelectorAll('.primary-source')) note.remove();
     for (const scope of state?.scopes || []) {
+      if (scope === 'notifications') continue;
       const target = document.getElementById('config-' + (scope === 'preferences' ? 'client-defaults' : scope));
       const where = state.online && !state.blocked?.includes(scope) ? '正在跟随「' + state.source + '」' : '「' + state.source + '」暂不可用';
       const note = node('p', where + '。下方为本机设置，修改不会影响主力机。', 'primary-source');
@@ -193,6 +195,7 @@ export function installPrimaryPanel(api, { copyText, report, changed }) {
     } catch (error) {
       if (ticket === generation) {
         current = undefined;
+        if (!managedId) onConnectedStatus?.(connected, true);
         remote?.close();
         remote = undefined;
         for (const key of ['setup', 'leave', 'enable']) el(key).hidden = true;
@@ -223,10 +226,10 @@ export function installPrimaryPanel(api, { copyText, report, changed }) {
   return { reset, display(state) {
     connected = state;
     if (!managedId) render(state);
-  }, refresh, current: () => connected, show(visible) {
+  }, refresh, current: () => connected, show(visible, observeConnected = false) {
     clearInterval(timer);
     if (!visible) returnToConnected();
-    if (visible && (connected || managedId)) {
+    if ((visible || observeConnected) && (connected || managedId)) {
       void refresh();
       timer = setInterval(() => { if (!document.hidden) void refresh(); }, 8000);
     }

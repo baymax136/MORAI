@@ -96,6 +96,7 @@ test('两套 MORAI 通过同账号中继代调识别、朗读、纠错、翻译�
     let body = '';
     for await (const chunk of req) body += chunk;
     calls.push({ url: req.url, auth: req.headers.authorization || req.headers['ocp-apim-subscription-key'], body });
+    if (req.url.endsWith('/reject')) return res.writeHead(502).end('fixture-webhook-secret');
     if (req.url.endsWith('/speech')) {
       if (body.includes('fail-audio')) return res.writeHead(500).end('fixture-tts-secret');
       return res.writeHead(200, { 'content-type': 'audio/mpeg' }).end('audio-fixture');
@@ -189,6 +190,9 @@ test('两套 MORAI 通过同账号中继代调识别、朗读、纠错、翻译�
   }
   let main = await start('main', broker?.environment());
   const side = await start('side');
+  const testNotification = 'configuration/notifications/test';
+  const sharedTest = { usePrimary: true, primaryFingerprint: main.identity.fingerprint };
+  await side.api('configuration/notifications', { enabled: true, webhookType: 'custom', webhookUrl: baseUrl + '/local' });
   await main.api('configuration/notifications', { enabled: true, webhookType: 'custom',
     webhookUrl: baseUrl + '/events', secret: 'fixture-webhook-secret', onComplete: true });
   await main.primary({ action: 'primary' });
@@ -234,6 +238,23 @@ test('两套 MORAI 通过同账号中继代调识别、朗读、纠错、翻译�
   assert.equal((await (await notify()).json()).deduped, true);
   assert.equal(calls.length, 1);
   restricted.close();
+  assert.equal(result.settings.canTestNotifications, true);
+  assert.equal((await side.req(testNotification, { usePrimary: false })).status, 409);
+  assert.equal((await side.req(testNotification, { ...sharedTest, primaryFingerprint: 'old' })).status, 409);
+  await main.api('configuration/notifications', { enabled: false });
+  assert.equal((await side.req(testNotification, sharedTest)).status, 409);
+  assert.equal(calls.length, 1);
+  await main.api('configuration/notifications', { enabled: true });
+  // An old mobile client may still send the entire local form. Never relay or use it.
+  const sent = await side.api(testNotification, { webhookUrl: baseUrl + '/override', secret: 'ignored', detail: 'ignored' });
+  assert.deepEqual(sent, { ok: true, shared: true, source: 'main' });
+  assert.equal(calls.at(-1).url, '/v1/events');
+  const testEvent = JSON.parse(calls.at(-1).body);
+  assert.equal(testEvent.event, 'test');
+  assert.match(testEvent.detail, /side.*main/);
+  assert.doesNotMatch(calls.at(-1).body, /ignored|override|fixture-webhook-secret/);
+  assert.equal((await side.req(testNotification, sharedTest)).status, 429);
+  assert.equal(calls.length, 2);
 
   const audio = await side.req('tts/speak', { text: '朗读测试', baseUrl: 'https://ignored.invalid', model: 'ignored' });
   assert.equal(await audio.text(), 'audio-fixture');
@@ -265,7 +286,7 @@ test('两套 MORAI 通过同账号中继代调识别、朗读、纠错、翻译�
   assert.equal(calls.at(-1).auth, 'Bearer fixture-llm-secret');
   await side.primary({ action: 'refresh' });
   const recent = (await main.primary()).members[0].activity;
-  for (const key of ['speech','translation','tts']) {
+  for (const key of ['speech','translation','tts','notifications']) {
     assert.equal(recent[key].ok, true);
     assert.ok(recent[key].at > 0);
     assert.deepEqual(Object.keys(recent[key]).sort(), ['at','ok']);
@@ -278,11 +299,20 @@ test('两套 MORAI 通过同账号中继代调识别、朗读、纠错、翻译�
   await stopped;
   await waitFor(() => !relay.stats().hostIds.includes(main.identity.hostId));
   assert.equal((await side.primary({ action: 'refresh' })).online, false);
+  const offlineCalls = calls.length;
+  assert.notEqual((await side.req(testNotification, {})).status, 200);
+  assert.equal(calls.length, offlineCalls);
   assert.equal((await side.api('machine')).capabilities.ttsMode, 'browser');
   assert.equal((await side.api('ui-preferences')).shared.theme, 'light');
   main = await start('main', broker?.environment());
   assert.equal((await side.primary({ action: 'refresh' })).online, true);
   assert.equal((await main.primary()).members.length, 1);
+  await main.api('configuration/notifications', { webhookUrl: baseUrl + '/reject' });
+  const rejected = await side.req(testNotification, sharedTest);
+  assert.equal(rejected.status, 502);
+  assert.doesNotMatch(await rejected.text(), /fixture-webhook-secret|\/reject/);
+  assert.equal((await side.primary()).activity.notifications.ok, false);
+  await main.api('configuration/notifications', { webhookUrl: baseUrl + '/events' });
   assert.equal(await (await side.req('tts/speak', { text: '重连' })).text(), 'audio-fixture');
   assert.equal(calls.at(-1).auth, 'Bearer fixture-changed-secret');
   if (broker) {
@@ -378,6 +408,14 @@ test('两套 MORAI 通过同账号中继代调识别、朗读、纠错、翻译�
   await side.primary({ action: 'leave' });
   assert.equal((await side.api('ui-preferences')).shared.theme, 'light');
   assert.equal((await side.primary()).role, 'standalone');
+  const beforeLocal = calls.length;
+  assert.equal((await side.req(testNotification, sharedTest)).status, 409);
+  assert.equal(calls.length, beforeLocal);
+  assert.deepEqual(await side.api(testNotification, { usePrimary: false, webhookUrl: baseUrl + '/draft' }),
+    { ok: true, shared: false, source: 'side' });
+  assert.equal(calls.at(-1).url, '/v1/draft');
+  await side.api(testNotification, {});
+  assert.equal(calls.at(-1).url, '/v1/local');
 
   // Reverse roles. A new primary never inherits credentials from the old one.
   await main.primary({ action: 'leave' });

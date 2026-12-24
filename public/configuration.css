@@ -590,6 +590,11 @@
   #primary-scopes label { min-height: 44px; align-items: center; }
 }
 .config-panel .primary-source { background: var(--blue-soft); color: var(--blue-text); border-radius: 10px; padding: 10px 12px; font-size: 13px; }
+#config-notify-source { overflow-wrap: anywhere; }
+#config-notify-source p { margin: 6px 0 0; font-size: 13px; }
+#config-notify-hint:empty { display: none; }
+#config-notify-hint[data-error=true] { color: var(--danger); }
+#config-notifications .config-actions a { font-size: 14px; color: var(--blue-text); }
 
 /* Multi-device updates */
 #config-updates { container: updates / inline-size; }

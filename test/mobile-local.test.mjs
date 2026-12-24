@@ -860,6 +860,75 @@ test('安卓通过已配对电脑管理共享，保留会话并隔离慢响应�
   assert.deepEqual(await page.evaluate(() => window.closedPeers), ['slow', 'side', 'locked']);
 });
 
+for (const android of [true, false]) test((android ? '安卓' : '网页') + '任务通知显示实际推送电脑，共享测试不提交本机表单',
+  { skip: !executablePath }, async t => {
+  const page = await fixture(t);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.setViewportSize({ width: android ? 360 : 1280, height: 740 });
+  for (const url of ['/app.css', '/configuration.css']) await page.addStyleTag({ url });
+  if (android) {
+    await page.addStyleTag({ path: fileURLToPath(new URL('../mobile/android.css', import.meta.url)) });
+    await page.addScriptTag({ path: fileURLToPath(new URL('../mobile/android-start.js', import.meta.url)) });
+  }
+  await page.evaluate(async () => {
+    const { installConfiguration } = await import('/configuration.js');
+    const html = new DOMParser().parseFromString(await (await fetch('/index.html')).text(), 'text/html');
+    const config = html.getElementById('configuration');
+    document.body.replaceChildren(config);
+    document.dispatchEvent(new Event('DOMContentLoaded'));
+    config.hidden = false;
+    location.hash = '#config-notifications';
+    window.tests = [];
+    window.sharing = { role: 'follower', machine: '办公电脑', source: '家用电脑', fingerprint: 'host-key',
+      online: true, available: true, scopes: ['notifications'], confirmed: ['notifications'],
+      settings: { notifications: { enabled: true }, canTestNotifications: true } };
+    installConfiguration(async (path, body) => {
+      if (path === '/api/configuration/primary') return structuredClone(window.sharing);
+      if (path === '/api/configuration/notifications/test') {
+        window.tests.push(body);
+        return { ok: true, source: body.usePrimary ? '家用电脑' : '办公电脑' };
+      }
+      return { machine: '办公电脑', config: { origins: [], ipv6Mode: 'off' }, listenHosts: [], endpoints: [],
+        accounts: [], notifications: {}, primary: structuredClone(window.sharing) };
+    }, { getMachineId: () => 'fixture' }).open();
+  });
+  const source = page.locator('#config-notify-computer');
+  const button = page.locator('#config-notify-test');
+  await button.waitFor();
+  assert.equal(await source.textContent(), '家用电脑');
+  assert.equal(await page.locator('#config-notify-connected').textContent(), '办公电脑');
+  assert.equal(await page.locator('#config-notifications-form').isVisible(), false);
+  assert.equal(await page.locator('#config-notify-save').isVisible(), false);
+  assert.equal(await page.locator('#config-notifications').evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
+  await button.click();
+  assert.deepEqual(await page.evaluate(() => window.tests), [{ usePrimary: true, primaryFingerprint: 'host-key' }]);
+  assert.match(await page.locator('#config-notifications-status').textContent(), /家用电脑.*已发送/);
+  const refresh = async patch => page.evaluate(patch => {
+    Object.assign(window.sharing, patch);
+    window.dispatchEvent(new Event('hashchange'));
+  }, patch);
+  await refresh({ online: false });
+  await page.locator('#config-notify-hint').filter({ hasText: '离线' }).waitFor();
+  assert.equal(await source.textContent(), '家用电脑');
+  assert.ok(await button.isDisabled());
+  await refresh({ online: true, settings: { notifications: { enabled: true } } });
+  await page.locator('#config-notify-hint').filter({ hasText: '更新' }).waitFor();
+  assert.ok(await button.isDisabled());
+  await refresh({ settings: { canTestNotifications: true, notifications: { enabled: false } } });
+  await page.locator('#config-notify-hint').filter({ hasText: '启用' }).waitFor();
+  assert.ok(await button.isDisabled());
+  await refresh({ scopes: ['tts'], confirmed: ['tts'] });
+  await page.locator('#config-notify-url').fill('https://local.invalid/draft');
+  assert.equal(await source.textContent(), '办公电脑');
+  await button.click();
+  assert.equal(await page.evaluate(() => window.tests[1].webhookUrl), 'https://local.invalid/draft');
+  await refresh({ role: 'primary', members: [] });
+  await page.locator('#config-notify-mode').filter({ hasText: '本机（主力机）' }).waitFor();
+  assert.equal(await source.textContent(), '办公电脑');
+  assert.deepEqual(errors, []);
+});
+
 test('配置中心顶部操作样式一致，详细设置占整行，常用屏幕可直接看到完整导航', { skip: !executablePath }, async t => {
   const page = await fixture(t);
   await page.setViewportSize({ width: 360, height: 640 });

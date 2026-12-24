@@ -2210,6 +2210,7 @@ function primarySnapshot(scopes) {
   }
   if (scopes.includes('preferences')) result.preferences = sharedPreferences(uiPreferences, clientDefaults);
   if (scopes.includes('notifications')) {
+    result.canTestNotifications = true;
     result.notifications = { enabled: Boolean(notificationConfig.enabled && notificationConfig.webhookUrl) };
     result.summary.notifications = result.notifications.enabled ? 'enabled' : 'disabled';
   }
@@ -3458,6 +3459,20 @@ async function configure(request, response, endpoint, pathname, searchParams) {
   if (post && pathname === '/api/configuration/notifications/test') {
     const body = await readJson(request);
     if (!hasAccess()) return locked();
+    const shared = primary.follows('notifications');
+    const state = primary.status(false);
+    // Older clients always submit the local form. Route by the current grant, never by its URL.
+    if ((body?.usePrimary !== undefined && body.usePrimary !== shared) ||
+        (body?.primaryFingerprint !== undefined && (!shared || body.primaryFingerprint !== state.fingerprint))) {
+      return json(response, 409, { error: '推送配置来源已变化，请核对后再试。' });
+    }
+    if (shared) {
+      const result = await primary.request('notify', { event: 'test' });
+      if (result?.deduped) return json(response, 429, { error: '刚刚已发起测试，请稍后再试。' });
+      if (result?.disabled) return json(response, 409, { error: '请在主力机启用推送并保存 Webhook 地址。' });
+      if (result?.sent !== true) return json(response, 502, { error: '主力机推送失败，请检查主力机的推送配置和网络。' });
+      return json(response, 200, { ok: true, shared: true, source: state.source });
+    }
     const candidate = body && Object.keys(body).length
       ? normalizeNotificationConfig(body, notificationConfig)
       : notificationConfig;
@@ -3467,7 +3482,7 @@ async function configure(request, response, endpoint, pathname, searchParams) {
       threadTitle: '配置中心测试通知',
       detail: 'Webhook 通道连接正常，后续任务完成或待审批时将自动推送提醒。'
     });
-    return json(response, 200, { ok: true });
+    return json(response, 200, { ok: true, shared: false, source: machine.name });
   }
   if (request.method === 'GET' && pathname === '/api/configuration/accounts/login/status') {
     const id = searchParams.get('id') || '';
@@ -3762,6 +3777,14 @@ async function handleRequest(request, response) {
       if (peerAction === 'notify') {
         const body = await readJson(request);
         checkService();
+        if (body?.event === 'test') {
+          if (!notificationConfig.enabled || !notificationConfig.webhookUrl) {
+            return json(response, 200, { sent: false, disabled: true });
+          }
+          return json(response, 200, await notifyDispatcher({ event: 'test', dedupKey: 'test/' + member.id,
+            agentLabel: member.name, threadTitle: '主力机推送测试',
+            detail: '由副机「' + member.name + '」发起，使用主力机「' + machine.name + '」的推送配置。' }));
+        }
         if (!['complete', 'approval', 'error'].includes(body?.event)) throw Error('无效通知。');
         return json(response, 200, await notifyDispatcher({ event: body.event, dedupKey: member.id + '/' + body.dedupKey,
           agentLabel: member.name + ' · ' + String(body.agentLabel || '').slice(0, 80),

@@ -1,6 +1,6 @@
 import { installMcpConfiguration } from './configuration-mcp.js?v=1';
 import { installUpdatePanel } from './configuration-updates.js';
-import { installPrimaryPanel } from './configuration-primary.js?v=3';
+import { installPrimaryPanel } from './configuration-primary.js?v=4';
 import { installConfigurationTransfer } from './configuration-transfer.js?v=backup-download-1';
 import { dismissibleError, localizeError } from './error-text.js';
 import { icon } from './icons.js';
@@ -17,7 +17,7 @@ const clientTitles = { codex: 'Codex', kimi: 'Kimi Code', antigravity: 'Antigrav
 export function installConfiguration(api, { getMachineId, getDefaultKey, updateReady, updateIdle, useVoice3 = () => false, readRoute, readPhone, refreshPhone, onAgentsChanged, onAccountLogin, transferDestinations = () => [], flushPreferences, onTransferApplied } = {}) {
   const page = byId('configuration');
   const updates = installUpdatePanel(api, { getMachineId, connected: updateReady, idle: updateIdle });
-  const primary = installPrimaryPanel(api, { copyText, report, changed() {
+  const primary = installPrimaryPanel(api, { copyText, report, onConnectedStatus: displayNotificationSource, changed() {
     clearClientTranslationCache();
     onTransferApplied?.();
   } });
@@ -169,7 +169,8 @@ export function installConfiguration(api, { getMachineId, getDefaultKey, updateR
     if (target.hidden) target = target.hasAttribute('data-admin') && !view ? login : byId('config-preferences');
     activePanel = target.id;
     updates.show(Boolean(view && !page.hidden && activePanel === 'config-updates'));
-    primary.show(Boolean(view && !page.hidden && activePanel === 'config-primary'));
+    primary.show(Boolean(view && !page.hidden && activePanel === 'config-primary'),
+      Boolean(view && !page.hidden && activePanel === 'config-notifications'));
     for (const panel of page.querySelectorAll('.config-sections > .config-panel')) {
       const show = panel === target || preferencePages.has(target.id) && preferencePages.has(panel.id);
       panel.classList.toggle('config-inactive', !show);
@@ -2351,6 +2352,41 @@ export function installConfiguration(api, { getMachineId, getDefaultKey, updateR
   let mcpClientsOrder = mcpClients;
   const mcp = installMcpConfiguration(api, report);
 
+  let notificationRoute, testingNotifications = false;
+  function displayNotificationSource(state, readFailed = false) {
+    const shared = state?.role === 'follower' && state.scopes?.includes('notifications');
+    const machine = state?.machine || view?.machine || '本机';
+    const source = shared ? state.source : machine;
+    const fingerprint = shared ? state.fingerprint : undefined;
+    let problem = '';
+    if (readFailed) problem = '无法确认推送配置来源，已暂停测试。';
+    else if (shared) {
+      if (!state.online || state.blocked?.includes('notifications')) {
+        problem = '主力机离线或共享不可用，推送已暂停，不会改用副机地址。';
+      } else if (!state.settings?.canTestNotifications || !fingerprint) {
+        problem = '请更新主力机和副机后再测试共享推送。';
+      } else if (!state.settings.notifications?.enabled) {
+        problem = '请在主力机启用推送并保存 Webhook 地址。';
+      }
+    }
+    if (notificationRoute?.source !== source || notificationRoute?.fingerprint !== fingerprint) {
+      byId('config-notifications-status').textContent = '';
+    }
+    notificationRoute = { shared, source, fingerprint, ready: !problem };
+    byId('config-notify-connected').textContent = machine;
+    byId('config-notify-computer').textContent = source;
+    const mode = byId('config-notify-mode');
+    mode.textContent = shared ? '主力机共享' : state?.role === 'primary' ? '本机（主力机）' : '本机配置';
+    mode.dataset.active = String(shared && !problem);
+    const hint = byId('config-notify-hint');
+    hint.dataset.error = String(Boolean(problem));
+    hint.textContent = problem || (shared ? '任务和测试通知均由主力机发送。停止共享后恢复副机原有配置。' : '');
+    byId('config-notifications-form').hidden = byId('config-notify-save').hidden = shared;
+    const button = byId('config-notify-test');
+    button.classList.toggle('primary', shared);
+    button.disabled = testingNotifications || !notificationRoute.ready;
+  }
+
   function displayNotifications(data) {
     if (!data) return;
     if (byId('config-notify-enabled')) byId('config-notify-enabled').checked = Boolean(data.enabled);
@@ -2388,7 +2424,7 @@ export function installConfiguration(api, { getMachineId, getDefaultKey, updateR
 
   byId('config-notifications-form')?.addEventListener('submit', async event => {
     event.preventDefault();
-    if (!view) return;
+    if (!view || notificationRoute?.shared) return;
     const btn = byId('config-notify-save');
     const request = sequence;
     if (btn) btn.disabled = true;
@@ -2404,18 +2440,27 @@ export function installConfiguration(api, { getMachineId, getDefaultKey, updateR
   });
 
   byId('config-notify-test')?.addEventListener('click', async () => {
-    if (!view) return;
+    if (!view || testingNotifications || !notificationRoute?.ready) return;
+    const { shared, source, fingerprint } = notificationRoute;
     const btn = byId('config-notify-test');
     const request = sequence;
-    btn.disabled = true;
+    testingNotifications = btn.disabled = true;
     byId('config-notifications-status').textContent = '正在发送测试通知…';
     try {
-      await api('/api/configuration/notifications/test', readNotificationFormPayload());
+      const payload = shared ? { usePrimary: true, primaryFingerprint: fingerprint }
+        : { usePrimary: false, ...readNotificationFormPayload() };
+      const result = await api('/api/configuration/notifications/test', payload);
       if (!current(request)) return;
-      byId('config-notifications-status').textContent = '测试通知发送成功，请在对应群/通道查看。';
+      byId('config-notifications-status').textContent = '「' + (result.source || source) + '」已发送测试通知，请在对应通道查看。';
     } catch (error) {
-      if (current(request)) report('config-notifications-status', error);
-    } finally { btn.disabled = false; }
+      if (current(request)) {
+        report('config-notifications-status', error);
+        void primary.refresh();
+      }
+    } finally {
+      testingNotifications = false;
+      btn.disabled = !notificationRoute?.ready;
+    }
   });
 
   function displayRelay(relay) {

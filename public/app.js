@@ -19,7 +19,7 @@ import { installTaskPanels } from './task-panels.js';
 import { countTranscriptKeywords, createTranscript, highlightTranscriptKeywords } from './turns.js?v=prompt-order-1';
 import { filterReferences, installReferenceSuggestions } from './reference-suggestions.js';
 import { installQuestions, numberedOption, optionNumber } from './questions.js?v=collapse-1';
-import { installConfiguration } from './configuration.js?v=primary-3';
+import { installConfiguration } from './configuration.js?v=primary-4';
 import { installMachines } from './machines.js?v=machine-name-1';
 import { installChatgpt } from './chatgpt.js?v=voice-hold-2';
 import { defaultConversationId } from './conversation-selection.js';

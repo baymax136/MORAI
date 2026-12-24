@@ -11,11 +11,11 @@
   <title>MORAI · 用手机继续桌面 AI 会话</title>
   <link rel="stylesheet" href="/app.css?v=full-settings-1">
   <link rel="stylesheet" href="/voice-hold.css?v=1">
-  <link rel="stylesheet" href="/configuration.css?v=sharing-3">
+  <link rel="stylesheet" href="/configuration.css?v=sharing-4">
   <link rel="stylesheet" href="/primary-overview.css?v=1">
   <link rel="stylesheet" href="/quick-settings.css?v=compact-settings-1">
   <link rel="stylesheet" href="/landing.css?v=pwa-colors-1">
-  <script src="/app.js?v=sharing-overview-2" type="module"></script>
+  <script src="/app.js?v=sharing-overview-3" type="module"></script>
 </head>
 <body>
   <div id="app-toast-stack" class="app-toast-stack" aria-live="polite" aria-atomic="false"></div>
@@ -880,8 +880,16 @@
           <div class="config-title">
             <h2>任务提醒与 Webhook 推送</h2>
           </div>
-          <p>任务完成、执行出错或等待审批时，电脑端 MORAI 可推送到<strong>飞书</strong>、<strong>企业微信</strong>、<strong>钉钉</strong>或自定义 Webhook。手机 App 退出后，只要电脑端继续运行，渠道推送仍可发送。</p>
+          <div id="config-notify-source" class="config-subpanel" aria-live="polite">
+            <div class="config-title">
+              <h3><span>推送配置来源</span> · <bdi id="config-notify-computer"></bdi></h3>
+              <span id="config-notify-mode" class="config-badge"></span>
+            </div>
+            <p><span>当前连接</span> · <bdi id="config-notify-connected"></bdi></p>
+            <p id="config-notify-hint"></p>
+          </div>
           <form id="config-notifications-form">
+            <p>任务完成、执行出错或等待审批时，电脑端 MORAI 可推送到<strong>飞书</strong>、<strong>企业微信</strong>、<strong>钉钉</strong>或自定义 Webhook。手机 App 退出后，只要电脑端继续运行，渠道推送仍可发送。</p>
             <label class="config-speech-toggle"><input id="config-notify-enabled" type="checkbox">启用电脑端 Webhook 推送</label>
             <div class="config-fields">
               <label>推送通道
@@ -904,11 +912,12 @@
               <label><input id="config-notify-approval" type="checkbox" checked>等待审批 / 问答确认时推送</label>
               <label><input id="config-notify-error" type="checkbox" checked>任务执行出错时推送</label>
             </div>
-            <div class="config-actions">
-              <button id="config-notify-save" class="action-button primary" type="submit">保存提醒配置</button>
-              <button id="config-notify-test" class="action-button" type="button">发送测试通知</button>
-            </div>
           </form>
+          <div class="config-actions">
+            <button id="config-notify-save" class="action-button primary" type="submit" form="config-notifications-form">保存提醒配置</button>
+            <button id="config-notify-test" class="action-button" type="button" disabled>发送测试通知</button>
+            <a href="#config-primary">管理共享</a>
+          </div>
           <p id="config-notifications-status" role="status"></p>
         </section>
         <section id="config-primary" class="config-panel" data-admin hidden>
