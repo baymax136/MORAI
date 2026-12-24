@@ -1,4 +1,4 @@
-name: 构建 macOS 桌面版
+name: 在 Intel Mac 上交叉构建 Apple 芯片版
 on:
   workflow_dispatch:
   push:
@@ -11,16 +11,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: xcode-27
-            arch: arm64
           - runner: macos-15-intel
-            arch: x64
+            arch: arm64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: 2430f0641be665ebcd7d2ca05e5d19c5a0c2fa25
           persist-credentials: false
+      - name: 核对公测发布提交
+        run: test "$(git rev-parse HEAD)" = "2430f0641be665ebcd7d2ca05e5d19c5a0c2fa25"
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -30,6 +31,11 @@ jobs:
         run: npm pkg set version="$(node -p "require('./tools/release/versions.json').macos.split('-')[0]")"
       - name: 验证更新组、热更新和回退
         run: node --test test/update-group.test.mjs test/update-installer.test.mjs test/update-relay.test.mjs
+      - name: 从锁文件安装 Apple 芯片对应的原生组件
+        run: |
+          npm ci --cpu=arm64 --os=darwin --include=optional --replace-registry-host=always --registry=https://registry.npmjs.org --no-audit --no-fund
+          test -e node_modules/sherpa-onnx-darwin-arm64/sherpa-onnx.node
+          test -e node_modules/@napi-rs/canvas-darwin-arm64/skia.darwin-arm64.node
       - name: 构建带本地完整性签名的 Mac 应用
         run: npx --no-install electron-builder --mac dmg zip --${{ matrix.arch }} --config.mac.identity=- --publish never
       - name: 检查应用与镜像
@@ -42,7 +48,18 @@ jobs:
           codesign --verify --deep --strict "$app"
           test "$(defaults read "$PWD/$app/Contents/Info.plist" CFBundleShortVersionString)" = "$(node -p "require('./package.json').version")"
           file "$app/Contents/MacOS/MORAI"
-          ELECTRON_RUN_AS_NODE=1 "$app/Contents/MacOS/MORAI" tools/release/check-speech.cjs "$app/Contents/Resources/app" "$arch"
+          modules="$app/Contents/Resources/app/node_modules"
+          lipo "$app/Contents/MacOS/MORAI" -verify_arch arm64
+          lipo "$app/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework" -verify_arch arm64
+          lipo "$modules/sherpa-onnx-darwin-arm64/sherpa-onnx.node" -verify_arch arm64
+          lipo "$modules/@napi-rs/canvas-darwin-arm64/skia.darwin-arm64.node" -verify_arch arm64
+          find "$modules/sherpa-onnx-darwin-arm64" -type f -name '*.dylib' -print0 | while IFS= read -r -d '' f; do
+            file "$f"
+            lipo "$f" -verify_arch arm64
+          done
+          test -f "$app/Contents/Resources/app/public/speech-strategy.js"
+          test -f "$app/Contents/Resources/app/public/voice-settings.js"
+          test -f "$app/Contents/Resources/app/public/offline-dictation.js"
           cd release
           hdiutil verify MORAI-Mac-${{ matrix.arch }}.dmg
           unzip -tq MORAI-Mac-${{ matrix.arch }}.zip
