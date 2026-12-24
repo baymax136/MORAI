@@ -80,8 +80,10 @@
   #pairing #pairing-subtitle, #pairing .relay-pair-tabs { margin-bottom: 12px; }
   #pairing .relay-account-form input { margin-bottom: 12px; min-height: 46px; }
 }
-.config-head-actions:has(button) { flex-wrap: wrap; min-width: 0; }
-.config-head-actions > button { min-height: 44px; white-space: nowrap; }
-@media (max-width: 460px) {
-  .config-head:has(.config-head-actions button) { flex-wrap: wrap; }
+@container morai-config (max-width: 600px) {
+  .config-head > .config-head-actions { display: grid; grid-template-columns: repeat(4, auto); width: 100%; gap: 2px; }
+  .config-head-actions > :is(a, button) { padding-inline: 3px; white-space: normal; overflow-wrap: anywhere; }
+}
+@container morai-config (max-width: 319px) {
+  .config-head > .config-head-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

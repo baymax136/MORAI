@@ -375,10 +375,14 @@ export function installPhoneSpeech({ android, preference, savePreference, getMac
       return model.value === 'morai-lite' && !['system','host'].includes(mode.value) ? 'fast' : mode.value;
     },
     get supportsFocus() { return status && status.voiceFocus === true; },
-    async prepare(timing = {}, signal) {
+    async prepare(timing = {}, signal, hold = false) {
       const choice = mode.value;
       const began = performance.now();
-      const state = await android.speechModels();
+      // Avoid a second native model scan on every press. The foreground
+      // refresh and model manager maintain this snapshot. Native listenLocal
+      // still checks permission, installation and busy state on each start.
+      const state = hold && status?.microphoneGranted && !status.busy && !installing
+        ? status : await android.speechModels();
       if (state.engine?.supported === false) throw Error('本机暂不支持离线语音引擎，请使用配对电脑识别或系统听写。');
       if (needsEngine(state)) throw Error('请在「语音中心 → 本机输入 → 管理引擎和模型」下载离线语音引擎。');
       const selected = choosePhoneModel(state, model.value, choice);

@@ -260,6 +260,7 @@ test('Antigravity CDP adapter ignores splash tabs, types into combobox editor, a
   assert.equal(quota.group, 'Gemini Models');
   assert.deepEqual(quota.windows.map(w => [w.id, w.percent]), [['5h', 50], ['weekly', 79]]);
 
+  await assert.rejects(desktop.setModelSettings('11111111-1111-4111-8111-111111111111', { model: 'Unavailable' }), /未提供模型/);
   await desktop.setModelSettings('11111111-1111-4111-8111-111111111111', { model: 'Claude Sonnet 5.5', effort: 'low' });
   const afterModel = await page.evaluate(() => window.__agyTestState);
   assert.equal(afterModel.model, 'Claude Sonnet 5.5');

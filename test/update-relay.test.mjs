@@ -189,6 +189,10 @@ test('真实个人密钥中继把同一份签名包发到两台接收端，本�
   assert.deepEqual(switched.sort(), ['Mac', 'Windows', 'publisher']);
   assert.deepEqual(hub.status().members.map(item => item.phase), ['done', 'done']);
   assert.ok(hub.status().members.every(item => item.batch === hub.status().self.batch));
+  for (const peer of hub.status().members) {
+    assert.equal(peer.hostId, (await loadOrCreateHostIdentity(join(tmp, peer.name))).hostId);
+    assert.equal(peer.hostPublicKey, undefined);
+  }
 
   // The phone can use its current trusted group member without navigating
   // away from a conversation. Only the launcher can take the command.

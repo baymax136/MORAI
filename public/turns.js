@@ -774,7 +774,14 @@ export function createTranscript(container, request, tts, onPromote, onHandoff, 
         views.set(row.key, view);
         container.prepend(view.node);
       }
-      view.prepend(row.blocks.pop());
+      const block = row.blocks.pop();
+      view.prepend(block);
+      // Markdown rendering can use up the frame budget. Keep the adjacent
+      // prompt with its reply, including when a saved turn replaces a draft.
+      if (block.kind === 'agentMessage' && row.blocks.at(-1)?.kind === 'userMessage') {
+        view.prepend(row.blocks.pop());
+        limit--;
+      }
       if (!row.blocks.length) pending.pop();
       if (performance.now() >= deadline) break;
     }
@@ -828,11 +835,12 @@ export function createTranscript(container, request, tts, onPromote, onHandoff, 
         const blocks = turnBlocks(turn);
         if (!reachedVisible) {
           const mounted = views.get(turn.key);
-          const start = mounted ? blocks.findIndex(block => mounted.has(block.key)) : -1;
+          let start = mounted ? blocks.findIndex(block => mounted.has(block.key)) : -1;
           if (start < 0) {
             if (blocks.length) pending.push({ key: turn.key, blocks });
             continue;
           }
+          if (start && blocks[start - 1].kind === 'userMessage') start--;
           if (start) pending.push({ key: turn.key, blocks: blocks.splice(0, start) });
           reachedVisible = true;
         }

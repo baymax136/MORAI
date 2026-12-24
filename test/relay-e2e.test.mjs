@@ -185,6 +185,12 @@ test('relay config enforces HTTPS for public origins and policy guardrails block
   assert.equal(enforceRelayPolicy(cfg.policy, 'GET', '/api/configuration').allowed, false);
   assert.equal(enforceRelayPolicy(cfg.policy, 'POST', '/api/client-defaults', { codex: { permissionMode: 'full-access' } }).allowed, false);
   assert.equal(enforceRelayPolicy(cfg.policy, 'POST', '/api/client-defaults', { codex: { permissionMode: 'auto-review' } }).allowed, true);
+  for (const path of ['/api/client-defaults', '/api/configuration/client-defaults']) {
+    const policy = { allowConfiguration: true, allowFullAuto: false };
+    assert.equal(enforceRelayPolicy(policy, 'POST', path, { 'kimi-pool': { permissionMode: 'yolo' } }).allowed, false);
+    assert.equal(enforceRelayPolicy(policy, 'POST', path, { 'codex-pool': { permissions: ':danger-full-access' } }).allowed, false);
+    assert.equal(enforceRelayPolicy(policy, 'POST', path, { 'antigravity-pool': { permissionMode: 'auto' } }).allowed, true);
+  }
   assert.equal(enforceRelayPolicy(cfg.policy, 'GET', '/api/threads').allowed, true);
 });
 

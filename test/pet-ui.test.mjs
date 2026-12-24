@@ -102,6 +102,34 @@ test('Live2D gaze waits for the canvas to recover after a hidden chat becomes ac
   assert.deepEqual(errors, []);
 });
 
+test('安卓悬浮窗按可见轮廓贴边，缩放后仍贴边，移开恢复居中', {
+  skip: !executablePath && 'Chromium unavailable'
+}, async t => {
+  const { page, origin, errors } = await openPetPage(t);
+  await page.setViewportSize({ width: 78, height: 78 });
+  await page.goto(origin + '/pet-overlay.html');
+  await page.addStyleTag({ content: '.morai-pet-avatar { transition: none !important; }' });
+  const bounds = () => page.locator('.pet-body-group').evaluate(el => el.getBoundingClientRect().toJSON());
+  for (const { id } of BUILTIN_PETS) {
+    await page.evaluate(skin => window.moraiSetOverlaySettings({ skin, opacity: 1 }), id);
+    await page.evaluate(() => window.moraiSetOverlayEdges(-1, 0));
+    const left = await bounds();
+    assert.ok(Math.abs(left.x) < 1, JSON.stringify(left));
+    await page.evaluate(() => window.moraiSetOverlayEdges(1, 1));
+    const right = await bounds();
+    assert.ok(Math.abs(right.x + right.width - 78) < 1, JSON.stringify(right));
+    assert.ok(Math.abs(right.y + right.height - 78) < 1, JSON.stringify(right));
+  }
+  await page.setViewportSize({ width: 39, height: 39 });
+  await page.waitForFunction(() => document.querySelector('.morai-pet-avatar').offsetWidth === 39);
+  const small = await bounds();
+  assert.ok(Math.abs(small.x + small.width - 39) < 1, JSON.stringify(small));
+  await page.evaluate(() => window.moraiSetOverlayEdges(0, 0));
+  const center = await bounds();
+  assert.ok(Math.abs(center.x * 2 + center.width - 39) < 1, JSON.stringify(center));
+  assert.deepEqual(errors, []);
+});
+
 test('robot selection and task feedback work in the gallery and Android overlay', {
   skip: !executablePath && 'Chromium unavailable'
 }, async t => {
@@ -163,13 +191,18 @@ test('robot selection and task feedback work in the gallery and Android overlay'
     assert.ok(await robot.isVisible());
     assert.equal(await robot.getAttribute('data-crest'), crest);
   }
+  await page.setViewportSize({ width: 136, height: 168 });
   await page.route('**/vendor/l2d.js', route => route.fulfill({
     contentType: 'text/javascript',
-    body: `export function init() {
+    body: `export function init(canvas) {
       let loaded;
       return {
         on(name, fn) { if (name === 'loaded') loaded = fn; },
-        load() { window.loads++; loaded(); },
+        load() {
+          window.loads++;
+          loaded();
+          requestAnimationFrame(() => canvas.getContext('2d').fillRect(17, 42, 85, 84));
+        },
         setExpression(id) { window.effects.push('face:' + id); },
         playMotionByFile(file) { window.effects.push('motion:' + file); }
       };
@@ -183,10 +216,17 @@ test('robot selection and task feedback work in the gallery and Android overlay'
     localStorage.setItem('morai:overlay-live2d', JSON.stringify({
       id: overlay.skin, kind: 'live2d', live2dEntry: '/api/pets/assets/l2d-aabbccdd/model/test.model3.json'
     }));
+    window.moraiSetOverlayEdges(1, 0);
     window.moraiSetOverlaySettings(overlay);
     window.moraiPetCommand({ skin: overlay.skin, type: 'playLive2dExpression', args: ['smile'] });
   });
   await page.waitForFunction(() => window.loads === 1, undefined, { timeout: 5000 });
+  // A Live2D model can have different transparent margins on the two sides.
+  await page.waitForFunction(() => Math.abs(document.querySelector('.pet-live2d-canvas').getBoundingClientRect().x - 34) < 1,
+    undefined, { timeout: 3000 });
+  await page.evaluate(() => window.moraiSetOverlayEdges(-1, 0));
+  await page.waitForFunction(() => Math.abs(document.querySelector('.pet-live2d-canvas').getBoundingClientRect().x + 17) < 1,
+    undefined, { timeout: 3000 });
   assert.deepEqual(await page.evaluate(() => window.effects), ['face:smile']);
   await page.evaluate(() => {
     overlay.behavior = { clickAction: 'specific_action', clickTarget: 'tap.motion3.json' };

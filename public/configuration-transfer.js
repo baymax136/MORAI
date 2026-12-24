@@ -5,7 +5,7 @@ const groupNames = {
   settings: '常规设置', accounts: '客户端账号与登录凭证', keys: '云端服务、API 密钥和 MCP', pairing: '配对码与设备授权'
 };
 const sectionNames = {
-  ui: '使用偏好', clientDefaults: '新会话默认模型与推理强度', speech: '语音转写',
+  ui: '使用偏好', clientDefaults: '普通账号与聚合的新会话默认模型、推理强度及速度', speech: '语音转写',
   tts: '语音输出', translation: '翻译引擎'
 };
 const byId = id => document.getElementById(id);

@@ -59,7 +59,7 @@ export function launcherModes(platform = process.platform) {
   return [
     {
       id: 'cdp-guard', label: 'CDP 守护（推荐）', description: '只接入已选引擎，服务异常退出后自动重启',
-      detail: '保留 CDP 模式的桌面同步能力。服务异常退出、源码或依赖更新后会自动重启 MORAI，适合需要长期保持手机连接的电脑。',
+      detail: '保留 CDP 模式的桌面同步能力。服务异常退出后会自动恢复。安装版通过桌面更新应用修复，适合需要长期保持手机连接的电脑。',
       drawback: '使用桌面同步的引擎需要启用 CDP，首次连接可能需要重启对应应用。'
     },
     {

@@ -697,9 +697,55 @@ function mockVoice(t, opts = {}, cold = false, prepareInput) {
   });
   t.after(() => voice.cancel({ releaseMic: true }));
   prepareInput?.(input);
-  button.click();
+  if (opts.getTriggerMode?.() === 'hold') {
+    assert.equal(micRequests, 0);
+    button.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerType: 'touch', pointerId: 1 }));
+  } else button.click();
   return { button, input, voice, socket: () => ws, processor: () => worklet, fallback: () => fallback,
     micRequests: () => micRequests, feedback };
+}
+
+test('Voice 3 确认长按后才请求麦克风，音频模块冷启动和慢握手均保留首帧', async t => {
+  let ready;
+  const ui = mockVoice(t, { useVoice3: () => true, getTriggerMode: () => 'hold' },
+    () => new Promise(resolve => { ready = resolve; }));
+  assert.equal(ui.micRequests(), 0);
+  await delay(250);
+  assert.equal(ui.micRequests(), 1);
+  assert.equal(ui.button.dataset.voiceState, 'recording');
+  const ws = ui.socket();
+  assert.match(ws.url, /hold=1/);
+  const samples = new Float32Array(2048).fill(0.5);
+  ui.fallback().onaudioprocess({ inputBuffer: { getChannelData: () => samples } });
+  assert.deepEqual(ws.sent, []);
+  ready();
+  await delay(5);
+  ws.emit('ready', '', { voice3: true });
+  assert.equal(ws.sent.length, 1);
+  assert.equal(new Int16Array(ws.sent[0])[0], Math.round(0.5 * 32767));
+  assert.equal(ui.micRequests(), 1);
+  ui.button.dispatchEvent(Object.assign(new Event('pointerup'), { pointerId: 1 }));
+  await delay(340);
+  assert.equal(ws.sent.at(-1), JSON.stringify({ type: 'end' }));
+  ws.emit('done');
+});
+
+for (const layout of ['bar', 'toolbar']) {
+  test(layout + ' 隐藏整理按钮后自动整理录音，保留前面的手动草稿', async t => {
+    const calls = [];
+    const ui = mockVoice(t, {
+      getLayoutMode: () => layout, getDeliveryMode: () => 'stream', hidePolishButton: () => true,
+      polishText: async text => { calls.push(text); return { text: text.trim() + '。' }; }
+    }, false, input => { input.value = '原稿。'; });
+    await delay(10);
+    const ws = ui.socket();
+    ws.emit('ready');
+    ws.emit('final', '把这句话整理一下');
+    ws.emit('done');
+    await delay(10);
+    assert.deepEqual(calls, ['把这句话整理一下']);
+    assert.equal(ui.input.value, '原稿。把这句话整理一下。');
+  });
 }
 
 test('Voice 3 手机首次点击等待独立音频线程，不抢先启用主线程采集', async t => {

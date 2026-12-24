@@ -1,4 +1,5 @@
 import { localizeError, localizeErrorMessage } from '../public/error-text.js';
+import { renderPrimaryOverview } from '../public/primary-overview.js';
 import { engineCatalog, launcherModeFor } from '../lib/engine-selection.mjs';
 import { shortcutFromEvent, shortcutLabel } from './voice-shortcuts.js';
 
@@ -789,9 +790,52 @@ async function loadConfiguration() {
   }
 }
 
+let sharingTimer, sharingRequest = 0;
+function clearSharing() {
+  clearInterval(sharingTimer);
+  sharingRequest++;
+  $('sharing-overview').replaceChildren();
+  $('sharing-result').textContent = '';
+  $('sharing-refresh').disabled = false;
+}
+async function refreshSharing(force = false) {
+  const request = ++sharingRequest;
+  const result = $('sharing-result');
+  const root = $('sharing-overview');
+  $('sharing-refresh').disabled = true;
+  if (!root.childElementCount) result.textContent = '正在读取共享状态…';
+  try {
+    const view = await window.morai.primaryStatus(force);
+    if (request !== sharingRequest) return;
+    result.textContent = '';
+    renderPrimaryOverview(root, view);
+  } catch (error) {
+    if (request !== sharingRequest) return;
+    root.replaceChildren();
+    result.dataset.kind = 'error';
+    result.textContent = errorText(error);
+  } finally {
+    if (request === sharingRequest) $('sharing-refresh').disabled = false;
+  }
+}
+$('sharing-refresh').onclick = () => void refreshSharing(true);
+$('sharing-manage').onclick = async () => {
+  try { await window.morai.openLink('primary'); }
+  catch (error) {
+    $('sharing-result').dataset.kind = 'error';
+    $('sharing-result').textContent = errorText(error);
+  }
+};
 function activateSettingsTab(name = 'general') {
   document.querySelector('.settings-body').scrollTop = 0;
   clearInterval(groupTimer);
+  clearSharing();
+  if (name === 'primary') {
+    void refreshSharing();
+    sharingTimer = setInterval(() => {
+      if (!document.hidden && !$('sharing-refresh').disabled) void refreshSharing();
+    }, 8000);
+  }
   if (name === 'updates') {
     void groupAction('status');
     groupTimer = setInterval(() => { if (!document.hidden) void groupAction('status'); }, 3000);
@@ -824,14 +868,14 @@ function openSettings(tab = 'general') {
   const activeTab = document.querySelector(`.settings-tab[data-settings-tab="${tab}"]`);
   activeTab?.focus({ preventScroll: true });
   activeTab?.blur();
-  deferredConfiguration = tab === 'voice' || tab === 'updates';
+  deferredConfiguration = ['voice', 'updates', 'primary'].includes(tab);
   if (!deferredConfiguration) void loadConfiguration();
 }
 
 for (const tab of document.querySelectorAll('.settings-tab')) {
   tab.addEventListener('click', () => {
     activateSettingsTab(tab.dataset.settingsTab);
-    if (deferredConfiguration && !['voice', 'general', 'updates'].includes(tab.dataset.settingsTab)) {
+    if (deferredConfiguration && !['voice', 'general', 'updates', 'primary'].includes(tab.dataset.settingsTab)) {
       deferredConfiguration = false;
       void loadConfiguration();
     }
@@ -1113,6 +1157,7 @@ $('group-channel').addEventListener('change', describeChannel);
 describeChannel();
 $('settings-dialog').addEventListener('close', () => {
   clearInterval(groupTimer);
+  clearSharing();
   $('group-code').value = '';
 });
 window.morai.getState().then(value => {

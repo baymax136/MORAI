@@ -223,8 +223,7 @@ public class PetOverlayService extends Service {
         addMenuItem("返回会话", this::openMorai);
         lockButton = addMenuItem("", () -> {
             movementLocked = !movementLocked;
-            prefs.edit().putBoolean("movementLocked", movementLocked)
-                .putInt("x", position.x).putInt("y", position.y).putInt("dockSide", dockSide).apply();
+            savePosition();
             updateLockLabel();
             setMenuVisible(false);
         });
@@ -246,7 +245,7 @@ public class PetOverlayService extends Service {
         dockTab.setOnLongClickListener(view -> { openSettings(); return true; });
         root.addView(dockTab, new FrameLayout.LayoutParams(-1, -1));
 
-        position = overlayParams(dp(82), dp(86));
+        position = overlayParams(1, 1);
         dockSide = settings.dockOnEdge() ? Math.max(-1, Math.min(1, prefs.getInt("dockSide", 0))) : 0;
         docked = !movementLocked && dockSide != 0;
         // Clamp the saved anchor against the actual skin size in resize(), not the placeholder.
@@ -271,8 +270,13 @@ public class PetOverlayService extends Service {
             };
 
             private void classify(MotionEvent event) {
-                gesture = gesture.move(Math.round(event.getRawX() - startRawX),
-                    Math.round(event.getRawY() - startRawY), touchSlop, movementLocked);
+                int dx = Math.round(event.getRawX() - startRawX);
+                int dy = Math.round(event.getRawY() - startRawY);
+                gesture = gesture.move(dx, dy, touchSlop, movementLocked);
+                if (gesture == PetGesture.DRAG) {
+                    setMenuVisible(false);
+                    moveWithinScreen(startX + dx, startY + dy);
+                }
             }
 
             @Override
@@ -290,11 +294,6 @@ public class PetOverlayService extends Service {
                     case MotionEvent.ACTION_MOVE -> {
                         classify(event);
                         if (gesture != PetGesture.PRESS) main.removeCallbacks(showMenu);
-                        if (gesture == PetGesture.DRAG) {
-                            setMenuVisible(false);
-                            moveWithinScreen(startX + Math.round(event.getRawX() - startRawX),
-                                startY + Math.round(event.getRawY() - startRawY));
-                        }
                     }
                     case MotionEvent.ACTION_UP -> {
                         touching = false;
@@ -306,7 +305,7 @@ public class PetOverlayService extends Service {
                             dockSide = settings.dockOnEdge() && right > 0 && Math.min(position.x, right - position.x) <= threshold
                                 ? (position.x <= right - position.x ? -1 : 1) : 0;
                             if (dockSide != 0 && !reminderVisible) setDocked(true);
-                            prefs.edit().putInt("x", position.x).putInt("y", position.y).putInt("dockSide", dockSide).apply();
+                            savePosition();
                         } else if (gesture == PetGesture.PRESS) {
                             int slop = ViewConfiguration.get(PetOverlayService.this).getScaledDoubleTapSlop();
                             if (awaitingSecond && Math.hypot(startRawX - lastX, startRawY - lastY) <= slop) {
@@ -338,6 +337,14 @@ public class PetOverlayService extends Service {
         applySession(selected);
         windows.addView(root, position);
         floatingPet = root;
+    }
+
+    private void savePosition() {
+        // Resolve far edges against the next screen and skin size on restore.
+        getSharedPreferences("morai-pet-position", MODE_PRIVATE).edit()
+            .putInt("x", viewer.atRight() ? Integer.MAX_VALUE : position.x)
+            .putInt("y", viewer.atBottom() ? Integer.MAX_VALUE : position.y)
+            .putBoolean("movementLocked", movementLocked).putInt("dockSide", dockSide).apply();
     }
 
     private WindowManager.LayoutParams overlayParams(int width, int height) {
@@ -417,10 +424,9 @@ public class PetOverlayService extends Service {
         double height = Math.max(1, session.optDouble("height", Math.round((live2d ? 168 : 78) * scale)));
         Rect bounds = screenBounds();
         float density = getResources().getDisplayMetrics().density;
-        double fit = Math.min(1, Math.min(Math.max(1, bounds.width() - dp(4)) / (width * density),
-            Math.max(1, bounds.height() - dp(8)) / (height * density)));
-        int frameWidth = Math.max(dp(68), (int) Math.round(width * density * fit) + dp(4));
-        int frameHeight = (int) Math.round(height * density * fit) + dp(8);
+        double fit = Math.min(1, Math.min(bounds.width() / (width * density), bounds.height() / (height * density)));
+        int frameWidth = Math.max(1, (int) Math.round(width * density * fit));
+        int frameHeight = Math.max(1, (int) Math.round(height * density * fit));
         int windowWidth = docked ? dp(DOCK_WIDTH) : frameWidth;
         int windowHeight = docked ? dp(DOCK_HEIGHT) : frameHeight;
         boolean resizing = position.width != windowWidth || position.height != windowHeight;
@@ -430,10 +436,15 @@ public class PetOverlayService extends Service {
         character.setImportantForAccessibility(docked ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
         dockTab.setText(dockSide < 0 ? "›" : "‹");
         dockTab.setVisibility(docked ? View.VISIBLE : View.GONE);
+        int x = position.x, y = position.y;
+        if (!touching) {
+            if (dockSide != 0) x = dockSide < 0 ? 0 : bounds.width() - windowWidth;
+            else if (viewer.atRight()) x = bounds.width() - windowWidth;
+            if (viewer.atBottom()) y = bounds.height() - windowHeight;
+        }
         position.width = windowWidth;
         position.height = windowHeight;
-        int x = touching || dockSide == 0 ? position.x : dockSide < 0 ? 0 : bounds.width() - windowWidth;
-        moveWithinScreen(x, position.y);
+        moveWithinScreen(x, y, bounds.width() - windowWidth, bounds.height() - windowHeight);
         if (menuPosition != null) {
             positionMenu(bounds);
             windows.updateViewLayout(menuWindow, menuPosition);
@@ -515,7 +526,13 @@ public class PetOverlayService extends Service {
     private void moveWithinScreen(int x, int y, int maxX, int maxY) {
         position.x = Math.max(0, Math.min(x, maxX));
         position.y = Math.max(0, Math.min(y, maxY));
+        viewer.setEdges(edge(position.x, maxX), edge(position.y, maxY));
         if (floatingPet != null) windows.updateViewLayout(floatingPet, position);
+    }
+
+    private static int edge(int offset, int limit) {
+        if (limit <= 0) return 0;
+        return offset == 0 ? -1 : offset == limit ? 1 : 0;
     }
 
     private void scheduleRoaming() {
@@ -537,9 +554,7 @@ public class PetOverlayService extends Service {
         Rect screen = screenBounds();
         int maxX = Math.max(0, screen.width() - position.width);
         int maxY = Math.max(0, screen.height() - position.height);
-        int marginX = Math.min(dp(8), maxX / 2);
-        int marginY = Math.min(dp(8), maxY / 2);
-        Rect area = new Rect(marginX, marginY, maxX - marginX, maxY - marginY);
+        Rect area = new Rect(0, 0, maxX, maxY);
         int x = position.x, y = position.y;
         Point target;
         if (settings.movement() == PetOverlaySettings.EDGE) target = edgeTarget(area, x, y);

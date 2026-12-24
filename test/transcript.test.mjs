@@ -276,6 +276,37 @@ test('escaped desktop file headings render as downloads and leave the prompt int
   assert.deepEqual(store.publicUserInput(threadId, [{ type: 'text', text: incomplete }]), { text: incomplete, attachments: [] });
 });
 
+test('普通附件保留无扩展名、隐藏文件和二进制文件名，按会话隔离并作为下载返回', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'morai-generic-upload-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const store = attachmentStore(folder);
+  const thread = 'current';
+  const bytes = Buffer.from([0, 42, 255]);
+  const names = ['README', '.editorconfig', '源文件.ts', '图.svg', '报告.html', '数据.bin', '项目.zip', '下载.part'];
+  const ids = await Promise.all(names.map(name => store.upload(thread, name, async limit => {
+    assert.equal(limit, 20 * 1024 * 1024);
+    return bytes;
+  })));
+  const files = await store.resolve(thread, ids);
+  for (const [index, file] of files.entries()) {
+    assert.equal(file.path, join(folder, thread, ids[index], names[index]));
+    assert.equal(file.mime, 'application/octet-stream');
+    assert.equal(file.kind, 'document');
+    assert.deepEqual(await readFile(file.path), bytes);
+    assert.equal(await store.find('other', ids[index]), null);
+  }
+  const content = [{ type: 'text', text: composeDocumentInput('查看附件', files) }];
+  assert.deepEqual(store.publicUserInput(thread, content).attachments, names.map((name, index) =>
+    ({ name, kind: 'document', url: '/api/threads/current/upload/' + ids[index] })));
+  for (const [name, safe] of [['../temp', 'attachment._temp'], ['NUL', '_NUL'], ['COM1.txt', '_COM1.txt']]) {
+    const id = await store.upload(thread, name, async () => bytes);
+    assert.equal((await store.find(thread, id)).path, join(folder, thread, id, safe));
+  }
+  await assert.rejects(store.upload(thread, '..', async () => bytes), /文件名无效/);
+  await assert.rejects(store.upload(thread, '空文件', async () => Buffer.alloc(0)), /空的/);
+  await assert.rejects(store.upload(thread, '假图片.png. ', async () => bytes), { status: 415 });
+});
+
 test('uploads store valid images with the extension matching their contents', async t => {
   const folder = await mkdtemp(join(tmpdir(), 'morai-image-upload-'));
   t.after(() => rm(folder, { recursive: true, force: true }));

@@ -1306,6 +1306,39 @@ export async function initRelayTransport({ autoConnect = true, onHostChange, onT
         close: () => connection.close()
       };
     },
+    async savedPrimary(fingerprint) {
+      const matches = await Promise.all(Object.values(loadProfiles()).map(async target => {
+        const key = await computeKeyFingerprint(target.hostPublicKey).catch(() => '');
+        return key && key === fingerprint ? target.hostId : '';
+      }));
+      return matches.find(Boolean);
+    },
+    openPrimarySettings(hostId) {
+      const profiles = loadProfiles();
+      const target = Object.hasOwn(profiles, hostId) && profiles[hostId];
+      if (!target || target.hostId !== hostId || hostId === profile?.hostId) throw Error('请选择另一台已配对的电脑。');
+      const connection = pairedClient(target, { enableP2p: false });
+      return {
+        async request(input) {
+          const response = await connection.fetch('/api/configuration/primary', {
+            method: input ? 'POST' : 'GET', signal: AbortSignal.timeout(15000),
+            ...(input && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) })
+          });
+          const result = await response.json().catch(() => null);
+          if (!response.ok || !result) throw Error(result?.error || '无法读取共享设置，请检查电脑连接、版本和远程配置权限。');
+          return result;
+        },
+        close: () => connection.close()
+      };
+    },
+    async primaryInvitation(hostId, scopes) {
+      const connection = controller.openPrimarySettings(hostId);
+      try {
+        const result = await connection.request({ action: 'invite', scopes });
+        if (!result.code) throw Error('请先在目标电脑启用主力机共享。');
+        return result.code;
+      } finally { connection.close(); }
+    },
     async applyConfiguration(hostId, document, { backup = false } = {}) {
       const profiles = loadProfiles();
       const target = Object.hasOwn(profiles, hostId) ? profiles[hostId] : null;

@@ -8,7 +8,7 @@ const defaults = ['quick-theme-group', 'quick-send-behavior-group', 'quick-voice
 // Mirrored in the settings pages even when a shortcut is not pinned.
 const inPreferences = new Set([
   'quick-theme-group', 'quick-send-behavior-group', 'quick-show-voice',
-  'quick-voice-trigger-group', 'quick-voice-delivery-group', 'quick-voice-layout-group',
+  'quick-voice-trigger-group', 'quick-voice-delivery-group', 'quick-voice-layout-group', 'quick-voice-polish-group',
   'quick-voice-focus', 'quick-auto-speak', 'quick-tts-list',
   'quick-show-context', 'quick-show-token-summary', 'quick-show-quota', 'quick-show-relay-badge'
 ]);

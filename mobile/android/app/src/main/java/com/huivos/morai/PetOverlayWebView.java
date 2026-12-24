@@ -37,6 +37,7 @@ final class PetOverlayWebView extends WebView {
     private JSONObject settings;
     private final java.util.ArrayDeque<JSONObject> pendingControls = new java.util.ArrayDeque<>();
     private boolean ready;
+    private int edgeX, edgeY;
     private volatile boolean destroyed;
 
     PetOverlayWebView(Context context, Consumer<String> onReminder) {
@@ -87,10 +88,25 @@ final class PetOverlayWebView extends WebView {
             public void onPageFinished(WebView view, String url) {
                 if (!VIEWER.equals(url)) return;
                 ready = true;
+                applyEdges();
                 applySettings();
                 while (!pendingControls.isEmpty()) sendControl(pendingControls.removeFirst());
             }
         });
+    }
+
+    boolean atRight() { return edgeX > 0; }
+    boolean atBottom() { return edgeY > 0; }
+
+    void setEdges(int x, int y) {
+        if (edgeX == x && edgeY == y) return;
+        edgeX = x;
+        edgeY = y;
+        if (ready && !destroyed) applyEdges();
+    }
+
+    private void applyEdges() {
+        evaluateJavascript("window.moraiSetOverlayEdges?.(" + edgeX + "," + edgeY + ")", null);
     }
 
     void setSession(JSONObject next, PetOverlaySettings preferences) {

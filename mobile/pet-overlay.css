@@ -1,6 +1,15 @@
 html, body, .morai-pet, .morai-pet-avatar, .pet-live2d-stage, .pet-live2d-canvas { background: transparent !important; }
 html, body { overflow: hidden; }
-.morai-pet .morai-pet-avatar { filter: none !important; }
+.morai-pet .morai-pet-avatar {
+  filter: none !important;
+  transform: translate(var(--align-x, 0%), var(--align-y, 0%));
+  transition: transform .12s ease-out;
+}
+/* Keep task badges inside the window when the artwork moves to an edge. */
+.pet-robot > [class^="pet-fx-"], .pet-custom-fx {
+  transform: translate(calc(-1 * var(--align-x, 0%)), calc(-1 * var(--align-y, 0%)));
+  transition: transform .12s ease-out;
+}
 .morai-pet { left: 50% !important; top: 50% !important; transform: translate(-50%, -50%); }
 .morai-pet-bubble, .morai-pet-menu, .morai-pet-menu-backdrop { display: none !important; }
 #overlay-status {
@@ -12,3 +21,7 @@ html, body { overflow: hidden; }
 #overlay-status[data-event="complete"] { background: #166534; }
 #overlay-status[data-event="error"] { background: #991b1b; }
 .morai-pet.is-live2d[data-state="idle"] .pet-live2d-stage { animation: petFloat 4s ease-in-out infinite; }
+.morai-pet[data-state="idle"] [data-vertical-edge] :is(.pet-body-group, .pet-custom-stage, .pet-live2d-stage) { animation: none; }
+@media (max-width: 68px) {
+  #overlay-status { max-width: 100%; padding: 2px; font-size: min(11px, 21vw); }
+}

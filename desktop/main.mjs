@@ -323,6 +323,7 @@ async function startServer(mode) {
   const child = spawn(process.execPath, [join(serviceRoot, 'scripts', script)], {
     cwd: serviceRoot,
     env: { ...process.env, ...voiceInput.env(), ELECTRON_RUN_AS_NODE: '1', MORAI_DESKTOP_LAUNCHER: '1',
+      MORAI_WATCH_SOURCE: app.isPackaged ? '0' : '1',
       MORAI_LAUNCHER_SETTINGS_FILE: settingsPath, MORAI_ENABLED_ENGINES: state.engines.join(',') },
     windowsHide: true,
     detached: process.platform !== 'win32',
@@ -918,6 +919,10 @@ else {
       return { ...state, closeAction };
     });
     ipcMain.handle('configuration:get', () => configuration.view());
+    ipcMain.handle('configuration:primary-status', (event, refresh) => {
+      if (!trustedSettings(event)) throw Error('仅桌面设置窗口可查看共享状态。');
+      return configuration.primaryStatus(refresh);
+    });
     ipcMain.handle('configuration:save', (_event, revision, config) => configuration.save(revision, config));
     ipcMain.handle('configuration:pair', (_event, action, revision, code) => configuration.pair(action, revision, code));
     ipcMain.handle('configuration:long-code', () => configuration.longCode());
@@ -936,12 +941,12 @@ else {
     });
     ipcMain.handle('pairing:origin', (_event, origin) => selectQrEndpoint(origin));
     ipcMain.handle('link:open', async (event, kind) => {
-      if (['speech', 'tts'].includes(kind)) {
+      if (['speech', 'tts', 'primary'].includes(kind)) {
         if (!trustedSettings(event) || !state.managementUrl) throw new Error('请先启动 MORAI 服务。');
         const url = new URL(state.managementUrl);
         const fragment = new URLSearchParams(url.hash.slice(1));
         if (!['http:', 'https:'].includes(url.protocol) || url.pathname !== '/settings' || !fragment.get('manage'))
-          throw new Error('语音设置链接不可用，请重启服务。');
+          throw new Error('配置中心链接不可用，请重启服务。');
         fragment.set('section', 'config-' + kind);
         url.hash = fragment.toString();
         await shell.openExternal(url.href);

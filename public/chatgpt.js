@@ -6,8 +6,9 @@ import { createTranscript } from './turns.js';
 import { chatgptId, chatgptIdFromUrl, chatgptOrigin } from './chatgpt-page.js';
 import { installPhoneLogin, phoneLoginAvailable } from './chatgpt-login.js';
 import { attachmentType, imageFilename, imageFormat, maxAttachments } from './attachment-types.js';
+import { insertFolderPaths, installAttachmentDrop, prepareAttachments } from './attachment-drop.js';
 import { defaultConversationId } from './conversation-selection.js';
-import { installVoice } from './voice.js?v=voice-focus-6';
+import { installVoice } from './voice.js?v=voice-hold-2';
 import { writeSpeechRange } from './speech-tools.js';
 
 const byId = id => document.getElementById(id);
@@ -48,6 +49,8 @@ function transcriptRows(messages, active) {
 }
 
 export function installChatgpt({
+  chooseFolder,
+  sheetAction,
   transcribeSpeech,
   voiceOptions,
   voiceMachineId,
@@ -113,7 +116,7 @@ export function installChatgpt({
   const latest = byId('chatgpt-latest');
 
   let drafts = new Map();
-  let pendingFiles = new Map(); // chatId(or undefined) -> [{ id, name, kind, previewUrl }]
+  let pendingFiles = new Map(); // chatId(or undefined) -> [{ id, name, kind, size, previewUrl }]
   const lists = new Set();
   let visible = false;
   let selected, pendingReading;
@@ -151,8 +154,6 @@ export function installChatgpt({
     onLocalEnd: () => queueMicrotask(render),
     holdSlot: null, comboSlot: null, toolbarSlot: null, toolbarAnchor: null, polishButton: null
   });
-  voiceButton.addEventListener('pointerdown', () => tts?.stop?.());
-  voiceButton.addEventListener('click', () => tts?.stop?.());
 
   const openPhoneLogin = installPhoneLogin(async () => {
     if (listRequest) await listRequest;
@@ -284,7 +285,7 @@ export function installChatgpt({
       voiceButton.disabled = !canWrite && !dictating;
     }
     if (polishButton) {
-      polishButton.hidden = !caps.speechPolish || !input.value.trim();
+      polishButton.hidden = voiceOptions.hidePolishButton?.() || !caps.speechPolish || !input.value.trim();
       polishButton.disabled = !canWrite || posting;
     }
 
@@ -609,60 +610,52 @@ export function installChatgpt({
 
   async function uploadSelectedFiles(fileList) {
     const host = hostVersion;
-    const incoming = [...(fileList || [])].filter(Boolean);
-    if (!incoming.length) return;
-    const current = currentAttachments();
-    if (current.length + incoming.length > maxAttachments) {
-      feedback(`单条消息最多添加 ${maxAttachments} 个附件。`, true);
-      return;
-    }
+    const token = version;
+    const current = () => host === hostVersion && token === version && visible;
+    const incoming = Array.from(fileList ?? []);
+    if (!incoming.length || uploadingFiles || posting || input.disabled || !visible) return;
     const targetChat = selected;
     uploadingFiles++;
-    feedback('正在上传附件…');
     render();
     try {
-      const next = [];
-      for (const file of incoming) {
-        let uploadName = file.name || '';
-        let type = attachmentType(uploadName);
-        if (!type && (!file.type || file.type.startsWith('image/'))) {
-          const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
-          const detected = imageFormat(head);
-          if (detected) {
-            uploadName = imageFilename(uploadName || '截图', detected);
-            type = attachmentType(uploadName);
+      const prepared = await prepareAttachments(incoming, currentAttachments(), {
+        current,
+        chooseFolder,
+        packing: () => feedback('正在打包文件夹…'),
+        async transform(file) {
+          if (attachmentType(file.name)?.kind !== 'image' && (!file.type || file.type.startsWith('image/'))) {
+            const format = imageFormat(new Uint8Array(await file.slice(0, 12).arrayBuffer()));
+            if (format) return new File([file], imageFilename(file.name || '截图', format), { type: format.mime });
           }
+          return file;
         }
-        if (!type) {
-          feedback(`暂不支持「${file.name || '该文件'}」的文件格式。`, true);
-          continue;
-        }
-        if (file.size > type.maxBytes) {
-          feedback(`「${uploadName}」超出大小限制。`, true);
-          continue;
-        }
-        const uploader = request || ((url, opts) => fetch(url, opts).then(async r => {
-          const data = await r.json().catch(() => ({}));
-          if (!r.ok) throw new Error(data.error || '上传失败');
-          return data;
-        }));
-        if (host !== hostVersion) return;
+      });
+      if (!prepared || !current()) return;
+      const { entries, paths } = prepared;
+      insertFolderPaths(input, paths);
+      if (entries.length) feedback('正在上传附件…');
+      const uploader = request || ((url, opts) => fetch(url, opts).then(async r => {
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || '上传失败');
+        return data;
+      }));
+      for (const { file, kind } of entries) {
         const res = await uploader('/api/chatgpt/upload', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/octet-stream',
-            'X-MORAI-Filename': encodeURIComponent(uploadName)
+            'X-MORAI-Filename': encodeURIComponent(file.name)
           },
           body: file
         });
-        const previewUrl = type.kind === 'image' ? URL.createObjectURL(file) : '';
-        next.push({ id: res.id, name: uploadName, kind: type.kind, previewUrl });
+        if (!current()) return;
+        const previewUrl = kind === 'image' ? URL.createObjectURL(file) : '';
+        pendingFiles.set(targetChat, [...currentAttachments(), { id: res.id, name: file.name, kind, size: file.size, previewUrl }]);
+        renderAttachments();
       }
-      if (next.length) pendingFiles.set(targetChat, [...(pendingFiles.get(targetChat) ?? []), ...next]);
-      if (targetChat === selected) renderAttachments();
       feedback('');
     } catch (error) {
-      feedback(localizeError(error, '上传附件失败，请重试。'), true);
+      if (current()) feedback(localizeError(error, '上传附件失败，请重试。'), true);
     } finally {
       uploadingFiles = Math.max(0, uploadingFiles - 1);
       render();
@@ -1016,7 +1009,12 @@ export function installChatgpt({
   });
   exportChip?.addEventListener('click', () => openExportSheet(view));
   modelButton?.addEventListener('click', () => void openModelPicker());
-  attachButton?.addEventListener('click', () => fileInput?.click());
+  attachButton?.addEventListener('click', () => {
+    const content = showSheet('添加');
+    content.append(sheetAction('file', '选择文件', () => { closeSheet(); fileInput?.click(); }),
+      sheetAction('folder-open', '引用电脑上的文件夹', () => { closeSheet(); void uploadSelectedFiles([{ pickPath: true }]); }),
+      element('p', '引用路径只会发送文字。需要 ChatGPT 阅读文件内容时，请上传文件。', 'subtext'));
+  });
   fileInput?.addEventListener('change', () => {
     if (fileInput.files?.length) void uploadSelectedFiles(fileInput.files);
     fileInput.value = '';
@@ -1053,19 +1051,7 @@ export function installChatgpt({
     void uploadSelectedFiles(files);
   };
   form.addEventListener('paste', handlePaste);
-  form.addEventListener('dragover', event => {
-    if (!event.dataTransfer?.types?.includes('Files') || input.disabled) return;
-    event.preventDefault();
-    form.dataset.dropActive = 'true';
-  });
-  form.addEventListener('dragleave', () => { delete form.dataset.dropActive; });
-  form.addEventListener('drop', event => {
-    delete form.dataset.dropActive;
-    const files = [...(event.dataTransfer?.files || [])];
-    if (!files.length) return;
-    event.preventDefault();
-    void uploadSelectedFiles(files);
-  });
+  installAttachmentDrop(form, () => visible && !input.disabled && !attachButton?.disabled, uploadSelectedFiles);
 
   input.addEventListener('input', () => {
     drafts.set(selected, input.value);

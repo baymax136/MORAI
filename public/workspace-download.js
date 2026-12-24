@@ -146,7 +146,7 @@ export function workspaceZip(files, fetchEntry, signal, progress) {
     if (/[:\\\x00-\x1f]/.test(path) || path.split('/').some(part => !part || part === '.' || part === '..')) {
       throw Error('无法打包此路径：' + path);
     }
-    const name = encoder.encode(path);
+    const name = encoder.encode(file.directory ? path + '/' : path);
     if (name.length > 65535) throw Error('文件路径过长：' + path);
     return { file, name };
   });
@@ -213,6 +213,7 @@ export function workspaceZip(files, fetchEntry, signal, progress) {
       record.setUint32(20, size, true);
       record.setUint32(24, size, true);
       record.setUint16(28, name.length, true);
+      if (file.directory) record.setUint32(38, 0x10, true);
       record.setUint32(42, start, true);
       new Uint8Array(record.buffer).set(name, 46);
       central.push(new Uint8Array(record.buffer));

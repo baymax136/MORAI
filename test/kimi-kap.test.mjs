@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { createKimiKapClient, kapSessionPath } from '../lib/providers/kimi/kap-client.mjs';
 import { createKimiProvider } from '../lib/providers/kimi/index.mjs';
+import { installedKimiVersion, kimiCompatibility, testedKimiVersion } from '../lib/providers/kimi/compatibility.mjs';
 
 test('后台进程树退出后按原账号接回同一个运行中的 KAP，不重发消息', { timeout: 20000 }, async t => {
   const home = await mkdtemp(join(tmpdir(), 'morai-kap-restart-'));
@@ -91,6 +92,114 @@ async function register(home, port, product) {
     host: '127.0.0.1', port, pid: process.pid, product
   }));
 }
+
+test('Kimi 版本提示只使用有效的版本号，版本不同不会关闭可用接口', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'morai-kimi-version-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const file = join(home, 'dist', 'main.mjs');
+  await mkdir(join(home, 'dist'));
+  await writeFile(file, '');
+  await writeFile(join(home, 'package.json'), JSON.stringify({ name: '@moonshot-ai/kimi-code', version: '2.1.1' }));
+  assert.equal(installedKimiVersion({ command: process.execPath, argsPrefix: [file] }), '2.1.1');
+  assert.equal(kimiCompatibility(testedKimiVersion), undefined);
+  assert.equal(kimiCompatibility('invalid/token'), undefined);
+  assert.match(kimiCompatibility('2.1.1').detail, /升级至/);
+  assert.match(kimiCompatibility('2.9.10').detail, /升级至/);
+  assert.doesNotMatch(kimiCompatibility('3.0.0').detail, /升级至/);
+  assert.match(kimiCompatibility(testedKimiVersion, 'steer').summary, /不支持引导/);
+});
+
+test('小米旧版 KAP 缺少账号和协议字段时给出升级提示，不误连其他账号，升级后清除提示', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'morai-kimi-old-'));
+  await register(home, 27201, 'kimi-code-cli');
+  await writeFile(join(home, 'server.token'), 'fixture');
+  let meta = { server_version: '2.1.1', backend: 'v2' };
+  const client = createKimiKapClient({ home, cliSpec: null, fetchImpl: async url => {
+    assert.ok(url.endsWith('/meta'));
+    return Response.json({ code: 0, data: meta });
+  } });
+  const provider = createKimiProvider({ home, kapClient: client, acpClient: { close() {} } });
+  t.after(async () => { await provider.close(); await rm(home, { recursive: true, force: true }); });
+  assert.deepEqual(await client.servers(), []);
+  assert.deepEqual(client.compatibility(), { version: '2.1.1', issue: 'protocol' });
+  assert.match(provider.phoneCapabilities().operations[0][1], /2\.1\.1.*升级至/);
+  meta = { server_version: testedKimiVersion, kimi_agent_protocol_version: '1.0.0', home_dir: join(home, 'other') };
+  assert.deepEqual(await client.servers(), []);
+  assert.equal(client.compatibility().issue, undefined);
+  meta.home_dir = home;
+  assert.equal((await client.servers()).length, 1);
+  assert.equal(client.compatibility().issue, undefined);
+  assert.match(provider.phoneCapabilities().operations[0][1], /已验证/);
+});
+
+test('Kimi 能区分暂时离线和缺少版本、提问接口', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'morai-kimi-meta-'));
+  await register(home, 27203, 'kimi-code-cli');
+  await writeFile(join(home, 'server.token'), 'fixture');
+  let status = 503;
+  const client = createKimiKapClient({ home, cliSpec: null, fetchImpl: async url => {
+    if (!url.endsWith('/meta')) return new Response(null, { status: 405 });
+    if (status !== 200) return new Response(null, { status });
+    return Response.json({ code: 0, data: {
+      server_version: testedKimiVersion, kimi_agent_protocol_version: '1.0.0', home_dir: home
+    } });
+  } });
+  t.after(async () => { await client.close(); await rm(home, { recursive: true, force: true }); });
+  assert.deepEqual(await client.servers(), []);
+  assert.equal(client.compatibility().issue, undefined);
+  status = 404;
+  assert.deepEqual(await client.servers(), []);
+  assert.equal(client.compatibility().issue, 'protocol');
+  status = 200;
+  const [server] = await client.servers();
+  assert.equal(client.compatibility().issue, undefined);
+  await assert.rejects(server.request(kapSessionPath('one') + '/interactions'), /缺少审批与提问接口/);
+  assert.equal(client.compatibility().issue, 'interactions');
+});
+
+test('Kimi 新版按实际回执区分引导和排队，明确不支持 PUT 才回退，丢失响应不重发', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'morai-kimi-put-'));
+  await register(home, 27202, 'kimi-code-cli');
+  await writeFile(join(home, 'server.token'), 'fixture');
+  const sent = [];
+  let result = 'steer';
+  const client = createKimiKapClient({ home, cliSpec: null, fetchImpl: async (url, opts) => {
+    const path = new URL(url).pathname;
+    const ok = data => Response.json({ code: 0, data });
+    if (path.endsWith('/meta')) return ok({ server_version: '2.10.2', kimi_agent_protocol_version: '1.0.0', home_dir: home });
+    if (opts.method === 'GET') return ok(path.endsWith('/prompts')
+      ? { active: { status: 'running', prompt_id: 'first' }, queued: [] } : { id: 'one', activity: 'turn' });
+    sent.push([path, opts.method, JSON.parse(opts.body)]);
+    if (result === 'lost') throw Error('response lost');
+    if (result === 'gone') return Response.json({ code: 40401 }, { status: 404 });
+    if (result === 'missing' && opts.method === 'PUT') return new Response(null, { status: 405 });
+    if (result === 'unsupported') return new Response(null, { status: 404 });
+    return ok(opts.method === 'PUT' ? { accepted_as: result } : { status: 'running' });
+  } });
+  const provider = createKimiProvider({ home, kapClient: client, acpClient: { close() {} } });
+  t.after(async () => { await provider.close(); await rm(home, { recursive: true, force: true }); });
+  const send = requestId => provider.send('one', { text: '继续', requestId, delivery: 'immediate' });
+  assert.deepEqual(await send('second'), { delivery: 'steered' });
+  assert.equal(sent[0][0], '/api/v1/sessions/one/prompts/second');
+  assert.equal(sent[0][2].delivery, 'steer');
+  assert.equal(sent[0][2].prompt_id, undefined);
+  for (const kind of ['queue', 'turn']) {
+    result = kind;
+    assert.deepEqual(await send(kind), { delivery: 'next' });
+  }
+  result = 'lost';
+  await assert.rejects(send('lost'), { uncertain: true });
+  result = 'gone';
+  await assert.rejects(send('gone'), { status: 404 });
+  assert.equal(client.compatibility().issue, undefined);
+  result = 'missing';
+  assert.deepEqual(await send('retry'), { delivery: 'steered' });
+  assert.deepEqual(sent.map(r => r[1]), ['PUT', 'PUT', 'PUT', 'PUT', 'PUT', 'PUT', 'POST']);
+  assert.equal(sent.at(-1)[2].prompt_id, 'retry');
+  result = 'unsupported';
+  await assert.rejects(send('unsupported'), /缺少引导接口/);
+  assert.equal(client.compatibility().issue, 'steer');
+});
 
 test('KAP subscription filters foreign retries and retains only safe attempt metadata', { timeout: 5000 }, async t => {
   const home = await mkdtemp(join(tmpdir(), 'morai-kap-retry-'));

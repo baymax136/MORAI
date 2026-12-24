@@ -33,7 +33,7 @@ import { buildThreadIndex, desktopSidebar, mergeThreadIndex, pathKey, resolveWor
 import { applyThreadPins, setPinnedThread, setThreadPinOverride } from './lib/thread-pins.mjs';
 import { codexPlaceholderName, codexThreadTitle, createCodexThreadNaming, createThreadAutoNamer } from './lib/thread-titles.mjs';
 import { threadActivity } from './lib/thread-activity.mjs';
-import { openDesktopChat, readAllCodexTurns, readCodexTurnPage, readCodexTurns, sharedCodexEndpoint, usingCodexServer, usingSharedCodexServer, workspaceDirectory, workspaceFolders } from './lib/create-native.mjs';
+import { matchWorkspaceFolder, openDesktopChat, readAllCodexTurns, readCodexTurnPage, readCodexTurns, sharedCodexEndpoint, usingCodexServer, usingSharedCodexServer, workspaceDirectory, workspaceFolders } from './lib/create-native.mjs';
 import { createCdpHistoryReader } from './lib/cdp-history.mjs';
 import { loadCustomWorkspaces, saveCustomWorkspace } from './lib/custom-workspaces.mjs';
 import { createManagedThreads } from './lib/managed-threads.mjs';
@@ -85,7 +85,7 @@ import { accountImports } from './lib/workspace-imports.mjs';
 import { createKimiProvider } from './lib/providers/kimi/index.mjs';
 import { defaultKimiHome } from './lib/providers/kimi/platform.mjs';
 import { checkAccountAuthStatus, CLIENT_DISPLAY_NAMES, createAccountAuthManager, createAccountStore, syncKimiSharedSessionsLink } from './lib/accounts.mjs';
-import { applyCodexDesktopDefaults, codexStartSettings, loadClientDefaults, normalizeClientDefaults, publicClientDefaults, writeClientDefaults } from './lib/client-defaults.mjs';
+import { CLIENT_DEFAULT_KEYS, applyCodexDesktopDefaults, codexStartSettings, loadClientDefaults, normalizeClientDefaults, publicClientDefaults, writeClientDefaults } from './lib/client-defaults.mjs';
 import { createMcpManager, listConfiguredMcpForClient } from './lib/mcp-manager.mjs';
 import { createNotificationDispatcher, loadNotificationConfig, normalizeNotificationConfig, publicNotificationConfig, sendWebhookNotification, writeNotificationConfig } from './lib/notifications.mjs';
 import { createDesktopTaskNotifications, petStatusStream } from './lib/task-notifications.mjs';
@@ -103,6 +103,8 @@ import { exportConfiguration, maxConfigurationTransferBytes, planConfigurationIm
 import { loadRelayConfig, normalizeRelayConfig, publicRelayConfig, writeRelayConfig } from './lib/relay-config.mjs';
 import { createRelayDeviceStore, loadOrCreateHostIdentity, rotateHostIdentity } from './lib/relay-devices.mjs';
 import { createRelayHostManager } from './lib/relay-host.mjs';
+import { createPrimaryServices, followModel, sharedPreferences } from './lib/primary-services.mjs';
+import { bridgePrimarySpeech } from './lib/primary-speech.mjs';
 import { serveUpdatePeer, syncRoute } from './desktop/update-channel.mjs';
 import { createMobileUpdates, mobileRoute } from './desktop/update-mobile.mjs';
 import { updateDirectory } from './desktop/update-storage.mjs';
@@ -160,8 +162,15 @@ const translationConfigPath = join(moraiData, 'translation-config.json');
 let translationConfig = loadTranslationConfig(translationConfigPath);
 const translatorService = createTranslatorService({
   cachePath: join(moraiData, 'translation-cache.json'),
+  getRemote: () => primary.follows('translation') ? { tag: 'primary-' + primary.status(false).fingerprint,
+    translate: payload => primary.request('translate', payload) } : null,
   getConfig: () => translationConfig,
   getSpeechConfig: () => speechConfig
+});
+// Peer results can be used for local search on the working computer. Keep
+// them out of the primary computer's persistent translation history.
+const primaryTranslator = createTranslatorService({
+  getConfig: () => translationConfig, getSpeechConfig: () => speechConfig
 });
 let activeTtsClientId = '';
 const ipv6Mode = config.ipv6Mode === 'manual' && !hasLocalIpv6(config.ipv6Address) ? 'auto' : config.ipv6Mode;
@@ -298,8 +307,20 @@ let notificationConfig = loadNotificationConfig(notificationConfigPath);
 const notifyDispatcher = createNotificationDispatcher(() => notificationConfig);
 const terminalManager = createTerminalSessionManager();
 const petStore = createPetStore(moraiData);
-const getClientDefaults = client => clientDefaults[client] || null;
 const cachedClientModels = { codex: [], antigravity: [], kimi: [] };
+const clientCatalog = key => cachedClientModels[key] ?? cachedClientModels[key.replace(/-pool$/, '')];
+const primary = createPrimaryServices({
+  file: join(moraiData, 'primary-services.json'), name: machine.name,
+  identity: () => relayIdentity, relay: () => relayConfig,
+  snapshot: primarySnapshot,
+  localModels: key => ({ local: clientDefaults[key], catalog: clientCatalog(key) }),
+  changed() {
+    taskNotifications.sync();
+    if (primary.data('preferences')) void refreshClientDefaultModels();
+  }
+});
+const getClientDefaults = client => followModel(client, clientDefaults[client],
+  primary.data('preferences')?.clients?.[client], clientCatalog(client)) || null;
 const sends = openSendLedger(join(moraiData, 'send-requests.sqlite'));
 const sendingThreads = new Set();
 const antigravityCandidate = engines.includes('antigravity') && createAntigravityProvider({
@@ -481,7 +502,7 @@ function registerPool(client) {
     id: codexPoolId, label: 'Codex · 聚合', accountLabel: '聚合', pool,
     home: pool.home, workspaceMode: 'shared', sharedHome: codexHome,
     codexBinary, moraiData, uploads, onActivity, getClientDefaults
-  }) : createContinuityProvider({ client, pool, moraiData, lookup: nativeAccount, uploads, onActivity }));
+  }) : createContinuityProvider({ client, pool, moraiData, lookup: nativeAccount, uploads, onActivity, getClientDefaults }));
 }
 function inbox(client) {
   return providerRegistry.get(client + '-inbox') ?? providerRegistry.register(
@@ -494,7 +515,7 @@ function importStore(client, account, create = false) {
   if (account === codexPoolId) {
     if (!codexPoolImports && (create || existsSync(join(moraiData, 'codex-pool-imports', 'threads.json')))) {
       codexPoolImports = createContinuityProvider({
-        client: 'codex', storageName: 'codex-pool-imports', moraiData, lookup: nativeAccount, uploads, onActivity
+        client: 'codex', storageName: 'codex-pool-imports', moraiData, lookup: nativeAccount, uploads, onActivity, getClientDefaults
       });
     }
     return codexPoolImports;
@@ -826,6 +847,9 @@ const staticFiles = new Map([
   ['/configuration-updates.js', './public/configuration-updates.js', 'text/javascript'],
   ['/configuration-mcp.js', './public/configuration-mcp.js', 'text/javascript'],
   ['/configuration-transfer.js', './public/configuration-transfer.js', 'text/javascript'],
+  ['/configuration-primary.js', './public/configuration-primary.js', 'text/javascript'],
+  ['/primary-overview.js', './public/primary-overview.js', 'text/javascript'],
+  ['/primary-overview.css', './public/primary-overview.css', 'text/css'],
   ['/workspace-copy.js', './public/workspace-copy.js', 'text/javascript'],
   ['/copy-selection.js', './public/copy-selection.js', 'text/javascript'],
   ['/copy-tasks.js', './public/copy-tasks.js', 'text/javascript'],
@@ -833,6 +857,7 @@ const staticFiles = new Map([
   ['/copy-receiver.js', './public/copy-receiver.js', 'text/javascript'],
   ['/configuration.css', './public/configuration.css', 'text/css'],
   ['/app.css', './public/app.css', 'text/css'],
+  ['/voice-hold.css', './public/voice-hold.css', 'text/css'],
   ['/quick-settings.css', './public/quick-settings.css', 'text/css'],
   ['/quick-settings.js', './public/quick-settings.js', 'text/javascript'],
   ['/setting-controls.js', './public/setting-controls.js', 'text/javascript'],
@@ -887,6 +912,7 @@ const staticFiles = new Map([
   ['/tts-player.js', './public/tts-player.js', 'text/javascript'],
   ['/tts-request.js', './public/tts-request.js', 'text/javascript'],
   ['/attachment-types.js', './public/attachment-types.js', 'text/javascript'],
+  ['/attachment-drop.js', './public/attachment-drop.js', 'text/javascript'],
   ['/reference-suggestions.js', './public/reference-suggestions.js', 'text/javascript'],
   ['/task-panels.js', './public/task-panels.js', 'text/javascript'],
   ['/task-complete.mp3', './assets/酱酱.mp3', 'audio/mpeg'],
@@ -1948,12 +1974,20 @@ function readKimiDefaultModels() {
 async function refreshClientDefaultModels() {
   readKimiDefaultModels();
   await Promise.allSettled([
+    ...[...pools].map(async ([client, pool]) => {
+      if (!pool.enabled()) return;
+      const member = pool.choose('');
+      if (!member || (client !== 'codex' && member.id === client)) return;
+      const target = providerRegistry.get(client === 'codex' ? pool.id : member.id);
+      const catalog = await target?.getNewThreadSettings?.();
+      if (catalog?.models?.length && member.id === pool.choose('')?.id) cachedClientModels[pool.id] = catalog.models;
+    }),
     (async () => {
       if (!codexEnabled) return;
       const cat = await settingsCatalog().catch(() => null);
       if (cat?.models?.length) {
         cachedClientModels.codex = cat.models.map(m => ({
-          id: m.id, name: m.name || m.id, efforts: m.efforts ?? []
+          id: m.id, name: m.name || m.id, efforts: m.efforts ?? [], speeds: m.speeds
         }));
       }
     })(),
@@ -2013,7 +2047,8 @@ function configurationView() {
     codexPool: codexPool?.view(),
     pools: poolViews(),
     agents: providerRegistry.summaries(),
-    relay: relayView()
+    relay: relayView(),
+    primary: primary.status()
   };
 }
 
@@ -2022,6 +2057,13 @@ function hasManagementAccess(cookies, endpoint, request) {
   return cookies.includes(managementSession(endpoint)) || (longPairing?.enabled && (
     cookies.includes(managementSession(endpoint, longPairing.revision)) || cookies.includes(longSession(endpoint, longPairing.revision))
   ));
+}
+
+// A browser on the server can also use the computer's own LAN address.
+function sameComputerPage(request, endpoint) {
+  const localIp = request.socket.localAddress?.replace(/^::ffff:/, '');
+  return Boolean(localIp && isIP(localIp) && localIp === request.socket.remoteAddress?.replace(/^::ffff:/, '') &&
+    localIp === new URL(endpoint.origin).hostname.replace(/^\[|\]$/g, ''));
 }
 
 function phoneCapabilities(endpoint) {
@@ -2098,31 +2140,80 @@ function currentMachine() {
   machine.defaultAgent = providerRegistry.defaultId();
   machine.agents = providerRegistry.summaries();
   machine.capabilities.nativeRemoteCapture = Boolean(remoteDesktop && windowsCaptureBinary());
+  const { speech, tts } = localServiceCapabilities();
+  const fallbackSpeech = localSpeechPrivate()
+    ? speech : { ...speech, serverTranscription: false, voice3: false, streamingTranscription: false, phoneStream: false,
+      cloudTranscriptionReady: false, speechProvider: '', localSpeechPolish: false, speechPolish: false,
+      voiceRoute: { engine: 'unavailable', system: '主力机离线' } };
+  const fallbackTts = tts.ttsMode === 'local' ? tts : { ttsMode: 'browser', ttsReady: true, ttsSpeed: tts.ttsSpeed };
+  Object.assign(machine.capabilities,
+    primary.follows('speech') ? primary.data('speech') || fallbackSpeech : speech,
+    primary.follows('tts') ? primary.data('tts') || fallbackTts : tts);
+  machine.capabilities.ttsAutoSpeak = Boolean(ttsConfig.autoSpeak);
+  const shared = primary.status(false);
+  machine.capabilities.primary = shared.role === 'follower' ? { name: shared.source, online: shared.online, scopes: shared.scopes } : null;
+  return machine;
+}
+
+function localServiceCapabilities() {
+  const speech = {}, tts = {};
   const localReady = speechConfig.mode === 'local-stream' && localAsr.isReady(speechConfig.localModel);
-  const route = machine.capabilities.voiceRoute = speechRoute();
+  const route = speech.voiceRoute = speechRoute();
   const enabled = route.engine !== 'unavailable';
-  machine.capabilities.voice3 = route.engine === 'voice3';
-  machine.capabilities.streamingTranscription = enabled && (useVoice3() || localReady);
-  machine.capabilities.phoneStream = localReady;
-  machine.capabilities.speechProvider = !useVoice3() && localReady && activeVendor(speechConfig) || '';
-  machine.capabilities.cloudTranscriptionReady = !useVoice3() && (speechConfig.mode === 'cloud' || allowsCloudRefine(speechConfig));
-  machine.capabilities.localSpeechPolish = !useVoice3() && Boolean(canPolishSpeech(speechConfig) && isLocalPolish(speechConfig));
-  machine.capabilities.dictationFormat = {
+  speech.voice3 = route.engine === 'voice3';
+  speech.streamingTranscription = enabled && (useVoice3() || localReady);
+  speech.phoneStream = localReady;
+  speech.speechProvider = !useVoice3() && localReady && activeVendor(speechConfig) || '';
+  speech.cloudTranscriptionReady = !useVoice3() && (speechConfig.mode === 'cloud' || allowsCloudRefine(speechConfig));
+  speech.localSpeechPolish = !useVoice3() && Boolean(canPolishSpeech(speechConfig) && isLocalPolish(speechConfig));
+  speech.dictationFormat = {
     autoClean: speechConfig.autoCleanSpeech !== false,
     normalizeNumbers: speechConfig.normalizeNumbers !== false,
     autoPunctuation: speechConfig.autoPunctuation !== false,
     autoFormat: speechConfig.autoFormat !== false,
     autoFixTypos: speechConfig.autoFixTypos !== false
   };
-  machine.capabilities.serverTranscription = enabled && (useVoice3() || localReady || speechConfig.mode === 'cloud' ||
+  speech.serverTranscription = enabled && (useVoice3() || localReady || speechConfig.mode === 'cloud' ||
     (process.platform === 'win32' && speechConfig.mode !== 'disabled'));
-  machine.capabilities.speechPolish = !useVoice3() && Boolean(canPolishSpeech(speechConfig));
+  speech.speechPolish = !useVoice3() && Boolean(canPolishSpeech(speechConfig));
   const localTtsReady = ttsConfig.mode === 'local' && localTts.isReady(ttsConfig.localModel);
-  machine.capabilities.ttsMode = ttsConfig.mode === 'local' && !localTtsReady ? 'browser' : ttsConfig.mode;
-  machine.capabilities.ttsReady = ttsConfig.mode === 'browser' || ttsConfig.mode === 'cloud' || ttsConfig.mode === 'azure' || localTtsReady;
-  machine.capabilities.ttsAutoSpeak = Boolean(ttsConfig.autoSpeak);
-  machine.capabilities.ttsSpeed = Number.isFinite(ttsConfig.speed) ? ttsConfig.speed : 1.05;
-  return machine;
+  tts.ttsMode = ttsConfig.mode === 'local' && !localTtsReady ? 'browser' : ttsConfig.mode;
+  tts.ttsReady = ttsConfig.mode === 'browser' || ttsConfig.mode === 'cloud' || ttsConfig.mode === 'azure' || localTtsReady;
+  tts.ttsSpeed = Number.isFinite(ttsConfig.speed) ? ttsConfig.speed : 1.05;
+  return { speech, tts };
+}
+
+function primarySnapshot(scopes) {
+  const { speech, tts } = localServiceCapabilities();
+  const result = { summary: {}, descriptions: {}, cloud: [] };
+  if (scopes.includes('speech')) {
+    result.speech = speech;
+    result.summary.speech = speech.voiceRoute.engine;
+    result.descriptions.speech = [speech.voiceRoute.system, speechConfig.localOnly ? '仅本地' : '',
+      speech.speechPolish ? (speech.localSpeechPolish ? '本地纠错' : '云端纠错') : ''].filter(Boolean).join(' · ');
+    if (speechConfig.mode === 'cloud' || allowsCloudRefine(speechConfig) || activeVendor(speechConfig)) result.cloud.push('speech.audio');
+    if (canPolishSpeech(speechConfig) && !isLocalPolish(speechConfig)) result.cloud.push('speech.text');
+    // The Voice broker has a separate switch for looking up terms online.
+    // Require consent whenever this profile would permit it to do so.
+    if (speech.voice3 && speechConfig.localOnly === false && speechConfig.voice3Mode !== 'exact') result.cloud.push('speech.terms');
+  }
+  if (scopes.includes('tts')) {
+    result.tts = tts;
+    result.summary.tts = tts.ttsMode;
+    result.descriptions.tts = tts.ttsMode === 'azure' ? ttsConfig.azureVoice : '';
+    if (['cloud', 'azure'].includes(tts.ttsMode)) result.cloud.push('tts');
+  }
+  if (scopes.includes('translation')) {
+    result.translation = { engine: translationConfig.engine };
+    result.summary.translation = translationConfig.engine;
+    if (translationConfig.engine !== 'llm' || !isLocalPolish({ polishBaseUrl: translationConfig.llmBaseUrl })) result.cloud.push('translation');
+  }
+  if (scopes.includes('preferences')) result.preferences = sharedPreferences(uiPreferences, clientDefaults);
+  if (scopes.includes('notifications')) {
+    result.notifications = { enabled: Boolean(notificationConfig.enabled && notificationConfig.webhookUrl) };
+    result.summary.notifications = result.notifications.enabled ? 'enabled' : 'disabled';
+  }
+  return result;
 }
 
 async function handleProviderRequest(provider, subPath, request, response, endpoint, cookies, searchParams, long) {
@@ -2344,9 +2435,9 @@ async function handleProviderRequest(provider, subPath, request, response, endpo
       const { accepted, result } = sends.begin(ledgerKey, id, fingerprint);
       if (!accepted) return json(response, 200, result);
       taskNotifications.watch(provider, threadId);
-      void provider.send(threadId, { ...content, requestId: id }).then(() => {
+      void provider.send(threadId, { ...content, requestId: id }).then(result => {
         autoNames.sent(provider, threadId, content.text);
-        sends.finish(ledgerKey, id, 'confirmed');
+        sends.finish(ledgerKey, id, 'confirmed', result?.delivery === 'steered' ? '已发送引导' : null);
         logEvent(endpoint, `已发送 ${provider.label} 队列消息 · 会话 ${threadId.slice(0, 8)}`);
       }, error => {
         sends.finishError(ledgerKey, id, error);
@@ -2494,7 +2585,11 @@ function planBackupRestore(backup, devices, remote) {
     next.ui = { ...normalizeUiPreferences(settings.ui), updatedAt: new Date().toISOString() };
     next.clientDefaults = normalizeClientDefaults(settings.clientDefaults, clientDefaults);
     if (remote && !relayConfig.policy.allowFullAuto) {
-      for (const client of Object.keys(backupHomes)) next.clientDefaults[client].permissionMode = clientDefaults[client].permissionMode;
+      for (const key of CLIENT_DEFAULT_KEYS) {
+        for (const field of ['permissionMode', 'approvalPolicy', 'permissions']) {
+          if (Object.hasOwn(clientDefaults[key], field)) next.clientDefaults[key][field] = clientDefaults[key][field];
+        }
+      }
       skipped.push('目标电脑的公网权限策略保留了现有的客户端审批权限。');
     }
     next.network = bridgeConfig(settings.network);
@@ -2654,6 +2749,8 @@ async function handleConfigurationBackup(request, response, endpoint, hasAccess,
     const reconnectRelay = next.relay && next.relay.accessToken !== relayConfig.accessToken;
     const syncRelay = next.relay && JSON.stringify(next.relay) !== JSON.stringify(relayConfig);
     if (next.relay) relayConfig = next.relay;
+    if (syncRelay || next.devices) resetPrimaryConnection();
+    for (const device of next.devices?.devices ?? []) if (device.revoked) primary.revokeDevice(device.publicKeyB64);
     if (syncRelay || next.devices) {
       // Let the restoring device receive its result before reconfiguring tunnels.
       response.once('finish', () => setTimeout(() => {
@@ -2719,6 +2816,16 @@ async function configure(request, response, endpoint, pathname, searchParams) {
   const hasAccess = () => hasManagementAccess(cookies, endpoint, request);
   const locked = () => json(response, 401, { error: '请打开启动窗口中的管理链接，或输入当前启用的长效配对码。' });
   if (!hasAccess()) return locked();
+  if (pathname === '/api/configuration/primary') {
+    if (request.method === 'GET') return json(response, 200, primary.status());
+    const localPage = sameComputerPage(request, endpoint);
+    if (!post || (!localPage && !protectedBackupRequest(request, endpoint)) ||
+        isInternalRelayRequest(request) && (request.headers['x-morai-update-owner'] !== '1' || !relayConfig.policy.allowConfiguration)) {
+      return json(response, 403, { error: '请从本机管理页面、HTTPS 或同账号加密中继管理主力机。' });
+    }
+    const body = await readJson(request, 4096);
+    return json(response, 200, await primary.manage(body, () => hasAccess() && access.endpoints.includes(endpoint)));
+  }
   if (post && (pathname === syncRoute || pathname === mobileRoute)) {
     const relay = isInternalRelayRequest(request);
     if (!relay && pathname === syncRoute) return locked();
@@ -3156,6 +3263,7 @@ async function configure(request, response, endpoint, pathname, searchParams) {
     const existing = providerRegistry.get(pool.id);
     if (existing?.busy()) return json(response, 409, { error: '请等待聚合任务及排队消息结束后再调整账号池。' });
     pool.save(body);
+    delete cachedClientModels[pool.id];
     providerRegistry.unregister(pool.id);
     registerPool(client);
     currentMachine();
@@ -3392,6 +3500,7 @@ async function configure(request, response, endpoint, pathname, searchParams) {
     const next = normalizeRelayConfig(body, relayConfig);
     writeRelayConfig(relayConfigPath, next);
     relayConfig = next;
+    resetPrimaryConnection();
     if (relayHost) {
       if (prevToken !== next.accessToken) relayHost.reconnectAll();
       else relayHost.sync();
@@ -3403,6 +3512,7 @@ async function configure(request, response, endpoint, pathname, searchParams) {
     const body = await readJson(request);
     if (!hasAccess()) return locked();
     const device = relayDeviceStore.revoke(body?.id);
+    primary.revokeDevice(device.publicKeyB64);
     relayHost?.disconnectDevice(device.id, 'DEVICE_REVOKED');
     logEvent(endpoint, `已吊销公网设备 · ${device.name}（${device.fingerprint}）`);
     return json(response, 200, { ok: true, relay: relayView() });
@@ -3410,6 +3520,7 @@ async function configure(request, response, endpoint, pathname, searchParams) {
   if (post && pathname === '/api/configuration/relay/devices/delete') {
     const body = await readJson(request);
     if (!hasAccess()) return locked();
+    primary.revokeDevice(relayDeviceStore.findById(body?.id)?.publicKeyB64);
     relayHost?.disconnectDevice(body?.id, 'DEVICE_DELETED');
     relayDeviceStore.remove(body?.id);
     logEvent(endpoint, '已移除公网设备记录');
@@ -3424,6 +3535,7 @@ async function configure(request, response, endpoint, pathname, searchParams) {
   if (post && pathname === '/api/configuration/relay/rotate-identity') {
     if (!hasAccess()) return locked();
     relayIdentity = await rotateHostIdentity(moraiData, relayIdentity.hostId);
+    resetPrimaryConnection();
     relayDeviceStore.clearAll();
     relayHost?.reconnectAll();
     logEvent(endpoint, `已轮换公网主机身份密钥（新指纹 ${relayIdentity.fingerprint}）`);
@@ -3565,6 +3677,31 @@ async function handleChatgpt(request, response, endpoint, cookies, pathname, sea
   }
 }
 
+const primaryRoutes = new Map([['transcribe', '/api/transcribe'], ['polish', '/api/transcribe/polish'],
+  ['speak', '/api/tts/speak'], ['translate', '/api/translate']]);
+
+function resetPrimaryConnection() {
+  primary.reset();
+  void primary.refresh();
+}
+
+function effectivePreferences() {
+  const shared = primary.data('preferences')?.ui;
+  if (!shared) return uiPreferences;
+  return { ...uiPreferences, shared: { ...uiPreferences.shared, ...shared },
+    updatedAt: createHash('sha256').update(JSON.stringify([uiPreferences.updatedAt, shared])).digest('hex') };
+}
+
+function localSpeechPrivate() {
+  return ['local-stream', 'windows-offline'].includes(speechConfig.mode) && speechConfig.localOnly !== false &&
+    !activeVendor(speechConfig) && !allowsCloudRefine(speechConfig) &&
+    (!canPolishSpeech(speechConfig) || isLocalPolish(speechConfig));
+}
+
+function canUseLocalSpeech() {
+  return !primary.follows('speech') || !primary.data('speech') && localSpeechPrivate();
+}
+
 async function handleRequest(request, response) {
   response.setHeader('Cache-Control', 'no-store');
   response.setHeader('X-Content-Type-Options', 'nosniff');
@@ -3576,6 +3713,8 @@ async function handleRequest(request, response) {
   if (rawPathname === '/tts-request.js') response.setHeader('Content-Security-Policy', "default-src 'none'; connect-src https:");
   if (rawPathname === '/workspace-runner.html') response.setHeader('Content-Security-Policy', "sandbox allow-scripts allow-forms allow-downloads allow-modals; frame-ancestors 'self'; object-src 'none'");
   let pathname = rawPathname;
+  const peerAction = rawPathname.startsWith('/api/primary/') ? rawPathname.slice('/api/primary/'.length) : '';
+  if (peerAction) pathname = primaryRoutes.get(peerAction) || pathname;
   let routedAgent = '';
   let agentSubPath = '';
   if (rawPathname.startsWith('/api/agents/')) {
@@ -3603,6 +3742,32 @@ async function handleRequest(request, response) {
     return json(response, 403, { error: '请求来源与配对网页不符' });
   }
   try {
+    let member;
+    // Pin routing for the duration of the upload. A switch or revocation
+    // must not send a recording to a different computer or a new provider.
+    const source = primary.sourceId();
+    function checkService() {
+      if (response.destroyed || source !== primary.sourceId()) throw Error('共享状态已变化，请重试。');
+      if (member) primary.check(member.device, member.id, peerAction);
+    }
+    if (peerAction) {
+      if (request.method !== 'POST' || !isInternalRelayRequest(request) || request.headers['x-morai-update-owner'] !== '1') {
+        return json(response, 403, { error: '仅限已授权的副机。' });
+      }
+      const device = request.headers['x-morai-remote-device'];
+      if (['join', 'status', 'leave'].includes(peerAction)) {
+        return json(response, 200, await primary.handshake(device, peerAction, await readJson(request, 4096)));
+      }
+      member = primary.authorize(device, request.headers['x-morai-grant'], peerAction, response);
+      if (peerAction === 'notify') {
+        const body = await readJson(request);
+        checkService();
+        if (!['complete', 'approval', 'error'].includes(body?.event)) throw Error('无效通知。');
+        return json(response, 200, await notifyDispatcher({ event: body.event, dedupKey: member.id + '/' + body.dedupKey,
+          agentLabel: member.name + ' · ' + String(body.agentLabel || '').slice(0, 80),
+          threadTitle: String(body.threadTitle || '').slice(0, 200), detail: String(body.detail || '').slice(0, 1000) }));
+      }
+    }
     if (request.method === 'POST' && pathname === '/api/pair') {
       const credentials = await readJson(request);
       const long = longPairing?.enabled && (matchesCode(credentials?.code, longPairing.code) ||
@@ -3766,24 +3931,28 @@ async function handleRequest(request, response) {
     }
     if (request.method === 'GET' && pathname === '/api/ui-preferences') {
       const bucket = searchParams.get('bucket') || 'desktop';
-      if (uiPreferences.updatedAt && searchParams.get('since') === uiPreferences.updatedAt) {
+      const prefs = effectivePreferences();
+      if (prefs.updatedAt && searchParams.get('since') === prefs.updatedAt) {
         return json(response, 200, { unchanged: true });
       }
-      return json(response, 200, viewUiPreferencesForBucket(uiPreferences, bucket));
+      return json(response, 200, viewUiPreferencesForBucket(prefs, bucket));
     }
     if (request.method === 'POST' && pathname === '/api/ui-preferences') {
       const body = await readJson(request, 64 * 1024);
+      for (const key of Object.keys(primary.data('preferences')?.ui || {})) delete body.shared?.[key];
       const { prefs, changed } = mergeUiPreferences(uiPreferences, body);
       if (changed || !uiPreferences.updatedAt) {
         uiPreferences = writeUiPreferences(uiPreferencesPath, prefs);
       }
-      return json(response, 200, viewUiPreferencesForBucket(uiPreferences, body?.bucket));
+      return json(response, 200, viewUiPreferencesForBucket(effectivePreferences(), body?.bucket));
     }
     if (request.method === 'POST' && pathname === '/api/translate') {
       const body = await readJson(request, 256 * 1024);
+      checkService();
       const items = Array.isArray(body?.items) ? body.items : [];
       const targetLang = typeof body?.targetLang === 'string' ? body.targetLang : 'zh-CN';
-      const output = await translatorService.translateBatch(items, targetLang);
+      const output = await (member ? primaryTranslator : translatorService).translateBatch(items, targetLang);
+      if (member) for (const item of output.results) if (item.error) item.error = '主力机翻译失败。';
       return json(response, 200, { ok: true, ...output });
     }
     if (request.method === 'GET' && pathname === '/api/pets') {
@@ -4038,9 +4207,13 @@ async function handleRequest(request, response) {
       }
       return json(response, 200, { ...page.view, historyCursor: page.cursor });
     }
-    if (request.method === 'POST' && pathname === '/api/workspaces/folders') {
+    if (request.method === 'POST' && (pathname === '/api/workspaces/folders' || pathname === '/api/workspaces/folder-match')) {
       if (!hasManagementAccess(cookies, endpoint)) {
         return json(response, 403, { error: '用长效配对码配对，或解锁配置中心，即可浏览电脑上的文件夹。' });
+      }
+      if (pathname === '/api/workspaces/folder-match') {
+        const { matches } = await matchWorkspaceFolder(await readJson(request) ?? {});
+        return json(response, 200, { matches, local: !fromRelay && sameComputerPage(request, endpoint) });
       }
       const { path } = await readJson(request) ?? {};
       if (path != null && (typeof path !== 'string' || path.length > 32767)) {
@@ -4055,6 +4228,17 @@ async function handleRequest(request, response) {
       return json(response, 201, result);
     }
     if (request.method === 'POST' && pathname === '/api/transcribe') {
+      if (!member && !canUseLocalSpeech()) {
+        const controller = new AbortController();
+        response.once('close', () => { if (!response.writableEnded) controller.abort(); });
+        const headers = {};
+        for (const field of ['x-morai-audio-format', 'x-morai-audio-live', 'x-morai-audio-refine']) {
+          if (request.headers[field]) headers[field] = request.headers[field];
+        }
+        const audio = await readBody(request, maxRecordingBytes);
+        checkService();
+        return json(response, 200, await primary.request('transcribe', audio, { headers, signal: controller.signal }));
+      }
       if (speechConfig.mode === 'disabled') return json(response, 409, { error: '请先在配置中心启用语音转写。' });
       const limit = speechConfig.enabled ? 3 : 1;
       if (transcribing >= limit) return json(response, 429, { error: '电脑正在转写另一段录音，请稍后重试。' });
@@ -4065,6 +4249,7 @@ async function handleRequest(request, response) {
       const refine = request.headers['x-morai-audio-refine'] === '1';
       try {
         const audio = await readBody(request, maxRecordingBytes);
+        checkService();
         const config = speechConfig;
         if (speechRoute(config).engine === 'unavailable') return json(response, 409, { error: '所选的本地引擎不可用，请检查电脑识别设置。' });
       if (config.mode === 'disabled') return json(response, 409, { error: '语音转写已停用。' });
@@ -4090,10 +4275,15 @@ async function handleRequest(request, response) {
     }
     if (request.method === 'POST' && pathname === '/api/transcribe/polish') {
       const body = await readJson(request, 32_000);
+      checkService();
       const raw = typeof body?.text === 'string' ? body.text.trim() : '';
       if (!raw || raw.length > 6000) return json(response, 400, { error: '请提供 1–6000 字的待整理文本。' });
       const controller = new AbortController();
       response.once('close', () => { if (!response.writableEnded) controller.abort(); });
+      if (!member && !canUseLocalSpeech()) {
+        return json(response, 200, await primary.request('polish', { text: raw, localPreview: !!body.localPreview,
+          repunctuate: !!body.repunctuate }, { signal: controller.signal }));
+      }
       if (canPolishSpeech(speechConfig) && (!body?.localPreview || isLocalPolish(speechConfig))) {
         const text = await polishWithLlm(raw, speechConfig, controller.signal);
         return json(response, 200, { text, engine: 'llm' });
@@ -4134,22 +4324,25 @@ async function handleRequest(request, response) {
     }
     if (request.method === 'POST' && pathname === '/api/tts/speak') {
       const body = await readJson(request, 32_000);
+      checkService();
       const raw = typeof body?.text === 'string' ? body.text.trim() : '';
       if (!raw || raw.length > 4000) return json(response, 400, { error: '请提供 1–4000 字的朗读内容。' });
       const clientId = typeof body?.clientId === 'string' ? body.clientId.trim().slice(0, 80) : '';
       const isAuto = Boolean(body?.auto);
-      if (clientId && /^[a-z0-9._-]+$/i.test(clientId)) {
+      if (!member && clientId && /^[a-z0-9._-]+$/i.test(clientId)) {
         if (isAuto && activeTtsClientId && clientId !== activeTtsClientId) {
           response.writeHead(204);
           return response.end();
         }
         if (!isAuto || !activeTtsClientId) activeTtsClientId = clientId;
       }
-      const speed = Number.isFinite(Number(body?.speed)) ? Number(body.speed) : ttsConfig.speed;
+      const speed = Number.isFinite(Number(body?.speed)) ? Number(body.speed) : primary.data('tts')?.ttsSpeed ?? ttsConfig.speed;
       const controller = new AbortController();
       response.once('close', () => { if (!response.writableEnded) controller.abort(); });
       let audio;
-      if (ttsConfig.mode === 'local' && localTts.isReady(ttsConfig.localModel)) {
+      if (!member && primary.follows('tts') && (primary.data('tts') || ttsConfig.mode !== 'local')) {
+        audio = await primary.request('speak', { text: raw, ...(body.speed === undefined ? {} : { speed }) }, { signal: controller.signal });
+      } else if (ttsConfig.mode === 'local' && localTts.isReady(ttsConfig.localModel)) {
         audio = await localTts.synthesize(raw, {
           modelId: ttsConfig.localModel,
           speakerId: Number.isInteger(body?.speakerId) ? body.speakerId : ttsConfig.localSpeakerId,
@@ -4330,6 +4523,7 @@ async function handleRequest(request, response) {
     }
     return json(response, 404, { error: '找不到该会话或操作' });
   } catch (error) {
+    if (peerAction && !response.headersSent) return json(response, error.status || 502, { error: '主力机请求未完成。' });
     if (!response.headersSent && threadRoute && action === 'activate' &&
         ['THREAD_OPEN_UNCONFIRMED', 'THREAD_NOT_VISIBLE', 'THREAD_WINDOW_AMBIGUOUS'].includes(error.code)) {
       return json(response, error.status || 409, { error: localizeError(error), code: error.code });
@@ -4340,6 +4534,14 @@ async function handleRequest(request, response) {
 }
 
 const speechWsServer = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
+
+async function speechProjectTerms(context) {
+  if (context?.type !== 'context' || typeof context.thread !== 'string' || !context.thread || context.thread.length > 240) return [];
+  const agent = typeof context.agent === 'string' ? context.agent : 'codex';
+  const row = providerRegistry.has(agent) && (agent === 'codex' ? findThread(context.thread)
+    : providerRegistry.get(agent)?.findThread?.(context.thread));
+  return projectSpeechTerms(row?.cwd);
+}
 const terminalWsServer = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
 
 function attachSpeechStreamingUpgrade(server) {
@@ -4348,7 +4550,8 @@ function attachSpeechStreamingUpgrade(server) {
     if (!endpoint) { socket.write('HTTP/1.1 421 Misdirected Request\r\n\r\n'); socket.destroy(); return; }
     const { pathname, searchParams } = new URL(request.url || '/', endpoint.origin);
     if (pathname === '/api/activity/shared') return activityAccess.upgrade(request, socket, head, endpoint);
-    if (pathname !== '/api/transcribe/stream' && pathname !== '/api/terminal/ws') {
+    const peerStream = pathname === '/api/primary/stream';
+    if (!peerStream && pathname !== '/api/transcribe/stream' && pathname !== '/api/terminal/ws') {
       socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
       socket.destroy();
       return;
@@ -4388,12 +4591,26 @@ function attachSpeechStreamingUpgrade(server) {
       });
       return;
     }
+    if (peerStream) {
+      try {
+        if (!isInternalRelayRequest(request) || request.headers['x-morai-update-owner'] !== '1') throw Error();
+        primary.authorize(request.headers['x-morai-remote-device'], searchParams.get('id'), 'stream', socket);
+      } catch {
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        return socket.destroy();
+      }
+    }
     const delivery = ['whole', 'hybrid'].includes(searchParams.get('delivery'))
       ? searchParams.get('delivery')
       : 'stream';
     speechWsServer.handleUpgrade(request, socket, head, ws => {
+      if (!peerStream && !canUseLocalSpeech()) {
+        try { return bridgePrimarySpeech(ws, searchParams, primary.stream(), speechProjectTerms); }
+        catch { return ws.close(1011, 'Primary unavailable'); }
+      }
       let session;
       let alive = true;
+      const initialSpeech = speechConfig;
       let revisedDuringPause = false, phone;
       const aligned = searchParams.get('phone') === '1';
       const sendJson = payload => {
@@ -4419,17 +4636,12 @@ function attachSpeechStreamingUpgrade(server) {
         return ws.close(1008, 'Voice settings changed');
       }
       async function prepare(context) {
+        if (peerStream && initialSpeech !== speechConfig) throw Error('语音转写配置已变更，请重新开始。');
         if (speechConfig.mode !== 'local-stream' || !localAsr.isReady(speechConfig.localModel)) {
           throw new Error('本地开源流式模型尚未部署或未启用，请在配置中心一键部署。');
         }
         const config = speechConfig;
-        const terms = [];
-        if (context?.type === 'context' && typeof context.thread === 'string' && context.thread && context.thread.length <= 240) {
-          const agent = typeof context.agent === 'string' ? context.agent : 'codex';
-          const row = providerRegistry.has(agent) && (agent === 'codex' ? findThread(context.thread)
-            : providerRegistry.get(agent)?.findThread?.(context.thread));
-          terms.push(...await projectSpeechTerms(row?.cwd));
-        }
+        const terms = peerStream ? [] : await speechProjectTerms(context);
         if (!alive) return;
         if (config !== speechConfig) throw new Error('语音转写配置已变更，请重新开始。');
         const hotwords = selectHotwords([...selectHotwords(context?.words), ...terms]);
@@ -4469,7 +4681,7 @@ function attachSpeechStreamingUpgrade(server) {
         logEvent(endpoint, `已开启本地语音（${delivery === 'whole' ? '整段' : delivery === 'hybrid' ? '预览+精修' : '流式'} · ${session.modelId}）`);
       }
       function unavailable(error) {
-        sendJson({ type: 'error', error: localizeError(error, '无法启动本地流式语音引擎。') });
+        sendJson({ type: 'error', error: peerStream ? '主力机语音引擎暂不可用，请检查识别设置。' : localizeError(error, '无法启动本地流式语音引擎。') });
         ws.close(1011, 'ASR unavailable');
       }
       let contextTimer;
@@ -4534,7 +4746,7 @@ function attachSpeechStreamingUpgrade(server) {
           }
         } catch (error) {
           if (phone) { phone.close(); return unavailable(error); }
-          sendJson({ type: 'error', error: localizeError(error, '实时语音解码异常。') });
+          sendJson({ type: 'error', error: peerStream ? '主力机实时语音解码异常。' : localizeError(error, '实时语音解码异常。') });
         }
       });
 
@@ -4575,9 +4787,11 @@ const activityAccess = createActivityAccess(conversationActivity, () => longPair
   activityFeed, endpoint => access.endpoints.includes(endpoint));
 const taskNotifications = createDesktopTaskNotifications({
   activity: conversationActivity,
-  enabled: () => Boolean(notificationConfig.enabled && notificationConfig.webhookUrl),
+  enabled: () => primary.follows('notifications') ? !!primary.data('notifications')?.enabled
+    : Boolean(notificationConfig.enabled && notificationConfig.webhookUrl),
   sources: () => providerRegistry.list().map(provider => provider.id === 'codex' ? codexNotificationSource : provider),
-  notify: notifyDispatcher
+  notify: alert => primary.follows('notifications')
+    ? primary.request('notify', alert).catch(() => ({ sent: false })) : notifyDispatcher(alert)
 });
 taskNotifications.sync();
 
@@ -4610,6 +4824,8 @@ relayHost = createRelayHostManager({
   onEvent: message => logEvent({ label: '公网E2EE' }, message)
 });
 relayHost.sync();
+void primary.refresh();
+const primaryTimer = setInterval(() => void primary.refresh(), 20000).unref();
 if (relayConfig.enabled && relayConfig.relays.length) {
   console.log(`公网 E2EE 主备中继已启用 · 节点 ${relayConfig.relays.join(' / ')} · 主机指纹 ${relayIdentity.fingerprint}`);
 }
@@ -4650,6 +4866,8 @@ async function shutdown() {
   shuttingDown = true;
   translatorService.flushCacheNow();
   taskNotifications.close();
+  clearInterval(primaryTimer);
+  primary.close();
   mobileUpdates?.close();
   activityFeed.close();
   relayHost?.close();

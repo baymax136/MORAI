@@ -214,6 +214,8 @@ test('安卓语音偏好允许选择模型，低功耗优先轻量，协同授�
     const timing = {};
     const again = await control.prepare(timing);
     if (!again.share || !(timing.modelsMs >= 0) || timing.consentMs != null) throw Error('已授权的复核应直接开始');
+    android.speechModels = () => { throw Error('长按时不应再次扫描已就绪的模型'); };
+    if (!(await control.prepare({}, null, true)).share) throw Error('长按仍需使用已确认的复核授权');
     host = 'two';
     return [saved.get('phone-speech-mode'), denied, request.share, request.canShare(), request.model,
       choosePhoneModel({ ...status, limited: true }, 'auto', 'balanced'), choosePhoneModel(status, 'zipformer', 'paired')];
@@ -739,6 +741,168 @@ test('手机未配对可直接离线听写，预览、追加、还原和取消�
     assert.deepEqual(o.hotwords, []);
   }
   assert.deepEqual(requests, []);
+});
+
+test('网页和安卓的详细设置独占一整行，兼容中继旧菜单', { skip: !executablePath }, async t => {
+  const page = await fixture(t);
+  await page.addStyleTag({ url: '/app.css' });
+  await page.evaluate(async () => {
+    const html = new DOMParser().parseFromString(await (await fetch('/index.html')).text(), 'text/html');
+    const menu = html.querySelector('#settings-menu');
+    document.body.replaceChildren(menu);
+    menu.hidden = false;
+  });
+  for (const legacy of [false, true]) {
+    if (legacy) await page.evaluate(() => {
+      const links = document.createElement('div');
+      links.className = 'settings-menu-links';
+      const button = document.querySelector('#settings-open-full');
+      button.replaceWith(links);
+      links.append(button);
+      document.head.appendChild(document.createElement('style')).textContent =
+        '.settings-menu-links { display:grid; grid-template-columns:1fr 1fr }';
+    });
+    for (const width of [320, 390, 1280]) {
+      await page.setViewportSize({ width, height: 780 });
+      const button = await page.locator('#settings-open-full').boundingBox();
+      const home = await page.locator('.settings-menu-home').boundingBox();
+      assert.ok(button.width > 240 && Math.abs(button.width - home.width) < 1);
+      assert.equal(button.x, home.x);
+      assert.ok(button.y + button.height <= home.y);
+    }
+  }
+});
+
+test('安卓通过已配对电脑管理共享，保留会话并隔离慢响应和权限拒绝', { skip: !executablePath }, async t => {
+  const page = await fixture(t, `
+    export function createRelayClient({ hostId, relays }) {
+      return {
+        connect: async () => {}, busy: () => false, close: () => window.closedPeers.push(hostId),
+        status: () => ({ hostId, state: 'connected', transport: 'relay', relays, activeRelayOrigin: relays[0] }),
+        async fetch(path, init) {
+          const body = init.body ? JSON.parse(init.body) : {};
+          window.calls.push([hostId, path, body.action || init.method]);
+          if (hostId === 'slow') await new Promise(resolve => { window.releaseSlow = resolve; });
+          if (hostId === 'locked') return Response.json({error:'电脑已禁止远程配置'}, {status:403});
+          if (body.action === 'preview') return Response.json({name:'主机',fingerprint:'test',scopes:['tts']});
+          if (body.action === 'join') window.side.scopes = body.scopes;
+          return Response.json(hostId === 'slow' ? window.main : window.side);
+        }
+      };
+    }`);
+  await page.setViewportSize({ width: 360, height: 760 });
+  for (const url of ['/app.css', '/configuration.css', '/primary-overview.css']) await page.addStyleTag({ url });
+  await page.addStyleTag({ path: fileURLToPath(new URL('../mobile/android.css', import.meta.url)) });
+  await page.evaluate(async () => {
+    const html = new DOMParser().parseFromString(await (await fetch('/index.html')).text(), 'text/html');
+    const panel = html.querySelector('#config-primary');
+    document.body.replaceChildren(panel);
+    panel.hidden = false;
+    const { initRelayTransport } = await import('/relay-transport.js');
+    const { installPrimaryPanel } = await import('/configuration-primary.js');
+    const { BUILTIN_RELAY_ORIGINS: relays } = await import('/relay-origins.mjs');
+    const { generateIdentityKeyPair } = await import('/tunnel-crypto.mjs');
+    const profiles = {};
+    for (const hostId of ['slow', 'main', 'side', 'locked']) {
+      const { publicKeyB64, fingerprint } = await generateIdentityKeyPair();
+      profiles[hostId] = { hostId, hostPublicKey: publicKeyB64, relays, machineName: hostId };
+      if (hostId === 'main') window.fingerprint = fingerprint;
+    }
+    localStorage.setItem('morai:relay:profiles:v1', JSON.stringify(profiles));
+    localStorage.setItem('morai:relay:active-host:v1', 'main');
+    window.__moraiAndroid = { relayOrigin: relays[0], relayRequest: async () => ({}),
+      loadIdentity: async () => null, saveIdentity: async () => {}, measureRelay: async () => 100 };
+    window.calls = [];
+    window.closedPeers = [];
+    await initRelayTransport();
+    window.side = { role:'follower', machine:'副机', available:true, source:'主机', fingerprint:window.fingerprint,
+      online:true, confirmed:['speech','tts'], scopes:['speech','tts'], settings:{summary:{tts:'cloud'}} };
+    window.main = { role:'primary', machine:'主机', available:true, fingerprint:window.fingerprint,
+      members:[{ ...window.side, name:'副机', id:'a' }, { ...window.side, name:'另一台', id:'b', online:false }] };
+    window.panel = installPrimaryPanel(async (path, body) => {
+      window.calls.push(['main', path, body?.action || 'GET']);
+      return body?.action === 'invite' ? { code:'once' } : window.main;
+    }, { changed: () => window.changed = true, report: (id, e) => document.getElementById(id).textContent = e.message });
+    window.panel.display(window.main);
+    window.panel.show(true);
+  });
+  const manager = page.locator('#primary-managed');
+  assert.match(await page.locator('.sharing-count').textContent(), /1 \/ 2/);
+  await page.locator('.sharing-device').nth(1).click();
+  assert.match(await page.locator('.sharing-subhead').textContent(), /另一台/);
+  await manager.selectOption('slow');
+  await page.waitForFunction(() => !!window.releaseSlow);
+  await manager.selectOption('side');
+  await page.waitForFunction(() => document.querySelector('#primary-target').value === 'main');
+  await page.evaluate(() => window.releaseSlow());
+  assert.equal(await page.locator('.sharing-machine').textContent(), '副机');
+  assert.equal(await page.locator('#primary-target option[value=side]').count(), 0);
+  assert.equal(await page.locator('#config-primary').evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
+  await page.locator('#primary-scopes [value=speech]').uncheck();
+  page.once('dialog', async dialog => {
+    assert.match(dialog.message(), /副机.*主机/);
+    await dialog.accept();
+  });
+  await page.click('#primary-join');
+  await page.waitForFunction(() => window.side.scopes.length === 1);
+  assert.deepEqual(await page.evaluate(() => window.side.scopes), ['tts']);
+  assert.deepEqual(await page.evaluate(() => window.calls.filter(c => c[2] !== 'GET')),
+    ['invite', 'preview', 'join'].map((action, i) => [i ? 'side' : 'main', '/api/configuration/primary', action]));
+  assert.equal(await page.evaluate(() => window.panel.current().role), 'primary');
+  assert.equal(await page.evaluate(() => window.__moraiRelay.getStatus().hostId), 'main');
+  assert.equal(await page.evaluate(() => !!window.changed), false);
+  await manager.selectOption('locked');
+  await page.getByText('电脑已禁止远程配置').waitFor();
+  assert.equal(await page.locator('#primary-setup').isVisible(), false);
+  assert.equal(await page.locator('.sharing-machine').count(), 0);
+  await page.evaluate(() => window.panel.show(false));
+  assert.equal(await page.locator('.sharing-machine').textContent(), '主机');
+  assert.deepEqual(await page.evaluate(() => window.closedPeers), ['slow', 'side', 'locked']);
+});
+
+test('配置中心顶部操作样式一致，详细设置占整行，常用屏幕可直接看到完整导航', { skip: !executablePath }, async t => {
+  const page = await fixture(t);
+  await page.setViewportSize({ width: 360, height: 640 });
+  for (const url of ['/app.css', '/configuration.css', '/quick-settings.css']) await page.addStyleTag({ url });
+  await page.addStyleTag({ path: fileURLToPath(new URL('../mobile/android.css', import.meta.url)) });
+  await page.addScriptTag({ path: fileURLToPath(new URL('../mobile/android-start.js', import.meta.url)) });
+  await page.evaluate(async () => {
+    const { installConfiguration } = await import('/configuration.js');
+    const html = new DOMParser().parseFromString(await (await fetch('/index.html')).text(), 'text/html');
+    const config = html.getElementById('configuration');
+    document.body.replaceChildren(html.querySelector('.settings-menu-footer'), config);
+    document.documentElement.style.setProperty('--page-scale', '.8');
+    document.dispatchEvent(new Event('DOMContentLoaded'));
+    config.hidden = false;
+    document.getElementById('config-nav-more-quick').hidden = false;
+    installConfiguration(async () => ({
+      machine: '测试电脑', config: { origins: [], ipv6Mode: 'off' }, listenHosts: [], endpoints: [], accounts: []
+    }), { getMachineId: () => 'fixture' }).open();
+  });
+  const box = selector => page.locator(selector).boundingBox();
+  assert.equal((await box('#settings-open-full')).width, (await box('.settings-menu-home')).width);
+  await page.locator('.settings-menu-footer').evaluate(el => el.remove());
+  const actions = await page.locator('.config-head-actions > *').evaluateAll(nodes => nodes.map(node => {
+    const style = getComputedStyle(node);
+    return [node.offsetTop, node.offsetHeight, style.fontSize, style.borderWidth, style.backgroundColor];
+  }));
+  assert.equal(actions.length, 4);
+  for (const action of actions) assert.deepEqual(action, actions[0]);
+  const nav = page.locator('#config-nav');
+  await page.click('#config-nav-toggle');
+  await nav.locator('[href="#config-updates"]').waitFor();
+  const fits = () => nav.evaluate(el => el.scrollHeight === el.clientHeight && el.getBoundingClientRect().bottom <= innerHeight);
+  assert.ok(await fits());
+  await page.evaluate(() => document.documentElement.style.setProperty('--page-scale', '1'));
+  await page.setViewportSize({ width: 320, height: 568 });
+  assert.ok(await fits());
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await nav.locator('[href="#config-translation"]').click();
+  assert.equal(await page.evaluate(() => window.scrollY), 0);
+  assert.equal((await box('#config-ui-lang')).height, (await box('#config-translation-save')).height);
+  assert.ok(await page.locator('#config-translation-save').evaluate(el => el.offsetHeight <= 3 * parseFloat(getComputedStyle(el).fontSize)));
+  await page.setViewportSize({ width: 1280, height: 720 });
+  assert.ok(await fits());
 });
 
 test('电脑识别可组合 CPU、GPU 与成稿设置，切换个人账号时登录卡片跟随对应账号', { skip: !executablePath }, async t => {

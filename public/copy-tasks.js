@@ -64,6 +64,36 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
     return 'morai:copy-tasks:' + machineId;
   }
 
+  // Keep only directory pairs, independently of message history. Reconnect
+  // using the current paired computer list, never a stored relay credential.
+  function syncDirectories(key) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(key.replace('morai:copy-tasks:', 'morai:sync-dirs:')) || '[]');
+      if (Array.isArray(saved)) return saved.filter(pair => pair?.local && pair?.target && pair?.remote);
+    } catch { /* The paths can still be entered manually. */ }
+    return [];
+  }
+
+  function rememberDirectories(key, rows) {
+    const pairs = [];
+    for (const row of rows) {
+      if (!canSyncRow(row)) continue;
+      const spec = row.retrySpec;
+      const target = spec.destMachineId || spec.destHostId || spec.destOrigin;
+      const remote = row.syncDirection === 'pull' ? spec.remoteDir : row.dest;
+      if (target && remote) pairs.push({ local: row.sourceRoot, target, remote, at: row.updatedAt || 0 });
+    }
+    if (!pairs.length) return;
+    const latest = new Map();
+    for (const pair of [...syncDirectories(key), ...pairs].sort((a, b) => b.at - a.at)) {
+      const id = JSON.stringify([pair.local, pair.target]);
+      if (!latest.has(id)) latest.set(id, pair);
+    }
+    try {
+      localStorage.setItem(key.replace('morai:copy-tasks:', 'morai:sync-dirs:'), JSON.stringify([...latest.values()].slice(0, 100)));
+    } catch { /* Storage unavailable. */ }
+  }
+
   function loadRowsForKey(key) {
     if (!byMachine.has(key)) {
       let rows = [];
@@ -76,6 +106,7 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
             : '页面已切换，尚未确认接收结果，请重试核对。' };
         });
       } catch { rows = []; }
+      rememberDirectories(key, rows);
       byMachine.set(key, rows);
     }
     return byMachine.get(key);
@@ -296,6 +327,7 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
         if (result.wireBytes != null) row.wireBytes = result.wireBytes;
         row.currentFile = result?.noChanges ? '所选范围无需同步' : '校验通过，已保存';
         row.updatedAt = Date.now();
+        rememberDirectories(key, [row]);
         persist(key, rows);
         row._onUpdate?.(row, result);
         emitChange({ type: 'done', task: row, result });
@@ -568,6 +600,10 @@ export function createCopyTaskManager({ getMachineId, indicator, onToast, onOpen
     cancelTask,
     removeTask,
     clearFinished,
+    syncDirectories(root) {
+      const { key } = loadRows();
+      return syncDirectories(key).filter(pair => pair.local === root);
+    },
     refresh: refreshIndicator,
     getRows: () => combinedRows(),
     activeCount: () => activeRows().length,

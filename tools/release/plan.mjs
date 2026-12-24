@@ -82,8 +82,11 @@ export function makePlan(previous, paths, date, opts={}) {
   const batch = validateId(version+'-'+date.replaceAll('-',''));
   const next = { batch };
   for (const p of platforms) {
-    const old = versionOf(validateId(previous[p]));
+    const published = versionOf(validateId(previous[p]));
     if (!selected.has(p)) { next[p] = previous[p]; continue; }
+    // A same-signature APK distributed to the update group may be ahead of the website.
+    const old = p === 'android' && opts.localAndroid && newer(validate(opts.localAndroid),published)
+      ? opts.localAndroid : published;
     const v = desktop && ['windows','macos'].includes(p) ? desktop : validate(opts.versions?.[p] || increment(old));
     if (!newer(v,old)) throw Error(labels[p]+' 版本必须高于 '+old);
     next[p]=v+'-'+batch.split('-')[1];

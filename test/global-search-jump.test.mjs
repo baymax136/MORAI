@@ -7,7 +7,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { chromium } from 'playwright-core';
+import { unzipSync } from 'fflate';
+import { matchWorkspaceFolder } from '../lib/create-native.mjs';
 import { createKimiProvider } from '../lib/providers/kimi/index.mjs';
+import { kimiCompatibility, testedKimiVersion } from '../lib/providers/kimi/compatibility.mjs';
 import { createThreadReads } from '../lib/thread-reads.mjs';
 import { searchThreadTranscripts } from '../lib/thread-search.mjs';
 
@@ -365,6 +368,148 @@ test('常用设置支持选择、排序和恢复默认，临时展开不改变�
   assert.deepEqual(errors, []);
 });
 
+test('页面缩放与文字大小各自锁定，重置和远程同步只影响未锁定项', { skip: !chrome }, async t => {
+  const { page, errors } = await openSidebarFixture(t);
+  const open = async () => {
+    await page.click('#settings-trigger');
+    await page.click('#settings-open-full');
+  };
+  await open();
+  const scale = page.locator('#config-page-scale');
+  const text = page.locator('#config-text-scale');
+  const reset = page.locator('#config-reset-scale');
+  const lock = key => page.locator('#config-browser [data-lock-for="' + key + '"]');
+  const change = (control, value) => control.evaluate((el, value) => {
+    el.value = value;
+    el.dispatchEvent(new Event('input'));
+    el.dispatchEvent(new Event('change'));
+  }, value);
+  await change(scale, '108');
+  await change(text, '116');
+  await lock('page-scale').click();
+  assert.equal(await scale.isDisabled(), true);
+  assert.equal(await text.isEnabled(), true);
+  await reset.click();
+  assert.equal(await scale.inputValue(), '108');
+  assert.equal(await text.inputValue(), '100');
+  assert.equal(await reset.isDisabled(), true);
+  await change(text, '113');
+  await lock('text-scale').click();
+  assert.equal(await reset.isDisabled(), true);
+  await page.goBack();
+  await page.route('**/api/ui-preferences*', route => route.fulfill({ json: {
+    updatedAt: 'new', bucketValues: { 'page-scale': '40', 'text-scale': '180' }, shared: { theme: 'dark' }
+  } }));
+  await page.reload();
+  await page.locator('html[data-theme=dark]').waitFor();
+  await open();
+  assert.equal(await scale.isDisabled(), true);
+  assert.equal(await text.isDisabled(), true);
+  assert.deepEqual(await page.locator('.setting-scale output').allTextContents(), ['108%', '113%']);
+  await lock('page-scale').click();
+  await reset.click();
+  assert.equal(await text.inputValue(), '113');
+  assert.equal(await reset.isDisabled(), true);
+  assert.deepEqual(errors, []);
+});
+
+test('手机电脑名替代 MORAI，紧贴会话标题前方，桌面保留工作区名', { skip: !chrome }, async t => {
+  const { page, errors } = await openSidebarFixture(t, {
+    threads: [{ id: 'one', title: '检查新消息', workspace: 'MORAI' }],
+    onStream(id, publish) {
+      publish({ threadId: id, connection: 'live', items: [], turns: [], approvals: [], questions: [] });
+    },
+    setup: page => page.setViewportSize({ width: 390, height: 780 })
+  });
+  const name = page.locator('.topbar .current-machine-name');
+  const title = page.locator('#thread-name');
+  await title.filter({ hasText: '检查新消息' }).waitFor();
+  assert.equal(await name.innerText(), '测试电脑');
+  for (const width of [320, 360, 390, 430]) {
+    await page.setViewportSize({ width, height: 780 });
+    const label = await name.boundingBox();
+    const thread = await title.boundingBox();
+    const settings = await page.locator('#settings-trigger').boundingBox();
+    const computer = await page.locator('#machine-trigger').boundingBox();
+    const gap = thread.x - label.x - label.width;
+    assert.ok(label.x <= 16 && gap > 0 && gap < 28 && Math.abs(label.y - thread.y) < 4, '电脑名与会话标题在顶栏左侧同行');
+    assert.ok(thread.width > 0 && thread.x + thread.width < computer.x && computer.x < settings.x);
+    assert.equal(await page.locator('#workspace-name').isVisible(), false);
+    assert.equal(await page.locator('#thread-trigger').evaluate(el => getComputedStyle(el, '::before').content), '"/"');
+    await page.click('#settings-trigger');
+    const menu = await page.locator('#settings-menu').boundingBox();
+    assert.ok(menu.x >= 0 && menu.x + menu.width <= width + 1, JSON.stringify({ width, menu }));
+    await page.click('#settings-trigger');
+  }
+  await title.click();
+  await page.locator('#sheet').waitFor();
+  await page.click('#sheet-close');
+  await page.setViewportSize({ width: 1240, height: 800 });
+  assert.equal(await name.isVisible(), false);
+  assert.equal(await page.locator('#workspace-name').isVisible(), true);
+  assert.equal(await page.locator('#workspace-name').innerText(), 'MORAI');
+  assert.deepEqual(errors, []);
+});
+
+test('手机顶栏名称不响应点击，工具栏隐藏整理键后直接显示模型和审批', { skip: !chrome }, async t => {
+  const { page, errors } = await openSidebarFixture(t, {
+    threads: [{ id: 'one', title: '测试会话' }],
+    onStream(id, publish) {
+      publish({ threadId: id, connection: 'live', items: [], turns: [], approvals: [], questions: [],
+        model: 'gpt-5.5-high', effort: 'high', serviceTier: 'fast', tokenUsage: { used: 15003, limit: 200000 } });
+    },
+    setup: async page => {
+      await page.setViewportSize({ width: 390, height: 780 });
+      await page.addInitScript(() => {
+        localStorage.setItem('morai:voice-trigger', 'hold');
+        localStorage.setItem('morai:voice-layout', 'toolbar');
+      });
+    }
+  });
+  const name = page.locator('.topbar .current-machine-name');
+  await name.click();
+  assert.equal(await name.innerText(), '测试电脑');
+  assert.equal(await page.locator('#sheet').isVisible(), false);
+  await page.click('#machine-trigger');
+  await page.locator('#sheet').waitFor();
+  await page.click('#sheet-close');
+  await page.locator('#polish-draft').waitFor();
+  assert.equal(await page.locator('#session-options-trigger').isVisible(), true);
+  await page.click('#settings-trigger');
+  await page.click('#quick-show-all');
+  await page.click('[data-voice-polish=auto]');
+  await page.click('#settings-trigger');
+  await page.fill('#input', '保留手动编辑的草稿');
+  assert.equal(await page.locator('#polish-draft').isVisible(), false);
+  assert.equal(await page.locator('#session-options-trigger').isVisible(), false);
+  assert.equal(await page.locator('#voice-label').innerText(), '按住说话');
+  for (const width of [320, 360, 390, 430, 1280]) {
+    await page.setViewportSize({ width, height: 780 });
+    const metrics = await page.locator('#composer .composer-tools').evaluate(tools => {
+      const buttons = ['approval-trigger', 'model-label', 'voice-label', 'send'].map(id => document.getElementById(id));
+      return {
+        widths: buttons.map(el => el.getBoundingClientRect().width),
+        clipped: buttons[2].scrollWidth > buttons[2].clientWidth + 1,
+        overflow: tools.scrollWidth - tools.clientWidth
+      };
+    });
+    assert.ok(metrics.widths.every(w => w > 18) && !metrics.clipped && metrics.overflow <= 1, JSON.stringify({ width, ...metrics }));
+  }
+  await page.click('#settings-trigger');
+  await page.click('#settings-open-full');
+  await page.click('#config-nav a[href="#config-voice"]');
+  assert.equal(await page.inputValue('#config-voice-polish'), 'auto');
+  await page.selectOption('#config-voice-layout', 'bar');
+  await page.click('#config-back');
+  await page.locator('#voice-hold-bar #voice').waitFor();
+  assert.equal(await page.locator('#polish-draft').isVisible(), false);
+  await page.click('#settings-trigger');
+  await page.click('#quick-show-all');
+  await page.click('[data-voice-polish=button]');
+  assert.equal(await page.locator('#polish-draft').isVisible(), true);
+  assert.deepEqual(errors, []);
+});
+
 test('桌宠大小只能点按调节，锁定后快捷菜单、滚轮、工坊和同步都不能覆盖，其他设置独立锁定', { skip: !chrome }, async t => {
   const { page, errors } = await openSidebarFixture(t, {
     threads: [{ id: 'one', title: '一' }],
@@ -444,6 +589,306 @@ test('桌宠大小只能点按调节，锁定后快捷菜单、滚轮、工坊�
   await size.getByRole('button', { name: '缩小桌宠' }).click();
   assert.equal(await savedSize(), '3.45');
   assert.deepEqual(errors, []);
+});
+
+test('Kimi 聚合显示旧版和缺失接口提醒，换到兼容账号后清除，已引导的回执不显示排队或重复消息', { skip: !chrome }, async t => {
+  const machine = { id: 'fixture', agents: [{ id: 'kimi-pool', client: 'kimi', label: 'Kimi Code · 聚合' }] };
+  let stream, requestId, delivery;
+  const publish = (id, version, issue, history) => stream.write('event: state\ndata: ' + JSON.stringify({
+    threadId: 'test', connection: 'live', active: true, canSend: true, items: [], turns: [], approvals: [], questions: [],
+    pool: { id }, kimiCompatibility: kimiCompatibility(version, issue), queueAction: issue ? 'next' : 'steer', ...history
+  }) + '\n\n');
+  const server = createServer(async (req, res) => {
+    const { pathname } = new URL(req.url, 'http://127.0.0.1');
+    const data = value => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+    if (pathname === '/api/machine') return data(machine);
+    if (pathname.endsWith('/threads')) return data({ machine, workspaces: [], threads: [{ id: 'test', title: '测试' }] });
+    if (pathname.endsWith('/stream')) {
+      stream = res;
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      return publish('A', '2.1.1', 'protocol');
+    }
+    if (pathname.endsWith('/send')) {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      ({ requestId, delivery } = JSON.parse(Buffer.concat(chunks)));
+      publish('B', testedKimiVersion, undefined, {
+        turns: [{ id: 'one', promptId: requestId, status: 'inProgress', saved: true }],
+        items: [{ id: 'reply', turnId: 'one', kind: 'agentMessage', text: '已经接收', phase: 'final_answer' }]
+      });
+      return data({ status: 'sending' });
+    }
+    if (requestId && pathname.endsWith('/send/' + requestId)) return data({ status: 'confirmed', message: '已发送引导' });
+    if (pathname.startsWith('/api/')) return data({});
+    return serveFrontend(pathname, res);
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const browser = await chromium.launch({ executablePath: chrome });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 360, height: 760 }, isMobile: true, hasTouch: true });
+  page.setDefaultTimeout(6000);
+  await page.addInitScript(() => {
+    localStorage.setItem('morai:client-list:v1:browser:fixture', '["kimi-pool"]');
+    localStorage.setItem('morai:send-behavior', 'immediate');
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/?agent=kimi-pool&thread=test`);
+  const alert = page.locator('#kimi-compatibility');
+  await alert.getByText(/升级至/).waitFor();
+  assert.ok((await alert.innerText()).includes(testedKimiVersion));
+  assert.ok((await alert.innerText()).includes('2.1.1'));
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.fill('#input', '继续处理');
+  await alert.locator('summary').click();
+  publish('A', '2.1.1', 'protocol');
+  assert.equal(await alert.locator('span').isVisible(), false);
+  publish('B', testedKimiVersion, 'steer');
+  await alert.getByText(/不支持引导/).waitFor();
+  publish('B', testedKimiVersion);
+  await alert.waitFor({ state: 'hidden' });
+  assert.equal(await page.inputValue('#input'), '继续处理');
+  await page.click('#send');
+  await page.getByText('已发送引导', { exact: true }).waitFor();
+  assert.equal(delivery, 'immediate');
+  assert.ok(requestId);
+  const turn = { id: 'one', promptId: requestId, status: 'inProgress', saved: true };
+  const reply = { id: 'reply', turnId: 'one', kind: 'agentMessage', text: '第一段回复', phase: 'final_answer' };
+  const echo = { id: 'sent', turnId: 'one', kind: 'userMessage', requestId, text: '继续处理' };
+  const queue = { id: 'pending', queued: true, status: 'pending' };
+  const stale = { ...echo, id: 'queued', turnId: 'pending', queueState: 'queued', queueStatus: '正在排队' };
+  const transcript = page.locator('.reply-turn .message-text');
+  const check = async (turns, items, response) => {
+    publish('B', testedKimiVersion, undefined, { turns, items });
+    await page.locator('.agentMessage .message-text', { hasText: response }).waitFor();
+    assert.deepEqual((await transcript.allTextContents()).map(s => s.trim()), ['继续处理', response]);
+    assert.equal(await page.locator('.message-status:visible').count(), 0);
+  };
+  await check([turn, queue], [reply, stale], '第一段回复');
+  await check([turn, queue], [{ ...reply, text: '第二段回复' }, echo, stale], '第二段回复');
+  await check([{ ...turn, status: 'completed' }], [echo, { ...reply, text: '最终回复' }], '最终回复');
+});
+
+test('Kimi 聚合发送超时保留原文和附件，手动重试先查回执，已送达的消息不重发', { skip: !chrome }, async t => {
+  const machine = { id: 'fixture', agents: [{ id: 'kimi-pool', client: 'kimi', label: 'Kimi Code · 聚合' }] };
+  const posts = [];
+  let status = 'sending', nextPost = 'sending', uploads = 0;
+  const server = createServer(async (req, res) => {
+    const { pathname } = new URL(req.url, 'http://127.0.0.1');
+    const data = (value, code = 200) => res.writeHead(code, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+    if (pathname === '/api/machine') return data(machine);
+    if (pathname.endsWith('/threads')) return data({ machine, workspaces: [], threads: [{ id: 'test', title: '测试' }] });
+    if (pathname.endsWith('/stream')) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      return res.write('event: state\ndata: ' + JSON.stringify({
+        threadId: 'test', connection: 'live', canSend: true, items: [], turns: [], approvals: [], questions: []
+      }) + '\n\n');
+    }
+    if (pathname.endsWith('/upload')) {
+      req.resume();
+      return data({ id: 'upload-' + ++uploads });
+    }
+    if (pathname.endsWith('/send')) {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      posts.push(JSON.parse(Buffer.concat(chunks).toString()));
+      if (nextPost === 'wait') return data({ code: 'SEND_WAIT', error: '会话忙' }, 409);
+      return data({ status: nextPost });
+    }
+    if (pathname.includes('/send/')) return status === 'missing' ? data({}, 404) : data({ status });
+    if (pathname.startsWith('/api/')) return data({});
+    return serveFrontend(pathname, res);
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const browser = await chromium.launch({ executablePath: chrome });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 360, height: 760 }, isMobile: true, hasTouch: true });
+  page.setDefaultTimeout(5000);
+  await page.clock.install();
+  await page.addInitScript(() => localStorage.setItem('morai:client-list:v1:browser:fixture', '["kimi-pool"]'));
+  await page.goto(`http://127.0.0.1:${server.address().port}/?agent=kimi-pool&thread=test`);
+  const input = page.locator('#input:enabled');
+  const retry = page.getByRole('button', { name: '重试发送', exact: true });
+  const check = page.getByRole('button', { name: '核对回执并重试', exact: true });
+  const send = async text => {
+    await input.fill(text);
+    await page.click('#send');
+    await page.locator('.message-status', { hasText: '正在发送…' }).waitFor();
+    await page.clock.fastForward(61_000);
+    await retry.waitFor();
+  };
+  const prompt = '按工种设计界面，印刷工只看到今天的印刷排产和领料。';
+  await page.setInputFiles('#document-files', { name: 'test.txt', mimeType: 'text/plain', buffer: Buffer.from('demo') });
+  await send(prompt);
+  await page.reload();
+  await retry.waitFor();
+  await page.clock.fastForward(120_000);
+  assert.equal(posts.length, 1);
+  assert.equal(await page.getByText(prompt, { exact: true }).count(), 1);
+  await input.fill('另一个草稿');
+  await retry.click();
+  status = 'uncertain';
+  nextPost = 'confirmed';
+  await check.click();
+  await page.locator('.message-status', { hasText: '已发送' }).waitFor();
+  assert.equal(posts.length, 2);
+  assert.notEqual(posts[1].requestId, posts[0].requestId);
+  assert.deepEqual(posts[1], { ...posts[0], requestId: posts[1].requestId });
+  assert.deepEqual(posts[1].attachments, ['upload-1']);
+  assert.equal(uploads, 1);
+  assert.equal(await input.inputValue(), '另一个草稿');
+  nextPost = 'sending';
+  await send('迟到的确认');
+  await retry.click();
+  status = 'confirmed';
+  await check.click();
+  await page.getByText('原消息已送达，无需重发。').waitFor();
+  await retry.waitFor({ state: 'hidden' });
+  assert.equal(posts.length, 3);
+
+  status = 'missing';
+  nextPost = 'uncertain';
+  await input.fill('回执丢失');
+  await page.click('#send');
+  await page.locator('.message-status', { hasText: '等待桌面确认' }).waitFor();
+  await page.clock.fastForward(21_000);
+  await retry.click();
+  nextPost = 'confirmed';
+  await check.click();
+  await page.locator('.userMessage', { hasText: '回执丢失' }).locator('.message-status', { hasText: '已发送' }).waitFor();
+  assert.equal(posts.length, 5);
+  assert.deepEqual(posts[4], posts[3]);
+
+  nextPost = 'wait';
+  await input.fill('尚未提交');
+  await page.click('#send');
+  await page.locator('#feedback', { hasText: '等待会话接通' }).waitFor();
+  await page.clock.fastForward(61_000);
+  await page.locator('.message-status', { hasText: '发送超时 · 尚未发送' }).waitFor();
+  await page.getByRole('button', { name: '取消发送', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('#input').value === '尚未提交');
+  assert.equal(posts.length, 6);
+
+  // A transport stuck establishing the relay might never honor its abort.
+  await page.evaluate(() => {
+    const fetch = window.fetch;
+    window.fetch = (path, options) => {
+      if (!String(path).endsWith('/send')) return fetch(path, options);
+      window.stalled = options.signal;
+      return new Promise(() => {});
+    };
+  });
+  await page.click('#send');
+  await page.waitForFunction(() => !!window.stalled);
+  await page.clock.fastForward(61_000);
+  await retry.waitFor();
+  assert.equal(await page.evaluate(() => window.stalled.aborted), true);
+  await retry.click();
+  await page.getByRole('button', { name: '仅移除本地记录' }).click();
+  await retry.waitFor({ state: 'hidden' });
+  assert.equal(posts.length, 6);
+});
+
+test('手机自动清除旧版未确认占位，也可手动移除，不中断任务、不重发、不删除迟到的确认', { skip: !chrome }, async t => {
+  const machine = { id: 'fixture', agents: [{ id: 'kimi-pool', client: 'kimi', label: 'Kimi Code · 聚合' }] };
+  const actions = [];
+  let receipt = 'uncertain';
+  const server = createServer((req, res) => {
+    const { pathname } = new URL(req.url, 'http://127.0.0.1');
+    const data = value => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+    if (pathname === '/api/machine') return data(machine);
+    if (pathname.endsWith('/threads')) return data({ machine, workspaces: [], threads: [{ id: 'test', title: '测试' }] });
+    if (pathname.endsWith('/stream')) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      return res.write('event: state\ndata: ' + JSON.stringify({
+        threadId: 'test', connection: 'live', canSend: true, active: true, turnId: 'live', approvals: [], questions: [],
+        turns: [{ id: 'live', status: 'inProgress' }],
+        items: [{ id: 'actual', turnId: 'live', kind: 'userMessage', requestId: 'actual', text: '继续' }]
+      }) + '\n\n');
+    }
+    if (pathname.includes('/send/')) return data({ status: receipt });
+    if (pathname.endsWith('/send') || pathname.endsWith('/interrupt') || pathname.endsWith('/cancel-queued')) {
+      req.resume();
+      actions.push(pathname.split('/').at(-1));
+      return data({ status: 'uncertain' });
+    }
+    if (pathname.startsWith('/api/')) return data({});
+    return serveFrontend(pathname, res);
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const browser = await chromium.launch({ executablePath: chrome });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 360, height: 760 }, isMobile: true, hasTouch: true });
+  page.setDefaultTimeout(5000);
+  await page.clock.install();
+  await page.addInitScript(() => localStorage.setItem('morai:client-list:v1:browser:fixture', '["kimi-pool"]'));
+  await page.goto(`http://127.0.0.1:${server.address().port}/?agent=kimi-pool&thread=test`);
+  await page.locator('#input:enabled').waitFor();
+  const records = (seed = false) => page.evaluate(seed => new Promise((resolve, reject) => {
+    const open = indexedDB.open('morai-send-queue', 1);
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction('messages', 'readwrite');
+      const messages = tx.objectStore('messages');
+      if (seed) {
+        const createdAt = Date.now() - 150 * 60_000;
+        const old = { machineId: 'fixture', agent: 'kimi-pool', threadId: 'test', files: [], createdAt,
+          text: '继续', status: 'uncertain', attempted: true, recheckUntil: createdAt + 20_000 };
+        messages.add({ ...old, id: 'stale' });
+        messages.add({ ...old, id: 'other', machineId: 'other' });
+        messages.add({ ...old, id: 'held', text: '保留的消息', attempted: false, status: 'held' });
+      }
+      const read = messages.getAll();
+      tx.oncomplete = () => { db.close(); resolve(read.result.map(row => [row.id, row.status])); };
+      tx.onabort = () => reject(tx.error);
+    };
+  }), seed);
+  await records(true);
+  await page.reload();
+  await page.getByText('保留的消息', { exact: true }).waitFor();
+  const kept = [['held', 'held'], ['other', 'uncertain']];
+  assert.deepEqual(await records(), kept);
+  assert.equal(await page.getByText('继续', { exact: true }).count(), 1);
+  const remove = page.getByRole('button', { name: '移除', exact: true });
+  const confirm = page.getByRole('button', { name: '仅移除本地记录' });
+  const send = async text => {
+    await page.fill('#input', text);
+    await page.click('#send');
+    await page.locator('.message-status', { hasText: '等待桌面确认' }).waitFor();
+    await remove.waitFor();
+  };
+  await send('本地移除');
+  await page.fill('#input', '新草稿');
+  await remove.click();
+  assert.equal(await page.getByText('核对回执并重试').count(), 0);
+  await confirm.click();
+  await remove.waitFor({ state: 'hidden' });
+  assert.equal(await page.inputValue('#input'), '新草稿');
+  assert.deepEqual(await records(), kept);
+
+  await send('自动清理');
+  await page.clock.fastForward(21_000);
+  await page.getByText('发送超时 · 未确认是否送达', { exact: true }).waitFor();
+  await remove.waitFor();
+  await page.clock.fastForward(14 * 60_000);
+  assert.equal(await remove.count(), 1);
+  await page.clock.fastForward(40_000);
+  await remove.waitFor({ state: 'hidden' });
+  assert.deepEqual(await records(), kept);
+  await page.reload();
+  await page.getByText('保留的消息', { exact: true }).waitFor();
+  assert.equal(await page.getByText('自动清理', { exact: true }).count(), 0);
+
+  await send('晚到的确认');
+  await remove.click();
+  receipt = 'confirmed';
+  await page.clock.fastForward(2000);
+  await page.locator('.message-status', { hasText: '已排队' }).waitFor();
+  await confirm.click();
+  assert.ok((await records()).some(([, status]) => status === 'confirmed'));
+  assert.deepEqual(actions, ['send', 'send', 'send']);
 });
 
 test('排队消息可以单独引导或取消，取消后恢复草稿、附件和引用，刷新不重发', { skip: !chrome }, async t => {
@@ -1316,6 +1761,69 @@ test('聚合额度环跟随会话切换，详情保留所有成员的额度与�
   assert.match(await page.getAttribute('#quota', 'title'), /默认/);
 });
 
+test('Codex 聚合的 App Server 会话可保存模型、速度及权限范围为独立默认值', { skip: !chrome }, async t => {
+  const agent = 'codex-pool';
+  const machine = { id: 'fixture', agents: [{ id: agent, client: 'codex', label: 'Codex · 聚合' }] };
+  const current = { model: 'test', effort: 'low', serviceTier: 'default', approvalPolicy: 'on-request', permissionProfile: ':read-only' };
+  const clients = { codex: { model: 'ordinary' }, [agent]: {} };
+  const server = createServer(async (req, res) => {
+    const { pathname } = new URL(req.url, 'http://127.0.0.1');
+    const data = value => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+    if (pathname === '/api/machine') return data(machine);
+    if (pathname.endsWith('/threads')) return data({ machine, threads: [{ id: 'test', title: '聚合测试' }], workspaces: [] });
+    if (pathname.endsWith('/stream')) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.write('event: state\ndata: ' + JSON.stringify({ threadId: 'test', connection: 'live', managed: true,
+        items: [], turns: [], approvals: [], questions: [], canSend: true }) + '\n\n');
+      return;
+    }
+    let body;
+    if (req.method === 'POST') {
+      let raw = '';
+      for await (const chunk of req) raw += chunk;
+      body = JSON.parse(raw || '{}');
+    }
+    if (pathname === '/api/client-defaults') {
+      if (body) for (const key of Object.keys(body)) Object.assign(clients[key], body[key]);
+      return data(body ? { clientDefaults: { clients } } : { clients });
+    }
+    if (pathname.endsWith('/settings')) {
+      if (body) Object.assign(current, body);
+      return data({ current, approvalPolicies: ['on-request', 'untrusted'], permissionProfiles: [':read-only', ':workspace'],
+        models: [{ id: 'test', name: 'Test', efforts: ['low', 'high'], speeds: [{ id: 'default', name: '标准' }, { id: 'priority', name: '快速' }] }] });
+    }
+    if (pathname.startsWith('/api/')) return data({});
+    return serveFrontend(pathname, res);
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const browser = await chromium.launch({ executablePath: chrome });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 760 } });
+  page.setDefaultTimeout(6500);
+  await page.addInitScript(() => localStorage.setItem('morai:client-list:v1:browser:fixture', '["codex-pool"]'));
+  await page.goto('http://127.0.0.1:' + server.address().port + '/?agent=codex-pool&thread=test');
+  const save = async () => {
+    await page.getByLabel(/同时设为 Codex · 聚合/).check();
+    await page.getByRole('button', { name: '保存设置', exact: true }).click();
+    await page.locator('#sheet').waitFor({ state: 'hidden' });
+  };
+  await page.locator('#input:enabled').waitFor();
+  await page.click('#model-trigger');
+  await page.getByLabel('推理强度', { exact: true }).selectOption('high');
+  await page.getByLabel('速度', { exact: true }).selectOption('priority');
+  await save();
+  await page.click('#approval-trigger');
+  await page.getByLabel('审批策略', { exact: true }).selectOption('untrusted');
+  await page.getByLabel('权限范围', { exact: true }).selectOption(':workspace');
+  await save();
+  assert.equal(current.serviceTier, 'priority');
+  assert.equal(current.permissions, ':workspace');
+  assert.deepEqual(clients[agent], { model: 'test', effort: 'high', serviceTier: 'priority',
+    approvalPolicy: 'untrusted', permissions: ':workspace' });
+  assert.deepEqual(clients.codex, { model: 'ordinary' });
+});
+
 test('Kimi 聚合的 YOLO 设置与工具审批卡片说明仍需确认的情况', { skip: !chrome }, async t => {
   const machine = { id: 'fixture', agents: [
     { id: 'kimi-pool', client: 'kimi', label: 'Kimi Code · 聚合', capabilities: {} }
@@ -2145,15 +2653,214 @@ async function openSidebarFixture(t, { holdThreads, threads = [], onStream, setu
   return { page, requests, errors };
 }
 
-async function mockPhoneOnSidebar(page) {
+async function dragIntoChat(page, selector, files) {
+  const cdp = await page.context().newCDPSession(page);
+  const rect = await page.locator(selector).boundingBox();
+  const send = type => cdp.send('Input.dispatchDragEvent', {
+    type, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2,
+    data: { items: [], files, dragOperationsMask: 1 }
+  });
+  await send('dragEnter');
+  await send('dragOver');
+  await page.locator('.attachment-drop-hint:visible').waitFor();
+  await send('drop');
+  await page.locator('.attachment-drop-hint:visible').waitFor({ state: 'hidden' });
+  await cdp.detach();
+}
+
+test('本机拖入和浏览电脑文件夹只向 AI 发送路径，重名和跨设备拖入需要确认', { skip: !chrome }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'morai-folder-path-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, '我的 工程');
+  const other = join(dir, '第二个');
+  await mkdir(path);
+  await mkdir(other);
+  await writeFile(join(path, '文件.txt'), '不能上传的内容');
+  const matches = [], uploads = [];
+  let ambiguous = false;
+  const { page, errors } = await openSidebarFixture(t, {
+    threads: [{ id: 'one', title: '测试', cwd: dir }],
+    onStream(id, publish) {
+      publish({ threadId: id, cwd: dir, connection: 'live', canSend: true, items: [], turns: [], approvals: [], questions: [] });
+    },
+    async setup(page) {
+      await page.route('**/api/workspaces/folder-match', async route => {
+        const body = route.request().postDataJSON();
+        const result = await matchWorkspaceFolder(body, dir);
+        matches.push({ body, result });
+        if (ambiguous) result.matches.push({ path: join(dir, '另一个', '我的 工程'), sameTime: true });
+        return route.fulfill({ json: { ...result, local: true } });
+      });
+      await page.route('**/api/workspaces/folders', route => route.fulfill({
+        json: route.request().postDataJSON().path ? { path: other, parent: dir, folders: [] } :
+          { path: null, parent: null, folders: [{ name: '第二个', path: other }] }
+      }));
+      await page.route('**/api/**/upload', route => { uploads.push(route.request().url()); return route.abort(); });
+      await page.route('**/api/threads/one/send', route => route.fulfill({ json: { status: 'confirmed' } }));
+    }
+  });
+  const input = page.locator('#input:enabled');
+  await input.fill('请检查这个目录');
+  await dragIntoChat(page, '#input', [path]);
+  await page.locator('#add-trigger:enabled').waitFor();
+  assert.equal(matches[0].body.name, '我的 工程');
+  assert.equal(matches[0].body.roots[0], dir);
+  assert.equal(matches[0].result.matches[0].sameTime, true);
+  assert.equal(await input.inputValue(), '请检查这个目录\n' + path);
+  assert.equal(await page.locator('#attachments .attachment').count(), 0);
+  await page.click('#add-trigger');
+  await page.getByText('引用电脑上的文件夹', { exact: true }).click();
+  await page.locator('#computer-folder-picker .workspace-choice').click();
+  await page.getByText('使用此文件夹', { exact: true }).click();
+  await page.locator('#add-trigger:enabled').waitFor();
+  const draft = '请检查这个目录\n' + path + '\n' + other;
+  assert.equal(await input.inputValue(), draft);
+  ambiguous = true;
+  await dragIntoChat(page, '#viewport', [path]);
+  await page.getByText('引用文件夹路径', { exact: true }).waitFor();
+  assert.equal(await page.locator('.sheet-action.folder-path-name').count(), 2);
+  await page.click('#sheet-close');
+  await page.locator('#add-trigger:enabled').waitFor();
+  assert.equal(await input.inputValue(), draft);
+  ambiguous = false;
+  await page.evaluate(() => { window.__moraiRelay = { active: true }; });
+  await dragIntoChat(page, '#viewport', [path]);
+  await page.getByText('引用文件夹路径', { exact: true }).waitFor();
+  assert.equal(await input.inputValue(), draft);
+  await page.click('#sheet-close');
+  await page.evaluate(() => { window.__moraiRelay = { active: false }; });
+  const sent = page.waitForRequest('**/api/threads/one/send');
+  await page.click('#send');
+  const message = (await sent).postDataJSON();
+  assert.equal(message.text, draft);
+  assert.deepEqual(message.attachments, []);
+  assert.deepEqual(uploads, []);
+  assert.deepEqual(errors, []);
+});
+
+test('对话区拖入文件和多层目录，普通文件保留原名，文件夹按原路径打包后发送', { skip: !chrome }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'morai-chat-drop-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const folder = join(dir, '资料');
+  await mkdir(join(folder, '子目录', '空目录'), { recursive: true });
+  await writeFile(join(folder, '说明.txt'), '第一份');
+  await writeFile(join(folder, '子目录', '说明.txt'), '第二份');
+  for (let i = 0; i < 102; i++) await writeFile(join(folder, i + '.ts'), String(i));
+  const names = ['正文.txt', '发票.pdf', '总结.docx', '表格.xlsx', 'main.py', 'LICENSE', '数据.bin'];
+  for (const name of names) await writeFile(join(dir, name), name);
+  const chat = '11111111-2222-3333-4444-555555555555';
+  const uploads = [];
+  const { page, errors } = await openSidebarFixture(t, {
+    threads: [{ id: 'one', title: '测试' }],
+    onStream(id, publish) {
+      publish({ threadId: id, connection: 'live', canSend: true, items: [], turns: [], approvals: [], questions: [] });
+    },
+    async setup(page) {
+      await page.route('**/api/**/upload', route => {
+        const req = route.request();
+        uploads.push({ name: decodeURIComponent(req.headers()['x-morai-filename']), bytes: req.postDataBuffer(), path: new URL(req.url()).pathname });
+        return route.fulfill({ json: { id: 'file-' + uploads.length } });
+      });
+      await page.route('**/api/threads/one/send', route => route.fulfill({ json: { status: 'confirmed' } }));
+      await page.route('**/api/chatgpt/chats*', route => route.fulfill({ json: { state: 'ready', chats: [{ id: chat, title: '测试' }] } }));
+      await page.route('**/api/chatgpt/chats/' + chat + '*', route => route.fulfill({ json: { title: '测试', ready: true, messages: [] } }));
+    }
+  });
+  await page.locator('#input:enabled').fill('保留草稿');
+  await dragIntoChat(page, '#viewport', [folder, ...names.map(name => join(dir, name))]);
+  await page.getByText('打包上传 ZIP', { exact: true }).click();
+  await page.locator('#attachments').getByText('资料.zip').waitFor();
+  assert.deepEqual(await page.locator('#attachments .attachment').allTextContents(), ['资料.zip', ...names]);
+  assert.equal(await page.locator('#input').inputValue(), '保留草稿');
+  assert.equal(uploads.length, 0);
+  await page.locator('#attachments .attachment').last().locator('button').click();
+  const posted = page.waitForRequest('**/api/threads/one/send');
+  await page.click('#send');
+  const body = (await posted).postDataJSON();
+  assert.equal(body.text, '保留草稿');
+  assert.deepEqual(body.attachments, uploads.map((_, i) => 'file-' + (i + 1)));
+  assert.deepEqual(uploads.map(u => u.name), ['资料.zip', ...names.slice(0, -1)]);
+  for (const upload of uploads.slice(1)) assert.equal(upload.bytes.toString(), upload.name);
+  const zip = unzipSync(uploads[0].bytes);
+  assert.equal(Object.keys(zip).length, 105);
+  assert.equal(Buffer.from(zip['资料/说明.txt']).toString(), '第一份');
+  assert.equal(Buffer.from(zip['资料/子目录/说明.txt']).toString(), '第二份');
+  assert.equal(zip['资料/子目录/空目录/'].length, 0);
+  await page.goto(new URL('/?mode=chatgpt&chat=' + chat, page.url()).href);
+  await page.locator('#chatgpt-input:enabled').fill('另一条草稿');
+  await dragIntoChat(page, '#chatgpt-input', [join(folder, '子目录'), join(dir, '表格.xlsx')]);
+  await page.getByText('打包上传 ZIP', { exact: true }).click();
+  await page.locator('#chatgpt-attachments').getByText('表格.xlsx').waitFor();
+  assert.deepEqual(uploads.slice(-2).map(u => [u.path, u.name]), [
+    ['/api/chatgpt/upload', '子目录.zip'], ['/api/chatgpt/upload', '表格.xlsx']
+  ]);
+  assert.equal(await page.locator('#chatgpt-input').inputValue(), '另一条草稿');
+  const uploaded = uploads.length;
+  await page.click('#chatgpt-attach');
+  await page.getByText('引用电脑上的文件夹', { exact: true }).click();
+  await page.getByLabel('文件夹完整路径').fill('"' + folder + '"');
+  await page.getByText('加入路径', { exact: true }).click();
+  await page.locator('#chatgpt-attach:enabled').waitFor();
+  assert.equal(await page.locator('#chatgpt-input').inputValue(), '另一条草稿\n' + folder);
+  assert.equal(uploads.length, uploaded);
+  assert.deepEqual(errors, []);
+});
+
+test('文件夹选择器、输入框拖放及只读状态不会覆盖已有文字和附件', { skip: !chrome }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'morai-folder-picker-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const folder = join(dir, '样本');
+  await mkdir(folder);
+  await writeFile(join(folder, '一.txt'), '内容');
+  let setReadOnly;
+  const { page, errors } = await openSidebarFixture(t, {
+    threads: [{ id: 'one', title: '测试' }],
+    onStream(id, publish) {
+      setReadOnly = readOnly => publish({ threadId: id, connection: 'live', readOnly, canSend: !readOnly,
+        items: [], turns: [], approvals: [], questions: [] });
+      setReadOnly(false);
+    }
+  });
+  const input = page.locator('#input');
+  await input.fill('原来的内容');
+  await page.click('#add-trigger');
+  const choosing = page.waitForEvent('filechooser');
+  await page.getByText('上传文件夹（ZIP）', { exact: true }).click();
+  await (await choosing).setFiles(folder);
+  await page.locator('#attachments').getByText('样本.zip').waitFor();
+  const drop = (count = 0) => input.evaluate((el, count) => {
+    const dataTransfer = new DataTransfer();
+    if (!count) dataTransfer.setData('text/plain', '原生文本拖放');
+    for (let i = 0; i < count; i++) dataTransfer.items.add(new File(['<svg/>'], i + '.svg', { type: 'image/svg+xml' }));
+    const event = type => new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer });
+    el.dispatchEvent(event('dragover'));
+    const hint = el.form.dataset.dropActive === 'true';
+    const prevented = !el.dispatchEvent(event('drop'));
+    return { hint, prevented };
+  }, count);
+  assert.deepEqual(await drop(), { hint: false, prevented: false });
+  assert.deepEqual(await drop(1), { hint: true, prevented: true });
+  await page.locator('#attachments').getByText('0.svg').waitFor();
+  await drop(9);
+  await page.locator('#feedback').getByText(/最多 10 个附件/).waitFor();
+  setReadOnly(true);
+  await page.locator('#input:disabled').waitFor();
+  assert.deepEqual(await drop(1), { hint: false, prevented: true });
+  assert.deepEqual(await page.locator('#attachments .attachment').allTextContents(), ['样本.zip', '0.svg']);
+  assert.equal(await input.inputValue(), '原来的内容');
+  assert.deepEqual(errors, []);
+});
+
+async function mockPhoneOnSidebar(page, trigger = 'toggle') {
   await page.route('**/relay-transport.js*', route => route.fulfill({
     contentType: 'text/javascript',
     body: 'export async function initRelayTransport(){return window.__moraiRelay={active:false}}'
   }));
-  await page.addInitScript(() => {
+  await page.addInitScript(trigger => {
     localStorage.setItem('morai:client-list:v1:android:fixture', '["codex"]');
     localStorage.setItem('morai:phone-speech-mode', 'fast');
-    localStorage.setItem('morai:voice-trigger', 'toggle');
+    localStorage.setItem('morai:voice-trigger', trigger);
+    if (trigger === 'hold') localStorage.setItem('morai:voice-layout', 'bar');
     window.stops = [];
     window.__moraiAndroid = {
       dictationAvailable: async () => true,
@@ -2169,8 +2876,50 @@ async function mockPhoneOnSidebar(page) {
         window.finishVoice?.({});
       }
     };
-  });
+  }, trigger);
 }
+
+test('手机按住说话时轻触不变色，录音后才显示声波，松开恢复', { skip: !chrome }, async t => {
+  const { page, errors } = await openSidebarFixture(t, {
+    setup: page => mockPhoneOnSidebar(page, 'hold'), threads: [{ id: 'one', title: '一' }],
+    onStream(id, publish) {
+      publish({ threadId: id, connection: 'live', items: [], turns: [], approvals: [], questions: [] });
+    }
+  });
+  await page.setViewportSize({ width: 390, height: 760 });
+  const touch = await page.context().newCDPSession(page);
+  await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+  const mic = page.locator('#voice:enabled');
+  await mic.waitFor();
+  const colors = () => mic.evaluate(async el => {
+    // A synthetic tap can leave Chromium's hover transition in its last frame under load.
+    const transitions = el.getAnimations().filter(animation => animation instanceof CSSTransition);
+    await Promise.allSettled(transitions.map(animation => animation.finished));
+    const style = getComputedStyle(el);
+    return [style.backgroundColor, style.color];
+  });
+  const idle = await colors();
+  const { x, y, width, height } = await mic.boundingBox();
+  const down = () => touch.send('Input.dispatchTouchEvent', { type: 'touchStart',
+    touchPoints: [{ x: x + width / 2, y: y + height / 2 }] });
+  const up = () => touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await down();
+  await up();
+  await page.waitForTimeout(300);
+  assert.deepEqual(await colors(), idle);
+  assert.equal(await page.evaluate(() => !!window.say), false);
+  await down();
+  await page.locator('#voice[data-voice-state=recording]').waitFor();
+  assert.equal(await mic.innerText(), '松开结束');
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('#voice')).backgroundColor === 'rgb(201, 46, 61)');
+  assert.equal(await mic.locator('.voice-icon').evaluate(el => getComputedStyle(el, '::before').animationName), 'voice-hold-wave');
+  await up();
+  await page.waitForFunction(() => window.stops.length === 1 && document.querySelector('#voice').dataset.voiceState === '');
+  await page.waitForTimeout(200);
+  assert.deepEqual(await colors(), idle);
+  assert.deepEqual(await page.evaluate(() => window.stops), [false]);
+  assert.deepEqual(errors, []);
+});
 
 test('安卓与网页不再展示语音测试或统计，听写和端口候选仍可用', { skip: !chrome }, async t => {
   const { page, errors } = await openSidebarFixture(t, {

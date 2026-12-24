@@ -4,7 +4,6 @@ export const maxDocumentBytes = 20 * 1024 * 1024;
 export const maxAttachmentBytes = 40 * 1024 * 1024;
 
 const images = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif' };
-const documents = 'pdf doc docx odt rtf pages txt md log csv tsv xls xlsx ods ppt pptx odp json yaml yml xml toml'.split(' ');
 const imageSignatures = [
   ['png', [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]],
   ['jpg', [0xff, 0xd8, 0xff]],
@@ -25,9 +24,10 @@ export function imageFilename(name, { extension, mime }) {
 }
 
 export function attachmentType(name) {
-  const extension = name.split('.').at(-1)?.toLowerCase();
-  if (!name.includes('.')) return null;
+  if (typeof name !== 'string' || !name.trim() || name === '.' || name === '..') return null;
+  const dot = name.lastIndexOf('.');
+  const extension = dot < 0 ? '' : name.slice(dot + 1).toLowerCase();
   if (Object.hasOwn(images, extension)) return { kind: 'image', mime: images[extension], maxBytes: maxImageBytes };
-  if (documents.includes(extension)) return { kind: 'document', mime: 'application/octet-stream', maxBytes: maxDocumentBytes };
-  return null;
+  // Only verified raster images are served inline. All other files are opaque downloads.
+  return { kind: 'document', mime: 'application/octet-stream', maxBytes: maxDocumentBytes };
 }

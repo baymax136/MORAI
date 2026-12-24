@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('morai', {
   speechPlans: () => ipcRenderer.invoke('speech:plans'),
   applySpeechPlan: (id, revision) => ipcRenderer.invoke('speech:apply', id, revision),
   configurationGet: () => ipcRenderer.invoke('configuration:get'),
+  primaryStatus: refresh => ipcRenderer.invoke('configuration:primary-status', refresh === true),
   configurationSave: (revision, config) => ipcRenderer.invoke('configuration:save', revision, config),
   configurationPair: (action, revision, code) => ipcRenderer.invoke('configuration:pair', action, revision, code),
   configurationLongCode: () => ipcRenderer.invoke('configuration:long-code'),

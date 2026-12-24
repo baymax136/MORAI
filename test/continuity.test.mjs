@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { mkdtemp, rm, mkdir } from 'node:fs/promises';
+import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
 import { setTimeout as wait } from 'node:timers/promises';
 import { createAccountPool } from '../lib/providers/account-pool.mjs';
 import { createContinuityProvider } from '../lib/providers/continuity.mjs';
+import { createKimiProvider } from '../lib/providers/kimi/index.mjs';
+import { parseKimiQuotaPayload } from '../lib/providers/kimi/quota.mjs';
 import { accountImports } from '../lib/workspace-imports.mjs';
 import { createConversationActivity } from '../lib/conversation-activity.mjs';
 import { createThreadReads } from '../lib/thread-reads.mjs';
@@ -18,11 +20,12 @@ async function until(predicate) {
   }
   assert.fail('未收到会话更新。');
 }
-async function setup(t, client) {
+async function setup(t, client, defaults = {}) {
   const moraiData = await mkdtemp(join(tmpdir(), 'morai-routed-'));
   const calls = [];
   let latest;
   const native = new Map();
+  const applied = [];
   const accounts = ['A','B','C'].map(label => {
     const id = client + '-' + label;
     const account = { id, client, label, homeDir: join(moraiData, id), auth: { loggedIn: true } };
@@ -30,6 +33,10 @@ async function setup(t, client) {
     let channel;
     native.set(id, {
       id, client, accountLabel: label,
+      async getNewThreadSettings() {
+        return { current: { model: 'account', effort: 'low' }, models: [{ id: 'pool-model', efforts: ['low', 'high'], speeds: [] }] };
+      },
+      async setSettings(key, settings) { assert.equal(key, id); applied.push([label, settings]); },
       async createThread({ cwd }) { assert.equal(cwd, moraiData); return { threadId: id }; },
       async activate() {},
       stream(key, stream) { channel = stream; },
@@ -41,6 +48,9 @@ async function setup(t, client) {
         history.items.push({ kind: 'userMessage', id: turn + '-user', turnId: turn, text });
       },
       async interrupt() {},
+      running(extra = {}) {
+        channel.write('event: state\ndata: ' + JSON.stringify({ ...history, active: true, canSend: true, queueAction: 'steer', ...extra }) + '\n\n');
+      },
       emit(error, extra = {}) {
         const turn = history.turns.at(-1);
         Object.assign(turn, { status: error ? 'failed' : 'completed', error });
@@ -54,18 +64,280 @@ async function setup(t, client) {
   const options = { client, moraiData, accounts: () => accounts };
   const pool = createAccountPool(options);
   pool.save({ enabled: true, memberIds: accounts.map(a => a.id), revision: '' });
-  const provider = createContinuityProvider({ client, moraiData, pool, lookup: key => native.get(key) });
+  const provider = createContinuityProvider({ client, moraiData, pool, lookup: key => native.get(key),
+    getClientDefaults: key => defaults[key] });
   const { threadId } = await provider.createThread({ cwd: moraiData, name: '示例' });
   const stream = Object.assign(new EventEmitter(), {
     writeHead() {}, write(data) { latest = JSON.parse(data.split('data: ')[1]); }, end() { this.emit('close'); }
   });
   provider.stream(threadId, stream);
   t.after(async () => { await provider.close(); await rm(moraiData, { recursive: true, force: true, maxRetries: 3 }); });
-  return { provider, pool, calls, threadId, latest: () => latest, send: text => provider.send(threadId, { text }),
+  return { provider, pool, calls, native, applied, threadId, latest: () => latest, send: text => provider.send(threadId, { text }),
     emit: (label, ...args) => native.get(client + '-' + label).emit(...args) };
 }
 
+test('Kimi 聚合交接跳过旧轮次遗留的工具状态，当前轮次的未完成操作仍然阻止续跑', async t => {
+  for (const pending of ['old', 'current']) {
+    const { provider, native, threadId, latest, send, calls } = await setup(t, 'kimi');
+    const account = native.get('kimi-A');
+    const home = provider.findThread(threadId).cwd;
+    const dir = join(home, 'sessions', 'project', account.id);
+    await mkdir(dir, { recursive: true });
+    const tool = { type: 'context.append_loop_event', event: { type: 'tool.call', name: 'Bash',
+      args: { command: 'check' }, toolCallId: 'one' } };
+    const wire = [
+      { type: 'turn.prompt', turnId: 1, input: '先做检查' },
+      ...(pending === 'old' ? [tool] : []),
+      { type: 'turn.ended', reason: 'completed' },
+      { type: 'turn.prompt', turnId: 2, input: '继续当前任务' },
+      ...(pending === 'current' ? [tool] : []),
+      { type: 'turn.ended', reason: 'failed', error: { name: 'APIProviderQuotaExhaustedError',
+        message: "You've reached your 5-hour usage limit." } }
+    ];
+    await writeFile(join(dir, 'wire.jsonl'), wire.map(row => JSON.stringify(row)).join('\n'));
+    const kimi = createKimiProvider({ home, acpClient: { close() {} } });
+    t.after(() => kimi.close());
+    Object.assign(account, { withHistorySession: kimi.withHistorySession, readFullHistory: kimi.readFullHistory });
+    await send('继续当前任务');
+    const live = await kimi.readHistoryPage(account.id);
+    assert.equal(live.items.find(item => item.kind === 'commandExecution').status, 'inProgress');
+    account.running({ ...live, active: false });
+    await until(() => calls.length > 1 || latest().error);
+    if (pending === 'current') {
+      assert.match(latest().error, /未完成的操作/);
+      assert.equal(calls.length, 1);
+    } else {
+      assert.equal(latest().error, undefined);
+      assert.equal(calls[1].label, 'B');
+      assert.match(calls[1].text, /历史操作未记录结果/);
+      assert.equal(calls[1].text.match(/继续当前任务/g)?.length, 1);
+      assert.equal(live.items.find(item => item.kind === 'commandExecution').status, 'inProgress');
+    }
+  }
+});
+
+test('Kimi 备用账号提交前也明确耗尽时继续换号，限流或未确认的请求不重发', async t => {
+  for (const error of [
+    Object.assign(new Error("You've reached your weekly (7-day) usage limit."), { beforeSend: true }),
+    Object.assign(new Error('Internal error'), { beforeSend: true, data: { details: { name: 'APIProviderQuotaExhaustedError' } } }),
+    Object.assign(new Error('Too Many Requests'), { beforeSend: true, status: 429 }),
+    Object.assign(new Error('Weekly usage limit reached'), { beforeSend: true, willRetry: true }),
+    new Error('Weekly usage limit reached')
+  ]) {
+    const { native, send, calls, emit, latest } = await setup(t, 'kimi');
+    const backup = native.get('kimi-B');
+    backup.send = async () => { throw error; };
+    await send('原始需求');
+    emit('A', '本月额度已用完');
+    await until(() => calls.length > 1 || latest().error);
+    if (error.beforeSend && !error.willRetry && !error.status) {
+      assert.equal(calls[1].label, 'C');
+      assert.equal(calls[1].text.match(/原始需求/g)?.length, 1);
+      emit('C');
+      assert.equal(latest().active, false);
+    } else {
+      assert.equal(calls.length, 1);
+      assert.equal(latest().error, error.message);
+    }
+  }
+});
+
+test('Kimi 区分显示为零和真实耗尽的窗口，无重置时间也暂时跳过耗尽的账号', async t => {
+  const moraiData = await mkdtemp(join(tmpdir(), 'morai-kimi-windows-'));
+  t.after(() => rm(moraiData, { recursive: true, force: true }));
+  const accounts = ['a', 'b'].map(id => ({ id, homeDir: join(moraiData, id), client: 'kimi', auth: { loggedIn: true } }));
+  let stale = true;
+  const pool = createAccountPool({ client: 'kimi', moraiData, accounts: () => accounts, readQuota: id => ({
+    ...parseKimiQuotaPayload({ usages: {
+      limit_5h: { used_ratio: 0.999 }, limit_7d: { used_ratio: id === 'a' ? 1 : 0.95 }
+    } }), stale
+  }) });
+  pool.save({ enabled: true, memberIds: ['a', 'b'], revision: '' });
+  await pool.quota();
+  assert.equal(pool.choose('test').id, 'a');
+  stale = false;
+  await pool.quota();
+  assert.equal(pool.choose('test').id, 'b');
+});
+
+test('Kimi 聚合提交后没有启动迹象会超时，重试后不限制长任务或审批等待时间', async t => {
+  const { provider, native, threadId, latest, calls } = await setup(t, 'kimi');
+  const account = native.get('kimi-A');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const send = requestId => provider.send(threadId, { text: '按工种显示对应的工序和领料', delivery: 'queue', requestId });
+  const first = send('first');
+  await new Promise(setImmediate);
+  account.running({ active: false, turns: [{ id: 'old', promptId: 'old', status: 'completed' }], items: [] });
+  t.mock.timers.tick(45_000);
+  await assert.rejects(first, { beforeSend: false, message: /发送超时/ });
+  assert.equal(provider.busy(), false);
+  assert.equal(latest().canSend, true);
+  assert.equal(latest().active, false);
+  assert.equal(calls.length, 1);
+  const second = send('second');
+  await new Promise(setImmediate);
+  account.running({ approvals: [{ id: 'pending' }] });
+  await second;
+  t.mock.timers.tick(600_000);
+  assert.equal(latest().active, true);
+  assert.equal(latest().canSend, true);
+  assert.equal(calls.length, 2);
+  account.emit();
+  assert.equal(provider.busy(), false);
+});
+
+test('Kimi 聚合建会话超时允许重试，旧建会话结果不能覆盖新绑定或补发消息', async t => {
+  const { provider, native, threadId, send, calls } = await setup(t, 'kimi');
+  const account = native.get('kimi-A');
+  const pending = Promise.withResolvers();
+  const create = account.createThread;
+  account.createThread = () => pending.promise;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const first = send('未送达');
+  t.mock.timers.tick(45_000);
+  await assert.rejects(first, { beforeSend: true });
+  assert.equal(provider.restartBlocker(), '');
+  account.createThread = create;
+  await send('重试');
+  pending.resolve({ threadId: 'late' });
+  await new Promise(setImmediate);
+  assert.deepEqual(calls, [{ label: 'A', text: '重试' }]);
+  assert.equal(provider.findThread(threadId).nativeId, 'kimi-A');
+  account.emit();
+});
+
+test('Kimi 聚合引导超时不停止原任务，迟到的 KAP 查找结果不再触发请求', async t => {
+  const { provider, native, threadId, send, latest } = await setup(t, 'kimi');
+  const account = native.get('kimi-A');
+  await send('原任务');
+  account.running();
+  const pending = Promise.withResolvers();
+  const requests = [];
+  const kimi = createKimiProvider({ home: provider.findThread(threadId).cwd, acpClient: { close() {} },
+    kapClient: { available: () => true, close() {}, findSession: () => pending.promise } });
+  t.after(() => kimi.close());
+  account.send = kimi.send;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const first = provider.send(threadId, { text: '引导', delivery: 'immediate', requestId: 'followup' });
+  await new Promise(setImmediate);
+  t.mock.timers.tick(45_000);
+  await assert.rejects(first, /发送超时/);
+  pending.resolve({ server: { request(path) { requests.push(path); } }, prompts: { active: { status: 'running' } } });
+  await new Promise(setImmediate);
+  assert.deepEqual(requests, []);
+  assert.equal(latest().active, true);
+  assert.equal(latest().canSend, true);
+  account.emit();
+  assert.equal(provider.busy(), false);
+});
+
+test('Kimi 聚合把引导和排队交给原生会话，原任务结束后正常解除运行状态', async t => {
+  const { provider, native, threadId, latest, send, emit, calls } = await setup(t, 'kimi');
+  await send('原任务');
+  const account = native.get('kimi-A');
+  account.running();
+  const requests = [];
+  const prompts = { active: { prompt_id: 'first', status: 'running' }, queued: [] };
+  const server = { async request(path, body) {
+    requests.push([path, body]);
+    if (path.endsWith('/prompts')) prompts.queued.push({ ...body, status: 'queued' });
+    if (path.endsWith(':abort')) { prompts.queued.length = 0; return { aborted: true }; }
+  } };
+  const kimi = createKimiProvider({ home: provider.findThread(threadId).cwd, acpClient: { close() {} },
+    kapClient: { available: () => true, close() {}, findSession: async () => ({ prompts, server, session: {} }) } });
+  t.after(() => kimi.close());
+  Object.assign(account, { send: kimi.send, promote: kimi.promote, cancelQueued: kimi.cancelQueued });
+  const steer = { text: '只处理前两项', delivery: 'immediate', requestId: 'second' };
+  assert.deepEqual(await provider.send(threadId, steer), { delivery: 'steered' });
+  assert.equal(latest().active, true);
+  assert.equal(latest().queueAction, 'steer');
+  assert.equal(requests[0][1].prompt_id, 'second');
+  assert.equal(requests[0][1].content[0].text, steer.text);
+  await provider.send(threadId, { text: '再复核', delivery: 'queue', requestId: 'third' });
+  assert.equal((await provider.cancelQueued(threadId, { itemId: 'third' })).text, '再复核');
+  assert.deepEqual(requests.map(([path]) => path), ['steer', 'prompts', 'prompts/third:abort'].map(p => '/api/v1/sessions/kimi-A/' + p));
+  assert.equal(calls.length, 1);
+  emit('A');
+  assert.equal(latest().active, false);
+  assert.equal(provider.busy(), false);
+});
+
+test('Kimi 引导失败保留原任务和账号，审批或并发发送时避免重复提交', async t => {
+  const { provider, native, threadId, latest, send, emit } = await setup(t, 'kimi');
+  await send('原任务');
+  const account = native.get('kimi-A');
+  const steer = () => provider.send(threadId, { delivery: 'immediate', text: '追加' });
+  account.running({ approvals: [{ id: 'approval' }] });
+  await assert.rejects(steer(), /等待当前任务/);
+  account.running();
+  const pending = Promise.withResolvers();
+  account.send = () => pending.promise;
+  const first = steer();
+  await assert.rejects(steer(), /等待当前任务/);
+  pending.reject(Object.assign(new Error('额度已用完'), { beforeSend: true }));
+  await assert.rejects(first, /额度/);
+  assert.equal(latest().active, true);
+  assert.equal(provider.findThread(threadId).accountId, 'kimi-A');
+  emit('A');
+  assert.equal(provider.busy(), false);
+});
+
 for (const client of ['kimi', 'antigravity']) {
+  test(client + ' 首次发送前可以读写聚合设置，新会话单独继承，绑定和额度切换都应用会话覆盖值', async t => {
+    const defaults = {
+      [client]: { model: 'account', effort: 'low', permissionMode: 'default' },
+      [client + '-pool']: { model: 'pool-model', permissionMode: 'auto' }
+    };
+    const { provider, threadId, calls, applied, latest, emit, send } = await setup(t, client, defaults);
+    const cwd = provider.findThread(threadId).cwd;
+    assert.equal(latest().model, 'pool-model');
+    assert.equal(latest().currentPermission, 'auto');
+    const catalog = await provider.getSettings(threadId);
+    assert.equal(catalog.current.model, 'pool-model');
+    assert.equal(catalog.models[0].id, 'pool-model');
+    assert.equal((await provider.getSettings(threadId, true)).desktopPermissions.current, 'auto');
+    await provider.setSettings(threadId, { effort: 'high' });
+    await provider.setSettings(threadId, { permissionMode: 'default', confirmFullAccess: false });
+    await assert.rejects(provider.setSettings(threadId, { permissionMode: 'invalid' }), /权限/);
+    assert.equal(latest().effort, 'high');
+    assert.equal(latest().currentPermission, 'default');
+    assert.equal(provider.findThread(threadId).nativeId, undefined);
+    assert.equal(provider.findThread(threadId).accountId, undefined);
+    assert.deepEqual([calls, applied], [[], []]);
+    defaults[client + '-pool'].model = 'next';
+    const next = await provider.createThread({ cwd });
+    assert.equal((await provider.getSettings(next.threadId)).current.model, 'next');
+    assert.equal((await provider.getSettings(threadId)).current.model, 'pool-model');
+    await send('任务');
+    assert.deepEqual(applied, [['A', { permissionMode: 'default' }], ['A', { model: 'pool-model', effort: 'high' }]]);
+    emit('A');
+    await provider.setSettings(threadId, { permissionMode: 'auto' });
+    assert.deepEqual(applied.at(-1), ['A', { permissionMode: 'auto' }]);
+    await send('继续');
+    emit('A', 'usage_limit_reached');
+    await until(() => calls.length === 3);
+    assert.deepEqual(applied.slice(-2), [['B', { permissionMode: 'auto' }], ['B', { model: 'pool-model', effort: 'high' }]]);
+    assert.equal(defaults[client].model, 'account');
+    emit('B');
+  });
+
+  test(client + ' 已移出聚合的原账号不会收到设置写入，重启后新成员接手', async t => {
+    const { provider, threadId, pool, native, applied, emit, send } = await setup(t, client);
+    await send('任务');
+    emit('A');
+    const moraiData = provider.findThread(threadId).cwd;
+    pool.save({ enabled: true, memberIds: [client + '-B', client + '-C'], revision: pool.view().revision });
+    await provider.setSettings(threadId, { model: 'pool-model', effort: 'high' });
+    assert.equal((await provider.getSettings(threadId)).current.effort, 'high');
+    assert.deepEqual(applied, []);
+    await provider.close();
+    const reopened = createContinuityProvider({ client, moraiData, pool, lookup: id => native.get(id) });
+    t.after(() => reopened.close());
+    await reopened.send(threadId, { text: '继续' });
+    assert.deepEqual(applied, [['B', { model: 'pool-model', effort: 'high' }]]);
+    emit('B');
+  });
+
   test(client + ' 聚合按真实绑定合并成员动态，保留独立同名任务和待处理请求，重启后沿用聚合入口', async t => {
     const { provider, pool, threadId, send } = await setup(t, client);
     let now = 100;
@@ -164,7 +436,8 @@ test('Codex 聚合使用独立导入记录，在原项目启动原生聚合会�
   const calls = [];
   const agent = {
     id: 'codex-pool', label: 'Codex · 聚合', client: 'codex',
-    async createThread({ cwd, name }) { calls.push({ cwd, name }); return { threadId: 'native' }; },
+    async getNewThreadSettings() { return { models: [{ id: 'test' }], approvalPolicies: ['on-request'] }; },
+    async createThread({ cwd, name }, { poolSettings }) { calls.push({ cwd, name, poolSettings }); return { threadId: 'native' }; },
     stream() {}, async send(key, body) { calls.push({ key, body }); },
     async listThreads() {
       return { threads: calls.length ? [{ id: 'native', workspaceId: 'project:1' }] : [],
@@ -185,9 +458,14 @@ test('Codex 聚合使用独立导入记录，在原项目启动原生聚合会�
   const index = await source.listThreads();
   assert.equal(index.workspaces.length, 1);
   assert.equal(index.threads[0].workspaceId, 'project:1');
+  await view.route(key).setSettings(key, { model: 'test', effort: 'low', serviceTier: 'priority' });
+  await view.route(key).setSettings(key, { approvalPolicy: 'on-request', permissions: ':workspace' });
+  assert.equal((await view.route(key).getSettings(key, true)).current.permissionProfile, ':workspace');
   assert.equal(calls.length, 0);
   await view.route(key).send(key, { text: '下一步' });
-  assert.deepEqual(calls[0], { cwd: root, name: '已导入' });
+  assert.deepEqual(calls[0], { cwd: root, name: '已导入', poolSettings: {
+    model: 'test', effort: 'low', serviceTier: 'priority', approvalPolicy: 'on-request', permissions: ':workspace'
+  } });
   assert.equal(calls[1].key, 'native');
   assert.match(calls[1].body.text, /原会话/);
   const updated = await source.listThreads();

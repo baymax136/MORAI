@@ -73,7 +73,7 @@ function loadState(options) {
     }
   }
   const date=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'});
-  const plan=makePlan(previous,changedPaths(previous),date,options);
+  const plan=makePlan(previous,changedPaths(previous),date,{...options,localAndroid:json('mobile/package.json').version});
   return {version:plan.version,date,plan,branch:stagingBranch(plan),notes:process.env.MORAI_RELEASE_NOTES?.trim() || ''};
 }
 

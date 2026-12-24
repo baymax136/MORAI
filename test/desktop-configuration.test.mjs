@@ -41,6 +41,9 @@ test('desktop configuration client manages network and pairing without a web pag
     await client.save('revision-1', view.config);
     await client.pair('set', 'pair-1', 'ABCD-EFGH-JKLM-NPQR-STUV');
     assert.deepEqual(await client.longCode(), { code: 'LONG-CODE' });
+    await client.primaryStatus();
+    await client.primaryStatus(true);
+    assert.deepEqual(calls.filter(v => v.path === '/api/configuration/primary').map(v => v.method), ['GET','POST']);
     assert.equal(calls.filter(call => call.path === '/api/configuration/unlock').length, 1);
     assert.ok(calls.filter(call => call.path === '/api/configuration').every(call => call.cookie === 'manage_test=abc'));
   } finally {

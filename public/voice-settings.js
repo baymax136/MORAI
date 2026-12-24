@@ -29,7 +29,7 @@ export function buildTierButtons(group, choose) {
   });
 }
 
-export function installVoicePlanner({ sync, download, readRoute, readPhone, refreshPhone }) {
+export function installVoicePlanner({ sync, download, readRoute, readPhone, refreshPhone, readPrimary }) {
   const engine = field('engine'), mode = field('mode'), base = field('local-model');
   const style = field('style'), pause = field('pause'), refine = field('refine');
   const details = field('details'), custom = field('customize'), get = field('get');
@@ -40,9 +40,12 @@ export function installVoicePlanner({ sync, download, readRoute, readPhone, refr
 
   function device() {
     const phone = readPhone?.() || 'host';
-    const route = defaultRoute();
+    const primary = readPrimary?.();
+    const shared = primary?.scopes?.includes('speech');
+    const route = shared ? primary.voiceRoute || readRoute?.() : defaultRoute();
     refreshPhone?.(route);
-    const label = phone === 'host' ? hostLabel(route) : routeLabels[phone];
+    const label = phone === 'host' && shared && primary.voiceRoute
+      ? primary.source + ' · ' + hostLabel(route) : phone === 'host' ? hostLabel(route) : routeLabels[phone];
     document.getElementById('config-voice-current').textContent = label || '本机输入';
     const guide = phone === 'host'
       ? route?.engine === 'voice3' ? pairedVoiceNotice(speech)
@@ -53,7 +56,14 @@ export function installVoicePlanner({ sync, download, readRoute, readPhone, refr
       : ['fast', 'balanced', 'system'].includes(phone) ? '语音在这台手机上识别。完成后只写入输入框。'
       : phone === 'paired' ? '手机实时出字。经授权后，配对电脑在本地复核。'
       : '手机实时出字。单独授权后，录音经电脑发送给所选的云服务。';
-    document.getElementById('config-voice-path').textContent = guide;
+    const remote = phone === 'host' || phone === 'paired' || phone === 'enhanced';
+    document.getElementById('config-voice-path').textContent = shared && remote
+      ? primary.voiceRoute
+        ? '录音将发送到主力机「' + primary.source + '」。' +
+          (primary.cloud?.includes('speech.audio') ? '识别或复核可使用云端服务。' : '录音在主力机本地处理。') +
+          (primary.cloud?.includes('speech.text') ? '文字纠错可使用云端服务。' : '')
+        : '主力机识别暂不可用。仅使用已启用的本地识别，可在「主力机共享」中检查连接。'
+      : guide;
   }
 
   function expand(on) {

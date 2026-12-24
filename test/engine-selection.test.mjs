@@ -78,7 +78,7 @@ async function launcherFixture(t) {
   const server = createServer(async (req, res) => {
     const path = new URL(req.url, 'http://127.0.0.1').pathname.slice(1);
     if (!['desktop/index.html','desktop/renderer.js','desktop/voice-shortcuts.js','desktop/styles.css',
-      'lib/engine-selection.mjs','public/error-text.js'].includes(path)) {
+      'lib/engine-selection.mjs','public/error-text.js','public/primary-overview.js','public/primary-overview.css'].includes(path)) {
       return res.writeHead(404).end();
     }
     const type = path.endsWith('.html') ? 'html' : path.endsWith('.css') ? 'css' : 'javascript';
@@ -107,6 +107,45 @@ async function launcherFixture(t) {
   assert.deepEqual(errors, []);
   return { page, errors };
 }
+
+test('桌面设置能切换副机查看确认状态、暂停和未共享项，保留选中设备并跳转管理', {skip: !chrome}, async t => {
+  const { page, errors } = await launcherFixture(t);
+  await page.setViewportSize({ width: 740, height: 620 });
+  await page.evaluate(() => {
+    const first = { id: 'test-a', name: '工作电脑', online: true, scopes: ['speech','tts','preferences'],
+      confirmed: ['speech','preferences'], applied: ['codex.model'], lastSeen: Date.now(), blocked: ['tts'] };
+    const other = { ...first, id: 'test-b', name: '办公笔记本', online: false };
+    window.morai.configurationGet = async () => { throw Error('模拟桌面管理页面'); };
+    window.morai.primaryStatus = async force => {
+      window.didRefresh = force;
+      return { role: 'primary', available: true, machine: '主电脑', fingerprint: 'ABCD', members: [first, other],
+        settings: { summary: { speech: 'voice3', tts: 'azure' }, preferences: { ui: { theme: 'dark' },
+          clients: { codex: { model: 'A', effort: 'high' } } } } };
+    };
+    window.morai.openLink = async kind => { window.openedSettings = kind; };
+  });
+  await page.click('#settings-open');
+  await page.click('[data-settings-tab="primary"]');
+  const list = page.locator('#sharing-overview');
+  await list.getByText('需重新授权', { exact:true }).waitFor();
+  assert.match(await list.textContent(), /1 \/ 2 台副机在线/);
+  assert.match(await list.textContent(), /部分采用/);
+  assert.match(await list.textContent(), /本机设置/);
+  await list.getByRole('button', { name:/办公笔记本/ }).click();
+  await page.click('#sharing-refresh');
+  await page.waitForFunction(() => window.didRefresh);
+  assert.match(await list.locator('[aria-pressed="true"]').textContent(), /办公笔记本/);
+  assert.match(await list.textContent(), /已暂停/);
+  assert.doesNotMatch(await list.locator('#primary-services').textContent(), /主机代调|部分采用/);
+  await page.click('#sharing-manage');
+  assert.equal(await page.evaluate(() => window.openedSettings), 'primary');
+  assert.ok(await page.evaluate(() => ['.settings-body','.settings-tabs','#sharing-overview'].every(s => {
+    const el = document.querySelector(s);
+    return el.scrollWidth <= el.clientWidth + 1;
+  })));
+  await page.click('#settings-close');
+  assert.deepEqual(errors, []);
+});
 
 test('桌面更新组分别展示本机、忙碌和离线电脑，重试完成后隐藏按钮，无布局溢出', {skip: !chrome}, async t => {
   const { page, errors } = await launcherFixture(t);

@@ -1,5 +1,6 @@
 import { installMcpConfiguration } from './configuration-mcp.js?v=1';
 import { installUpdatePanel } from './configuration-updates.js';
+import { installPrimaryPanel } from './configuration-primary.js?v=3';
 import { installConfigurationTransfer } from './configuration-transfer.js?v=backup-download-1';
 import { dismissibleError, localizeError } from './error-text.js';
 import { icon } from './icons.js';
@@ -13,9 +14,13 @@ const byId = id => document.getElementById(id);
 const modes = { auto: '自动检测', manual: '指定地址', off: '关闭附加监听' };
 const clientTitles = { codex: 'Codex', kimi: 'Kimi Code', antigravity: 'Antigravity' };
 
-export function installConfiguration(api, { getMachineId, updateReady, updateIdle, useVoice3 = () => false, readRoute, readPhone, refreshPhone, onAgentsChanged, onAccountLogin, transferDestinations = () => [], flushPreferences, onTransferApplied } = {}) {
+export function installConfiguration(api, { getMachineId, getDefaultKey, updateReady, updateIdle, useVoice3 = () => false, readRoute, readPhone, refreshPhone, onAgentsChanged, onAccountLogin, transferDestinations = () => [], flushPreferences, onTransferApplied } = {}) {
   const page = byId('configuration');
   const updates = installUpdatePanel(api, { getMachineId, connected: updateReady, idle: updateIdle });
+  const primary = installPrimaryPanel(api, { copyText, report, changed() {
+    clearClientTranslationCache();
+    onTransferApplied?.();
+  } });
   const configSide = byId('config-side');
   const configNav = byId('config-nav');
   const configNavToggle = byId('config-nav-toggle');
@@ -142,7 +147,7 @@ export function installConfiguration(api, { getMachineId, updateReady, updateIdl
     configNavToggle.setAttribute('aria-label', next ? '收起配置导航菜单' : '展开配置导航菜单');
   }
 
-  const planner = installVoicePlanner({ readRoute, readPhone, refreshPhone, download: downloadPlanModel,
+  const planner = installVoicePlanner({ readRoute, readPhone, refreshPhone, readPrimary: primary.current, download: downloadPlanModel,
     sync() {
       syncPolishPanel();
       syncSpeechModePanels();
@@ -164,6 +169,7 @@ export function installConfiguration(api, { getMachineId, updateReady, updateIdl
     if (target.hidden) target = target.hasAttribute('data-admin') && !view ? login : byId('config-preferences');
     activePanel = target.id;
     updates.show(Boolean(view && !page.hidden && activePanel === 'config-updates'));
+    primary.show(Boolean(view && !page.hidden && activePanel === 'config-primary'));
     for (const panel of page.querySelectorAll('.config-sections > .config-panel')) {
       const show = panel === target || preferencePages.has(target.id) && preferencePages.has(panel.id);
       panel.classList.toggle('config-inactive', !show);
@@ -191,7 +197,8 @@ export function installConfiguration(api, { getMachineId, updateReady, updateIdl
     history.replaceState(history.state, '', location.pathname + location.search + '#' + activePanel);
     const body = byId(activePanel);
     const anchor = voicePages.has(activePanel) ? byId('config-voice-bar') : body;
-    anchor.scrollIntoView({ block: 'start' });
+    // At the page top only More Quick Settings sits below another visible panel.
+    if (window.scrollY > 0 || activePanel === 'config-more-quick') anchor.scrollIntoView({ block: 'start' });
     const heading = body.querySelector('h2');
     if (heading) {
       heading.tabIndex = -1;
@@ -207,7 +214,8 @@ export function installConfiguration(api, { getMachineId, updateReady, updateIdl
     const link = event.target.closest('a[href^="#"]');
     if (!link || link.hidden || event.ctrlKey || event.metaKey || event.shiftKey) return;
     event.preventDefault();
-    afterUnlock = link.id === 'config-voice-unlock' ? 'config-speech' : '';
+    afterUnlock = link.id === 'config-voice-unlock' ? 'config-speech' :
+      !view && link.hash === '#config-primary' ? 'config-primary' : '';
     navigateTo(link.hash.slice(1));
   });
   document.addEventListener('click', event => {
@@ -227,6 +235,7 @@ export function installConfiguration(api, { getMachineId, updateReady, updateIdl
 
   function lock() {
     view = undefined;
+    primary.reset();
     revealSequence++;
     login.hidden = false;
     if (configNavLogin) configNavLogin.hidden = false;
@@ -290,6 +299,7 @@ export function installConfiguration(api, { getMachineId, updateReady, updateIdl
     if (!enabled(accountClient.value)) accountClient.value = mcpClientsOrder[0]?.id || '';
     syncAccountClientFields();
     transfer.refreshTargets();
+    primary.display(result.primary);
     const requested = location.hash.slice(1);
     if (afterUnlock && requested === 'config-login') navigateTo(afterUnlock);
     else setActiveNav(requested);
@@ -316,7 +326,7 @@ export function installConfiguration(api, { getMachineId, updateReady, updateIdl
     }));
     displayPairing(result.longPairing);
     displayRelay(result.relay);
-    displayClientDefaults(result.clientDefaults);
+    displayClientDefaults(result.clientDefaults, getDefaultKey?.());
     mcp.display(result.mcp, mcpClientsOrder);
     displayNotifications(result.notifications);
     displaySpeech(result.speech);
@@ -2107,15 +2117,61 @@ export function installConfiguration(api, { getMachineId, updateReady, updateIdl
     }
   });
 
-  let latestClientDefaults = null;
-  const clientDefaultMeta = [
-    { id: 'codex', name: 'Codex', hint: '新建 Codex 会话时自动应用（CDP 桌面与多账号均生效）' },
-    { id: 'kimi', name: 'Kimi Code', hint: '新建 Kimi Code 会话时通过 ACP 自动切换默认审批与模型' },
-    { id: 'antigravity', name: 'Antigravity', hint: '新建 Antigravity 会话时通过桌面 CDP 自动应用权限预设与模型' }
-  ];
+  const defaultTarget = byId('config-client-defaults-target');
+  const clientDefaultMeta = Object.entries(clientTitles).flatMap(([client, name]) => [
+    { id: client, client, name: name + ' · 普通账号', hint: '适用于该客户端的主账号和副账号。' },
+    { id: client + '-pool', client, name: name + ' · 聚合', pool: true, hint: '只覆盖该聚合的新会话，不修改普通账号的默认值。' }
+  ]);
+  function showDefaultTarget() {
+    for (const card of byId('config-client-defaults-list').children) card.hidden = card.dataset.client !== defaultTarget.value;
+  }
+  defaultTarget?.addEventListener('change', showDefaultTarget);
 
-  function displayClientDefaults(data) {
-    latestClientDefaults = data || null;
+  function defaultPermissions(meta, entry, inherit) {
+    const permBlock = element('div', '', 'client-default-block');
+    permBlock.append(element('div', '默认审批与权限模式', 'client-default-label'));
+    const permGrid = element('div', '', 'perm-choice-list');
+    const hiddenPerm = element('input');
+    hiddenPerm.type = 'hidden';
+    hiddenPerm.name = `${meta.id}-permissionMode`;
+    hiddenPerm.value = entry.permissionMode || '';
+    permBlock.append(hiddenPerm);
+
+    const allModes = [
+      { id: '', label: inherit, tone: 'neutral', icon: 'settings', description: meta.pool ? '使用普通账号的新会话审批权限' : '保持客户端自身默认权限策略' },
+      ...(entry.permissionModes || [])
+    ];
+    const buttons = [];
+    const syncPerm = selectedId => {
+      hiddenPerm.value = selectedId;
+      for (const btn of buttons) {
+        const active = btn.dataset.modeId === selectedId;
+        btn.dataset.selected = String(active);
+        btn.setAttribute('aria-pressed', String(active));
+      }
+    };
+    for (const mode of allModes) {
+      const btn = element('button', '', 'perm-choice-item');
+      btn.type = 'button';
+      btn.dataset.modeId = mode.id;
+      btn.dataset.tone = mode.tone || 'safe';
+      const lead = element('span', '', 'perm-choice-icon');
+      lead.append(icon(mode.icon || 'shield'));
+      const copy = element('span', '', 'perm-choice-copy');
+      copy.append(element('strong', mode.label, 'perm-choice-title'), element('small', mode.description || '', 'perm-choice-desc'));
+      const mark = element('span', '', 'perm-choice-check');
+      mark.append(icon('check'));
+      btn.append(lead, copy, mark);
+      btn.addEventListener('click', () => syncPerm(mode.id));
+      buttons.push(btn);
+      permGrid.append(btn);
+    }
+    syncPerm(entry.permissionMode || '');
+    permBlock.append(permGrid);
+    return permBlock;
+  }
+
+  function displayClientDefaults(data, preferred = defaultTarget?.value) {
     const list = byId('config-client-defaults-list');
     if (!list) return;
     if (!data?.clients) {
@@ -2123,65 +2179,50 @@ export function installConfiguration(api, { getMachineId, updateReady, updateIdl
       return;
     }
     const efforts = data.efforts ?? [{ id: '', label: '跟随客户端默认' }];
-    list.replaceChildren(...clientDefaultMeta.filter(meta => !Array.isArray(view?.allowedEngines) || view.allowedEngines.includes(meta.id)).map(meta => {
-      const entry = data.clients[meta.id] || { permissionMode: '', model: '', effort: '', permissionModes: [], models: [] };
+    const targets = clientDefaultMeta.filter(meta => data.clients[meta.id] &&
+      (!Array.isArray(view?.allowedEngines) || view.allowedEngines.includes(meta.client)));
+    defaultTarget.replaceChildren(...targets.map(meta => new Option(meta.name, meta.id)));
+    if (targets.some(meta => meta.id === preferred)) defaultTarget.value = preferred;
+    list.replaceChildren(...targets.map(meta => {
+      const entry = data.clients[meta.id];
+      const inherit = meta.pool ? '沿用普通账号默认' : '跟随客户端默认';
       const card = element('section', '', 'client-default-card');
       card.dataset.client = meta.id;
       const head = element('div', '', 'client-default-head');
       head.append(element('h3', meta.name), element('p', meta.hint, 'config-hint'));
       card.append(head);
 
-      // 1) Color-coded approval/permission mode radio cards
-      const permBlock = element('div', '', 'client-default-block');
-      permBlock.append(element('div', '默认审批与权限模式', 'client-default-label'));
-      const permGrid = element('div', '', 'perm-choice-list');
-      const hiddenPerm = element('input');
-      hiddenPerm.type = 'hidden';
-      hiddenPerm.name = `${meta.id}-permissionMode`;
-      hiddenPerm.value = entry.permissionMode || '';
-      permBlock.append(hiddenPerm);
-
-      const allModes = [
-        { id: '', label: '跟随客户端默认', tone: 'neutral', icon: 'settings', description: '不覆盖，保持各客户端自身默认权限策略' },
-        ...(entry.permissionModes || [])
-      ];
-      const buttons = [];
-      const syncPerm = selectedId => {
-        hiddenPerm.value = selectedId;
-        for (const btn of buttons) {
-          const active = btn.dataset.modeId === selectedId;
-          btn.dataset.selected = String(active);
-          btn.setAttribute('aria-pressed', String(active));
-        }
-      };
-      for (const mode of allModes) {
-        const btn = element('button', '', 'perm-choice-item');
-        btn.type = 'button';
-        btn.dataset.modeId = mode.id;
-        btn.dataset.tone = mode.tone || 'safe';
-        const lead = element('span', '', 'perm-choice-icon');
-        lead.append(icon(mode.icon || 'shield'));
-        const copy = element('span', '', 'perm-choice-copy');
-        copy.append(element('strong', mode.label, 'perm-choice-title'), element('small', mode.description || '', 'perm-choice-desc'));
-        const mark = element('span', '', 'perm-choice-check');
-        mark.append(icon('check'));
-        btn.append(lead, copy, mark);
-        btn.addEventListener('click', () => syncPerm(mode.id));
-        buttons.push(btn);
-        permGrid.append(btn);
-      }
-      syncPerm(entry.permissionMode || '');
-      permBlock.append(permGrid);
-      card.append(permBlock);
-
-      // 2) Default model + effort row
+      const nativePool = meta.id === 'codex-pool';
       const fields = element('div', '', 'config-fields');
+      function selectField(label, field, choices) {
+        const row = element('label', label);
+        const select = element('select');
+        select.name = meta.id + '-' + field;
+        for (const [value, text] of choices) select.add(new Option(text, value));
+        select.value = entry[field] || '';
+        row.append(select);
+        fields.append(row);
+        return select;
+      }
+
+      if (nativePool) {
+        const policy = selectField('默认审批策略', 'approvalPolicy', [['', inherit], ['on-request', '按需审批'],
+          ['untrusted', '受限审批'], ['on-failure', '失败后审批'], ['never', '不弹审批']]);
+        const profile = selectField('默认权限范围', 'permissions', [['', '跟随工作区'], [':read-only', '只读'],
+          [':workspace', '工作区'], [':danger-full-access', '完全访问']]);
+        const syncAccess = () => {
+          policy.disabled = profile.value === ':danger-full-access';
+          if (policy.disabled) policy.value = 'never';
+        };
+        profile.addEventListener('change', syncAccess);
+        syncAccess();
+      } else card.append(defaultPermissions(meta, entry, inherit));
       const modelLabel = element('label', '默认模型');
       const modelSelect = element('select');
       modelSelect.name = `${meta.id}-model-select`;
       const models = Array.isArray(entry.models) ? entry.models : [];
       const hasKnown = Boolean(entry.model && models.some(m => m.id === entry.model));
-      modelSelect.append(new Option('跟随客户端默认', ''));
+      modelSelect.append(new Option(inherit, ''));
       for (const m of models) modelSelect.append(new Option(m.name || m.id, m.id));
       modelSelect.append(new Option('自定义输入模型名称…', '__custom__'));
       const modelInput = element('input');
@@ -2190,7 +2231,7 @@ export function installConfiguration(api, { getMachineId, updateReady, updateIdl
       modelInput.maxLength = 160;
       modelInput.spellcheck = false;
       modelInput.autocapitalize = 'off';
-      modelInput.placeholder = meta.id === 'kimi' ? '如：kimi-k2.5' : meta.id === 'codex' ? '如：gpt-5.4' : '如：Gemini 3.1 Pro';
+      modelInput.placeholder = meta.client === 'kimi' ? '如：kimi-k2.5' : meta.client === 'codex' ? '如：gpt-5.4' : '如：Gemini 3.1 Pro';
       if (!entry.model) {
         modelSelect.value = '';
         modelInput.hidden = true;
@@ -2217,14 +2258,45 @@ export function installConfiguration(api, { getMachineId, updateReady, updateIdl
       const effortLabel = element('label', '默认推理强度');
       const effortSelect = element('select');
       effortSelect.name = `${meta.id}-effort`;
-      for (const ef of efforts) effortSelect.append(new Option(ef.label, ef.id));
+      for (const ef of efforts) {
+        if (ef.id !== 'persistent' || meta.client === 'codex') effortSelect.append(new Option(ef.id ? ef.label : inherit, ef.id));
+      }
       effortSelect.value = entry.effort || '';
       effortLabel.append(effortSelect);
 
       fields.append(modelLabel, effortLabel);
+      if (nativePool) {
+        const speed = selectField('默认速度', 'serviceTier', []);
+        const syncSpeed = value => {
+          const choices = models.find(model => model.id === modelSelect.value)?.speeds ??
+            [{ id: 'default', name: '标准' }, { id: 'priority', name: '快速' }];
+          speed.replaceChildren(new Option('跟随账号', ''), ...choices.map(choice => new Option(choice.name, choice.id)));
+          if (value && !choices.some(choice => choice.id === value)) speed.add(new Option(value, value));
+          speed.value = value || '';
+        };
+        syncSpeed(entry.serviceTier);
+        modelSelect.addEventListener('change', () => {
+          const choices = models.find(model => model.id === modelSelect.value)?.speeds;
+          syncSpeed(!choices || choices.some(choice => choice.id === speed.value) ? speed.value : '');
+        });
+      }
       card.append(fields);
+      card.dataset.initial = JSON.stringify(readDefaultCard(card));
       return card;
     }));
+    showDefaultTarget();
+  }
+
+  function readDefaultCard(card) {
+    const id = card.dataset.client;
+    const value = field => card.querySelector(`[name="${id}-${field}"]`).value.trim();
+    const model = value('model-select');
+    return {
+      model: model === '__custom__' ? value('model-custom') : model,
+      effort: value('effort'),
+      ...(id === 'codex-pool' ? { serviceTier: value('serviceTier'), approvalPolicy: value('approvalPolicy'),
+        permissions: value('permissions') } : { permissionMode: value('permissionMode') })
+    };
   }
 
   byId('config-client-defaults-refresh')?.addEventListener('click', async () => {
@@ -2252,18 +2324,10 @@ export function installConfiguration(api, { getMachineId, updateReady, updateIdl
     const button = byId('config-client-defaults-save');
     const request = sequence;
     const payload = {};
-    for (const meta of clientDefaultMeta) {
-      const card = list?.querySelector(`.client-default-card[data-client="${meta.id}"]`);
-      if (!card) continue;
-      const perm = card.querySelector(`input[name="${meta.id}-permissionMode"]`)?.value || '';
-      const sel = card.querySelector(`select[name="${meta.id}-model-select"]`)?.value || '';
-      const custom = card.querySelector(`input[name="${meta.id}-model-custom"]`)?.value.trim() || '';
-      const effort = card.querySelector(`select[name="${meta.id}-effort"]`)?.value || '';
-      payload[meta.id] = {
-        permissionMode: perm,
-        model: sel === '__custom__' ? custom : sel,
-        effort
-      };
+    for (const card of list.children) {
+      const initial = JSON.parse(card.dataset.initial);
+      const changes = Object.entries(readDefaultCard(card)).filter(([field, value]) => initial[field] !== value);
+      if (changes.length) payload[card.dataset.client] = Object.fromEntries(changes);
     }
     if (button) button.disabled = true;
     byId('config-client-defaults-status').textContent = '正在保存默认选项…';
@@ -2510,6 +2574,7 @@ export function installConfiguration(api, { getMachineId, updateReady, updateIdl
       const res = await api('/api/configuration/relay', payload);
       if (!current(request)) return;
       displayRelay(res.relay);
+      await primary.refresh();
       byId('config-relay-status').textContent = payload.enabled ? '公网中继设置已保存，请点击「刷新状态」确认在线。' : '已关闭公网安全中继。';
     } catch (err) {
       if (current(request)) report('config-relay-status', err);
@@ -2537,7 +2602,7 @@ export function installConfiguration(api, { getMachineId, updateReady, updateIdl
       const key = hash.get('manage');
       if (hash.has('manage')) {
         const section = hash.get('section');
-        const target = voicePages.has(section) ? '#' + section : '';
+        const target = voicePages.has(section) || section === 'config-primary' ? '#' + section : '';
         history.replaceState(history.state, '', location.pathname + location.search + target);
       }
       setActiveNav(location.hash ? location.hash.slice(1) : 'config-preferences');

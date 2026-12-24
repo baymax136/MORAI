@@ -228,7 +228,7 @@ public class DirectActivity extends AppCompatActivity {
                 "/speech-arbitration.js", "/speech-intent.js", "/speech-lite.js", "/speech-lite-model.js",
                 "/speech-tools.js", "/speech-recovery.js", "/voice-worklet.js", "/error-text.js" -> "text/javascript";
             case "/workspace-runner.html" -> "text/html";
-            case "/android-pet-visibility.css", "/android-pull-refresh.css", "/quick-settings.css" -> "text/css";
+            case "/android-pet-visibility.css", "/android-pull-refresh.css", "/quick-settings.css", "/voice-hold.css" -> "text/css";
             default -> null;
         };
         if (type == null) return null;

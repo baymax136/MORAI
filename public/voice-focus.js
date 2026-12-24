@@ -68,11 +68,13 @@ if (typeof AudioWorkletProcessor !== 'undefined') {
 }
 
 const worklets = new WeakMap();
+const loaded = new WeakSet();
 export async function prepareVoiceFocus(ctx, mode) {
   if (!['near', 'strong'].includes(mode) || !ctx?.audioWorklet || typeof AudioWorkletNode !== 'function') return false;
   try {
     if (!worklets.has(ctx)) worklets.set(ctx, ctx.audioWorklet.addModule(import.meta.url));
     await worklets.get(ctx);
+    loaded.add(ctx);
     return true;
   } catch {
     worklets.delete(ctx);
@@ -85,7 +87,7 @@ export function voiceConstraints(mode, autoGainControl = true) {
     autoGainControl: mode === 'near' || mode === 'strong' ? false : autoGainControl } };
 }
 
-export async function focusMicrophone(raw, mode, sharedContext, { direct = false } = {}) {
+export async function focusMicrophone(raw, mode, sharedContext, { direct = false, immediate = false } = {}) {
   const unchanged = { stream: raw, dispose() {} };
   if (!['near', 'strong'].includes(mode)) return unchanged;
   const Context = globalThis.AudioContext || globalThis.webkitAudioContext;
@@ -105,7 +107,7 @@ export async function focusMicrophone(raw, mode, sharedContext, { direct = false
     filter = ctx.createBiquadFilter();
     filter.type = 'highpass';
     filter.frequency.value = 100;
-    if (await prepareVoiceFocus(ctx, mode)) {
+    if (immediate ? loaded.has(ctx) : await prepareVoiceFocus(ctx, mode)) {
       try {
         gate = new AudioWorkletNode(ctx, 'morai-near-field', {
           channelCount: 1, channelCountMode: 'explicit', outputChannelCount: [1], processorOptions: { mode }

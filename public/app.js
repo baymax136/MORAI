@@ -1,29 +1,30 @@
 import { icon, referenceIcon } from './icons.js';
-import { installQuickSettings } from './quick-settings.js?v=voice-center-4';
-import { bindPetSize, isSettingLocked, lockControls } from './setting-controls.js';
-import { initRelayTransport } from './relay-transport.js?v=copy-resume-1';
-import { openWorkspaceCopy, openWorkspaceSync, retryWorkspaceCopy } from './workspace-copy.js?v=copy-resume-1';
-import { createCopyTaskManager } from './copy-tasks.js?v=copy-resume-1';
+import { installQuickSettings } from './quick-settings.js?v=voice-toolbar-1';
+import { bindPetSize, isSettingLocked, lockControls, settingLock } from './setting-controls.js';
+import { initRelayTransport } from './relay-transport.js?v=sharing-3';
+import { openWorkspaceCopy, openWorkspaceSync, retryWorkspaceCopy } from './workspace-copy.js?v=workspace-sync-1';
+import { createCopyTaskManager } from './copy-tasks.js?v=workspace-sync-1';
 import { installConversationActivity } from './conversation-activity.js?v=retry-fix-1';
 import { copyText, element, formatTime, transcriptSearchContent } from './message.js';
 import { installPairing } from './pairing.js?v=pwa-colors-1';
 import { installSpeechTools, writeSpeechRange } from './speech-tools.js';
-import { installPhoneSpeech } from './phone-speech.js?v=voice-center-4';
-import { installVoice } from './voice.js?v=voice-focus-6';
+import { installPhoneSpeech } from './phone-speech.js?v=voice-hold-1';
+import { installVoice } from './voice.js?v=voice-hold-2';
 import { installOfflineDictation } from './offline-dictation.js';
 import { createAutoSpeakTracker, createTtsPlayer, markSpokenRows, selectAutoSpeakReplies, speechFingerprint } from './tts-player.js';
 import { installTtsControls } from './tts-controls.js';
 import { attachmentType, imageFilename, imageFormat, maxAttachments, maxAttachmentBytes, maxDocumentBytes } from './attachment-types.js';
+import { folderPath, insertFolderPaths, installAttachmentDrop, prepareAttachments } from './attachment-drop.js';
 import { installTaskPanels } from './task-panels.js';
-import { countTranscriptKeywords, createTranscript, highlightTranscriptKeywords } from './turns.js';
+import { countTranscriptKeywords, createTranscript, highlightTranscriptKeywords } from './turns.js?v=prompt-order-1';
 import { filterReferences, installReferenceSuggestions } from './reference-suggestions.js';
 import { installQuestions, numberedOption, optionNumber } from './questions.js?v=collapse-1';
-import { installConfiguration } from './configuration.js?v=group-updates-1';
-import { installMachines } from './machines.js?v=activity-1';
-import { installChatgpt } from './chatgpt.js?v=voice-focus-6';
+import { installConfiguration } from './configuration.js?v=primary-3';
+import { installMachines } from './machines.js?v=machine-name-1';
+import { installChatgpt } from './chatgpt.js?v=voice-hold-2';
 import { defaultConversationId } from './conversation-selection.js';
 import { showRemoteControl } from './remote-control.js';
-import { createSendQueue, reconcileOptimisticRows } from './send-queue.js';
+import { createSendQueue, reconcileOptimisticRows, resolveSentPrompts } from './send-queue.js?v=receipt-expiry-1';
 import { dismissibleError, localizeError, localizeErrorMessage } from './error-text.js';
 import { createUsageCircle, displayQuota, exhaustedQuotaInfo, formatQuotaCountdown } from './usage-circles.js';
 import { createTaskAlertMonitor, notificationSound, saveNotificationSound, playNotificationTone, requestTaskNotificationPermission } from './notifications.js?v=activity-1';
@@ -92,7 +93,7 @@ const dismissedSuggestions = new Map();
 const approvalsInFlight = new Set();
 const dark = matchMedia('(prefers-color-scheme: dark)');
 const desktopKeyboard = matchMedia('(pointer: fine)');
-const efforts = { minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最大', ultra: '超高' };
+const efforts = { minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最大', ultra: '超高', persistent: 'Persistent' };
 const policies = { 'on-request': '按需审批', 'on-failure': '失败后审批', untrusted: '受限审批', never: '不弹审批' };
 const permissionNames = { ':read-only': '只读', ':workspace': '工作区', ':danger-full-access': '完全访问' };
 const desktopPermissionNames = {
@@ -106,6 +107,10 @@ function activeClientType() {
   if (raw.startsWith('kimi')) return 'kimi';
   if (raw.startsWith('antigravity')) return 'antigravity';
   return 'codex';
+}
+function activeDefaultKey() {
+  const client = activeClientType();
+  return activeAgent === client + '-pool' ? activeAgent : client;
 }
 function permissionModeMeta(id, client = activeClientType()) {
   const key = String(id || '').trim().toLowerCase().replace(/\s+/g, '_');
@@ -244,7 +249,7 @@ for (const node of document.querySelectorAll('[data-icon]')) node.append(icon(no
 const SHARED_UI_PREF_KEYS = new Set([
   'theme', 'ui-lang', 'send-behavior', 'translate-enabled', 'translate-target', 'translate-display',
   'translate-scope-workspaces', 'translate-scope-titles', 'translate-scope-reasoning', 'translate-scope-replies',
-  'enter', 'show-voice', 'voice-trigger', 'voice-delivery', 'voice-layout',
+  'enter', 'show-voice', 'voice-trigger', 'voice-delivery', 'voice-layout', 'voice-polish',
   'auto-speak', 'notify-sound', 'show-context', 'show-token-summary', 'show-quota',
   'show-relay-badge', 'show-pet', 'pet-skin', 'pet-opacity', 'pet-behavior'
 ]);
@@ -436,21 +441,24 @@ async function sendDesktopDraft(row, draft) {
 const sendQueue = createSendQueue({
   resolveDraft: resolveDesktopDraft,
   sendDesktopDraft,
-  api: (path, body) => request(path, body === undefined ? { signal: AbortSignal.timeout?.(12_000) } : {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout?.(12_000)
-  }),
-  upload: (threadId, file, agentId = activeAgent) => request(agentBase(agentId) + '/threads/' + threadId + '/upload', {
+  api,
+  upload: (threadId, file, agentId, signal) => request(agentBase(agentId) + '/threads/' + threadId + '/upload', {
     method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-MORAI-Filename': encodeURIComponent(file.name) },
-    body: file, signal: AbortSignal.timeout?.(120_000)
+    body: file, signal
   }),
   machine: () => threadTrigger.disabled ? undefined : machine?.id,
   agent: () => activeAgent,
+  isCurrent: (id, agentId) => conversationMode === 'codex' && activeAgent === agentId && selected === id,
+  hasEcho: row => activeAgent === (row.agent || 'codex') && selected === row.threadId && (
+    state?.turns?.some(turn => turn.promptId === row.id) ||
+    state?.items?.some(item => item.kind === 'userMessage' && item.requestId === row.id)),
   canSend: (id, agentId = 'codex') => conversationMode === 'codex' && activeAgent === agentId && selected === id && state?.connection === 'live' && state?.canSend !== false,
   onChange(rows) {
     queuedSendRows = rows;
+    if (feedbackSource?.startsWith('send:') && !rows.some(row => 'send:' + row.id === feedbackSource)) resetFeedback();
     const tracker = historyFeed?.speechTracker;
     const requestId = tracker?.pendingPrompt?.requestId;
-    if (requestId && !rows.some(row => row.id === requestId && !['failed', 'held', 'cancelled'].includes(row.status))) {
+    if (requestId && !rows.some(row => row.id === requestId && !['failed', 'timedOut', 'held', 'cancelled'].includes(row.status))) {
       tracker.pendingPrompt = undefined;
     }
     if (conversationMode === 'codex' && selected && state && historyFeed?.id === selected) {
@@ -467,9 +475,15 @@ const sendQueue = createSendQueue({
   publish(rows, changed) {
     if (conversationMode !== 'codex' || !configPage.hidden || threadTrigger.disabled) return;
     const confirmed = rows.find(row => (row.agent || 'codex') === activeAgent && row.status === 'confirmed' && changed.has(row.id) && feedbackSource === 'send:' + row.id);
-    if (confirmed) showFeedback(state?.active ? '已进入排队，等待当前回复完成' : '消息已发送', false, false, 'send:' + confirmed.id);
+    if (confirmed) {
+      const echo = state?.items?.find(item => item.requestId === confirmed.id && item.kind === 'userMessage');
+      const fallback = echo?.queueState === 'queued' ||
+        (!echo && confirmed.afterTurn === undefined && confirmed.delivery === 'queue' && state?.active)
+        ? '已进入排队，等待当前回复完成' : '消息已发送';
+      showFeedback(confirmed.message || fallback, false, false, 'send:' + confirmed.id);
+    }
     const issue = rows.findLast(row => (row.agent || 'codex') === activeAgent && row.threadId === selected);
-    if (!issue || !changed.has(issue.id) || !['failed', 'uncertain'].includes(issue.status)) return;
+    if (!issue || !changed.has(issue.id) || !['failed', 'uncertain', 'timedOut'].includes(issue.status)) return;
     // Older CDP receipts can still resolve after an upgrade with the retired desktop-draft warning.
     if (issue.message?.startsWith('Codex 输入框已有草稿或附件，请通过远程画面处理后再发送')) return;
     showFeedback(issue.message || '发送结果未确认，请查看会话。', true, false, 'send:' + issue.id);
@@ -522,7 +536,7 @@ function voiceMachineId() {
 }
 const ttsPlayer = createTtsPlayer({
   backgroundPlayback: isDesktopViewport,
-  getMachineId: voiceMachineId,
+  getMachineId: () => machine?.capabilities?.primary?.scopes?.includes('tts') ? null : voiceMachineId(),
   getMode: () => machine?.capabilities?.ttsMode || 'browser',
   getSpeed: () => machine?.capabilities?.ttsSpeed ?? 1.05,
   getClientId: () => ttsClientId,
@@ -710,23 +724,36 @@ function currentSendBehavior() {
   return preference('send-behavior', 'queue') === 'immediate' ? 'immediate' : 'queue';
 }
 
+function showLocalMessageActions(item, threadId, removeOnly = false) {
+  const key = draftKey(threadId);
+  const content = showSheet(removeOnly ? '移除本地记录？' : item.unconfirmed ? '核对发送结果' : '保留的手机消息');
+  if (removeOnly) {
+    content.append(element('p', '只移除这条消息在本机的发送记录，不会撤回消息或停止桌面任务。', 'subtext'));
+  } else if (item.unconfirmed) {
+    content.append(element('p', '原消息可能已送达。请先核对会话，重复发送可能让任务执行两次。', 'subtext'));
+  }
+  const handle = async discard => {
+    sheet.close();
+    if (draftKey(selected) !== key) return;
+    try {
+      if (discard) return await sendQueue.discardLocal(item, threadId);
+      const status = await sendQueue.retryLocal(item.localQueueId);
+      if (status === 'confirmed') showFeedback('原消息已送达，无需重发。');
+      if (status === 'cancelled') showFeedback('原消息已取消。');
+    } catch (error) { showFeedback(error.message, true); }
+  };
+  content.append(element('p', item.text || '附件或引用', 'draft-comparison'));
+  if (!removeOnly) content.append(sheetAction('arrow-up', item.unconfirmed ? '核对回执并重试' : '发送手机消息', () => handle(false)));
+  content.append(sheetAction('close', item.canDismiss ? '仅移除本地记录' : '移除这条手机消息', () => handle(true)));
+}
+
 async function promoteQueuedMessage(item) {
   if (!selected) return;
   const path = agentBase() + '/threads/' + selected + '/promote';
   try {
     if (item?.localQueueId) {
-      if (item.queueState === 'held') {
-        const content = showSheet('保留的手机消息');
-        const handle = async discard => {
-          try {
-            await sendQueue.retryLocal(item.localQueueId, discard);
-            sheet.close();
-          } catch (error) { showFeedback(error.message, true); }
-        };
-        content.append(element('p', item.text || '附件或引用', 'draft-comparison'),
-          sheetAction('arrow-up', '发送手机消息', () => handle(false)),
-          sheetAction('close', '移除这条手机消息', () => handle(true)));
-        return;
+      if (item.queueState === 'held' || item.unconfirmed) {
+        return showLocalMessageActions(item, selected);
       }
       if (item.queueState === 'failed') {
         await sendQueue.retryLocal(item.localQueueId);
@@ -757,6 +784,7 @@ async function promoteQueuedMessage(item) {
 
 async function cancelQueuedMessage(item, threadId) {
   if (!selected || selected !== threadId) return;
+  if (item.localQueueId && item.canDismiss) return showLocalMessageActions(item, threadId, true);
   const key = draftKey(threadId);
   const current = () => draftKey(selected) === key;
   const base = agentBase() + '/threads/' + threadId;
@@ -936,13 +964,14 @@ function drawHistory(next, { allowAutoSpeak = false } = {}) {
   }
   feed.lastSavedId = lastSavedId;
   feed.previous = current;
-  const rows = [...new Map([...feed.older, ...feed.recent, ...current]).values()];
+  const local = queuedSendRows.filter(row => (row.agent || 'codex') === activeAgent && row.threadId === feed.id);
+  const rows = resolveSentPrompts([...new Map([...feed.older, ...feed.recent, ...current]).values()], local);
   const serverUsers = rows.flatMap(row => row.items.filter(item => item.kind === 'userMessage'));
   const settledUsers = rows.filter(row => !row.turn.queued).flatMap(row => row.items.filter(item => item.kind === 'userMessage'));
   feed.serverUserCount = settledUsers.length;
   feed.serverUserIds = settledUsers.map(item => item.id).slice(-32);
   const optimisticRows = reconcileOptimisticRows({
-    queuedSendRows,
+    queuedSendRows: local,
     serverUsers,
     activeAgent,
     threadId: feed.id,
@@ -1615,6 +1644,7 @@ const transcribeSpeech = (audio, format, signal, { live = false, refine = false 
   body: audio, signal
 });
 const voiceOptions = {
+  onStart: pauseTts,
   useVoice3: () => machine?.capabilities?.voice3 === true,
   getSpeechProvider: () => machine?.capabilities?.speechProvider || '',
   canStream: () => Boolean(machine?.capabilities?.streamingTranscription),
@@ -1631,6 +1661,7 @@ const voiceOptions = {
   getTriggerMode: () => preference('voice-trigger', 'toggle'),
   getDeliveryMode: () => preference('voice-delivery', 'hybrid'),
   getLayoutMode: () => preference('voice-layout', 'single'),
+  hidePolishButton: () => preference('voice-polish', 'button') === 'auto',
   isVisible: () => preferenceFlag('show-voice'),
   canAutoPolish: () => Boolean(machine?.capabilities?.speechPolish),
   polishText: polishSpeechText
@@ -1638,8 +1669,6 @@ const voiceOptions = {
 const voice = installVoice(byId('voice'), input, (text, error, persistent) => showFeedback(text, error, persistent, 'voice'),
   transcribeSpeech, voiceOptions);
 
-byId('voice')?.addEventListener('pointerdown', () => pauseTts());
-byId('voice')?.addEventListener('click', () => pauseTts());
 polishDraft?.addEventListener('click', async () => {
   const target = draftKey(selected);
   const raw = input.value;
@@ -1846,11 +1875,8 @@ function updateSend() {
     send.dataset.interrupt = interrupt;
   }
   if (polishDraft) {
-    const showVoice = preferenceFlag('show-voice');
-    const layout = preference('voice-layout', 'single');
     const busy = polishDraft.dataset.busy === 'true';
     const hasText = Boolean(input.value.trim());
-    polishDraft.hidden = !showVoice || layout === 'single';
     polishDraft.disabled = busy || input.disabled || !hasText;
   }
   send.disabled = posting || preparingAttachments.has(selected) || Boolean(state?.readOnly || state?.desktopPrompt) ||
@@ -3049,7 +3075,8 @@ function pickerMenu(title, glyph, label, value, back, { pinAction, deleteAction,
   const client = agentInfo()?.client || activeAgent;
   if (copy && ['codex', 'kimi', 'antigravity'].includes(client)) {
     const caption = copy.threadId ? '复制会话到另一台电脑' : '复制工作区到另一台电脑';
-    const openCopy = (poolOnly = false) => {
+    const openTransfer = mode => {
+      const poolOnly = mode === 'pool';
       const relay = window.__moraiRelay;
       const activeHostId = relay?.active ? relay.getStatus?.().hostId : '';
       const destinations = [
@@ -3080,6 +3107,16 @@ function pickerMenu(title, glyph, label, value, back, { pinAction, deleteAction,
           });
       } : null;
       const copyMachine = machine.id;
+      if (mode === 'sync') {
+        openWorkspaceSync({
+          content: showSheet('同步工作区', false, back), element, api, relay, copyTasks, loadDestinations,
+          destinations: destinations.filter(dest => !dest.local), picker: computerFolderPicker,
+          row: { title, sourceRoot: copy.root, retrySpec: { sourceClient: client, sourceMachineId: copyMachine, sourceHostId: activeHostId } },
+          onBackground: () => conversationActivity?.open?.('transfers'),
+          onDismiss: handler => { dismissSheetContent = handler; }
+        });
+        return;
+      }
       openWorkspaceCopy({ content: showSheet(poolOnly ? '转入本机聚合' : caption, false, back), client, machine,
         destinations: poolOnly ? destinations.filter(dest => dest.local) : destinations,
         loadDestinations: poolOnly ? null : loadDestinations,
@@ -3095,8 +3132,9 @@ function pickerMenu(title, glyph, label, value, back, { pinAction, deleteAction,
         copyTasks, onBackground: () => { if (sheet.open) sheet.close(); },
         onDismiss: handler => { dismissSheetContent = handler; } });
     };
-    content.append(sheetAction('computer', caption, () => openCopy()));
-    content.append(sheetAction('handoff', '转入本机聚合', () => openCopy(true)));
+    content.append(sheetAction('computer', caption, () => openTransfer('copy')));
+    if (copy.workspaceId && copy.root) content.append(sheetAction('refresh', '同步工作区', () => openTransfer('sync')));
+    content.append(sheetAction('handoff', '转入本机聚合', () => openTransfer('pool')));
   }
   if (pinAction) content.append(sheetAction('pin', pinAction.label, event => pinAction.run(event, feedback)));
   content.append(sheetAction(glyph, label, async () => {
@@ -3938,7 +3976,7 @@ function workspacePicker(workspaceId) {
   return { node, value };
 }
 
-function computerFolderPicker(field, nameField, remoteBrowse) {
+function computerFolderPicker(field, nameField, remoteBrowse, onChoose) {
   const toggle = sheetAction('folder-open', '选择电脑上的文件夹', () => {
     if (!panel.hidden) return hide();
     panel.hidden = false;
@@ -3973,6 +4011,7 @@ function computerFolderPicker(field, nameField, remoteBrowse) {
     }
     hide();
     toggle.focus({ preventScroll: true });
+    onChoose?.(directory.path);
   });
   panel.append(toolbar, status, list, choose);
   let directory;
@@ -4126,6 +4165,7 @@ function setting(label, key, entries, fallback) {
 const configPage = byId('configuration');
 const configuration = installConfiguration(api, {
   getMachineId: voiceMachineId,
+  getDefaultKey: activeDefaultKey,
   updateReady: () => paired,
   updateIdle: () => paired && !document.hidden && !document.querySelector('dialog[open]') &&
     !state?.active && !posting && !voice.localActive && !copyTasks.activeCount() && !input.value &&
@@ -4139,6 +4179,7 @@ const configuration = installConfiguration(api, {
   refreshPhone: route => phoneSpeech?.refreshHost?.(route),
   flushPreferences: flushUiPreferencesToHost,
   onTransferApplied() {
+    void refreshClients().then(() => updateVoiceButton());
     void syncUiPreferencesFromHost();
   },
   transferDestinations() {
@@ -4176,13 +4217,22 @@ const resetScale = byId('config-reset-scale');
 const pageScaleControl = byId('config-page-scale');
 const textScaleControl = byId('config-text-scale');
 
+function syncScaleReset() {
+  resetScale.disabled = (pageScaleControl.disabled || pageScaleControl.valueAsNumber === defaultPagePercent) &&
+    (textScaleControl.disabled || textScaleControl.valueAsNumber === 100);
+}
+const scaleLocks = new MutationObserver(syncScaleReset);
 function bindDisplayScale(control, key, initial, { baseline = 100, defaultValue = 100, onApply } = {}) {
   const output = control.parentElement.querySelector('output');
+  control.parentElement.append(settingLock(key, control.labels[0].textContent, control));
+  scaleLocks.observe(control, { attributes: true, attributeFilter: ['disabled'] });
   function render() {
     output.value = control.value + '%';
     control.setAttribute('aria-valuetext', output.value);
   }
   function apply(resetting = false) {
+    if (isSettingLocked(key)) return;
+    if (resetting) control.value = String(defaultValue);
     const effectivePercent = control.valueAsNumber * baseline / 100;
     const scale = effectivePercent / 100;
     document.documentElement.style.setProperty('--' + key, scale);
@@ -4190,14 +4240,14 @@ function bindDisplayScale(control, key, initial, { baseline = 100, defaultValue 
     else savePreference(key, String(effectivePercent));
     onApply?.(scale);
     render();
-    resetScale.disabled = pageScaleControl.value === String(defaultPagePercent) && textScaleControl.value === '100';
+    syncScaleReset();
   }
   control.value = String(initial);
   render();
   control.addEventListener('input', render);
   // Keep the slider track stationary while dragging, then apply the new layout on release.
   control.addEventListener('change', () => apply(false));
-  return () => { control.value = String(defaultValue); apply(true); };
+  return () => apply(true);
 }
 
 const resetPageScale = bindDisplayScale(pageScaleControl, 'page-scale', initialPagePercent, {
@@ -4210,10 +4260,12 @@ const resetPageScale = bindDisplayScale(pageScaleControl, 'page-scale', initialP
   }
 });
 const resetTextScale = bindDisplayScale(textScaleControl, 'text-scale', initialTextPercent);
-resetScale.disabled = pageScaleControl.value === String(defaultPagePercent) && textScaleControl.value === '100';
+syncScaleReset();
 resetScale.addEventListener('click', () => { resetPageScale(); resetTextScale(); });
 
 const chatgpt = installChatgpt({
+  chooseFolder: chooseAttachmentFolder,
+  sheetAction,
   openFollowUps,
   transcribeSpeech,
   voiceOptions,
@@ -4327,13 +4379,22 @@ voiceDeliverySetting.querySelector('select')?.addEventListener('change', () => {
 });
 const voiceLayoutSetting = setting('语音栏位', 'voice-layout', [
   ['single', '单语音键（默认）'],
-  ['bar', '独立一行，显示语音和整理键'],
+  ['bar', '独立一行'],
   ['toolbar', '并入下方工具栏']
 ], 'single');
 voiceLayoutSetting.querySelector('select')?.addEventListener('change', () => {
   syncComposerLayout();
   if (!byId('settings-menu')?.hidden) renderSettingsMenu();
 });
+const voicePolishSetting = setting('整理文字', 'voice-polish', [
+  ['button', '显示按钮'], ['auto', '隐藏并自动整理']
+], 'button');
+function syncVoicePolish() {
+  syncComposerLayout();
+  chatgpt.refreshVoice();
+  if (!byId('settings-menu')?.hidden) renderSettingsMenu();
+}
+voicePolishSetting.querySelector('select').addEventListener('change', syncVoicePolish);
 byId('config-appearance').append(
   setting('外观', 'theme', [['light', '浅色'], ['dark', '深色'], ['system', '跟随系统']], 'light'),
   setting('发送方式', 'enter', [['desktop', '电脑上回车发送'], ['send', '回车发送'], ['button', '点击按钮发送']], 'desktop'),
@@ -4342,7 +4403,7 @@ byId('config-appearance').append(
   relayBadgeSetting
 );
 byId('config-voice-input').append(
-  voiceTriggerSetting, voiceDeliverySetting, voiceLayoutSetting,
+  voiceTriggerSetting, voiceDeliverySetting, voiceLayoutSetting, voicePolishSetting,
   setting('降噪', 'voice-focus', [['standard', '标准'], ['near', '近讲'], ['strong', '强近讲']], 'standard')
 );
 
@@ -4350,11 +4411,16 @@ function syncComposerLayout() {
   const showVoice = preferenceFlag('show-voice');
   const rawLayout = preference('voice-layout', 'single');
   const layout = rawLayout === 'toolbar' || rawLayout === 'bar' || rawLayout === 'single' ? rawLayout : 'single';
-  const compact = showVoice && layout === 'toolbar';
+  const toolbar = showVoice && layout === 'toolbar';
+  const compact = toolbar && !voiceOptions.hidePolishButton();
+  voicePolishSetting.hidden = layout === 'single';
+  const quickPolish = byId('quick-voice-polish-group')?.closest('.settings-quick-row');
+  if (quickPolish) quickPolish.hidden = voicePolishSetting.hidden;
   const composerEl = byId('composer');
   if (composerEl) {
     composerEl.dataset.voiceLayout = layout;
     composerEl.dataset.voiceVisible = String(showVoice);
+    composerEl.dataset.voiceOnly = String(toolbar && !compact);
   }
   if (!showVoice) voice.cancel();
   const approvalBtn = byId('approval-trigger');
@@ -4617,6 +4683,9 @@ function syncQuickControls() {
   const currentVoiceLayout = preference('voice-layout', 'single');
   for (const btn of document.querySelectorAll('#quick-voice-layout-group [data-voice-layout]')) {
     btn.setAttribute('aria-pressed', String(btn.dataset.voiceLayout === currentVoiceLayout));
+  }
+  for (const btn of document.querySelectorAll('#quick-voice-polish-group [data-voice-polish]')) {
+    btn.setAttribute('aria-pressed', String(btn.dataset.voicePolish === preference('voice-polish', 'button')));
   }
   if (byId('quick-show-voice')) byId('quick-show-voice').checked = preferenceFlag('show-voice');
   byId('quick-show-context').checked = preferenceFlag('show-context');
@@ -4965,7 +5034,8 @@ function positionSettingsMenu() {
   const scale = pageScale || 1;
   const rect = trigger.getBoundingClientRect();
   const top = Math.max(8, Math.round(rect.bottom / scale + 7));
-  const right = Math.max(12, Math.round((window.innerWidth - rect.right) / scale));
+  const viewport = window.innerWidth / scale;
+  const right = Math.max(12, Math.min(Math.round((window.innerWidth - rect.right) / scale), viewport - menu.offsetWidth - 12));
   const maxH = Math.max(200, Math.round((window.innerHeight - rect.bottom) / scale - 21));
   menu.style.top = `${top}px`;
   menu.style.right = `${right}px`;
@@ -4991,6 +5061,7 @@ byId('settings-trigger').addEventListener('click', event => {
   }
 });
 byId('settings-open-full')?.addEventListener('click', openFullConfiguration);
+byId('open-sharing')?.addEventListener('click', () => openFullConfiguration('#config-primary'));
 byId('quick-downloads')?.addEventListener('click', () => {
   closeSettingsMenu();
   openDownloadsCenter();
@@ -5092,11 +5163,18 @@ for (const btn of document.querySelectorAll('#quick-voice-layout-group [data-voi
     byId('config-voice-layout').value = choice;
     renderSettingsMenu();
     const tip = choice === 'single'
-      ? '已切换为单语音键模式（点击开始录音、再点停止，停顿自动整理）。'
+      ? '已切换为单语音键，语音自动整理。'
       : choice === 'toolbar'
-        ? '语音组合键已并入下方工具栏，模型与审批已合并为统一入口。'
-        : '语音组合键已切换为独立居中行。';
+        ? '语音已并入下方工具栏。'
+        : '语音已切换为独立一行。';
     showFeedback(tip);
+  });
+}
+for (const btn of document.querySelectorAll('#quick-voice-polish-group [data-voice-polish]')) {
+  btn.addEventListener('click', () => {
+    savePreference('voice-polish', btn.dataset.voicePolish);
+    byId('config-voice-polish').value = btn.dataset.voicePolish;
+    syncVoicePolish();
   });
 }
 for (const [quickId, configId, key, update] of [
@@ -5616,6 +5694,7 @@ function updateSession() {
   const title = state?.title || row?.title || (threads.length || !activeAgent ? agentLabel() : '暂无会话');
   const wsName = row?.workspace || 'MORAI';
   const wsNode = byId('workspace-name');
+  wsNode.dataset.placeholder = String(wsName === 'MORAI');
   const titleNode = byId('thread-name');
   if (row?.workspace) bindInlineTranslation(wsNode, wsName, 'workspaces', 'workspace');
   else wsNode.textContent = wsName;
@@ -5781,7 +5860,7 @@ async function sessionSettingsSheet(title, approvalOnly = false, parent = sheetC
     unavailable('这条会话尚未接通，连接后可以检查可用设置。');
     return;
   }
-  if (state.managed && !approvalOnly) {
+  if (state.managed && !approvalOnly && activeAgent !== 'codex-pool') {
     unavailable('当前会话使用 Codex App Server 的模型设置。');
     return;
   }
@@ -5790,11 +5869,11 @@ async function sessionSettingsSheet(title, approvalOnly = false, parent = sheetC
   try {
     const [catalog, defaults] = await Promise.all([
       api(agentBase() + '/threads/' + target + '/settings' + (approvalOnly ? '?approval=1' : '')),
-      approvalOnly ? null : api('/api/client-defaults').catch(() => null)
+      api('/api/client-defaults').catch(() => null)
     ]);
     if (!sheet.open || !status.isConnected || target !== selected) return;
     status.remove();
-    return { content, target, ...catalog, defaults: defaults?.clients?.[activeClientType()] };
+    return { content, target, ...catalog, defaults: defaults?.clients?.[activeDefaultKey()] };
   } catch (error) {
     if (status.isConnected) {
       status.remove();
@@ -5928,13 +6007,24 @@ byId('model-trigger').addEventListener('click', async () => {
   const settings = await sessionSettingsSheet('模型、强度与速度');
   if (!settings) return;
   const { content, target, current, models, defaults } = settings;
-  const client = activeClientType();
+  const key = activeDefaultKey();
+  const pooled = key.endsWith('-pool');
+  const saveSpeed = key === 'codex-pool';
   const desktopModels = Boolean(state?.cdp);
   const form = element('form', '', 'thread-settings');
   const model = choiceField('模型');
   const effort = choiceField('推理强度');
   const speed = choiceField('速度');
-  setChoices(model.control, models, current.model);
+  const customModel = settings.draft && !models.length;
+  if (customModel) {
+    const input = element('input');
+    input.setAttribute('aria-label', '模型');
+    input.placeholder = '输入模型名称，留空跟随账号';
+    input.maxLength = 160;
+    input.value = current.model || '';
+    model.control.replaceWith(input);
+    model.control = input;
+  } else setChoices(model.control, models, current.model);
   const detail = element('p', '', 'subtext');
   const ultra = element('label', '', 'policy-confirm');
   const confirmUltra = element('input');
@@ -5955,12 +6045,15 @@ byId('model-trigger').addEventListener('click', async () => {
   }
   function updateFields(keepEffort, keepSpeed) {
     const selectedModel = models.find(candidate => candidate.id === model.control.value);
-    const availableEfforts = (selectedModel?.efforts ?? []).map(id => ({ id, name: efforts[id] || id }));
+    const options = customModel ? Object.keys(efforts).filter(id => id !== 'persistent' || saveSpeed) : selectedModel?.efforts ?? [];
+    const availableEfforts = options.map(id => ({ id, name: efforts[id] || id }));
+    if (customModel) availableEfforts.unshift({ id: '', name: '跟随账号' });
     const availableSpeeds = selectedModel?.speeds ?? [];
     const nextEffort = availableEfforts.some(choice => choice.id === keepEffort) ? keepEffort : selectedModel?.defaultEffort;
     const nextSpeed = availableSpeeds.some(choice => choice.id === keepSpeed) ? keepSpeed : 'default';
     setChoices(effort.control, availableEfforts, nextEffort);
     setChoices(speed.control, availableSpeeds, availableSpeeds.length ? nextSpeed : undefined);
+    speed.row.hidden = !availableSpeeds.length;
     showSpeedDetails();
     syncUltra();
   }
@@ -5970,42 +6063,50 @@ byId('model-trigger').addEventListener('click', async () => {
       detail.textContent = '桌面会自动选择模型。选择具体模型可调整强度与速度。';
       return;
     }
-    detail.textContent = selectedModel?.speeds.find(option => option.id === speed.control.value)?.description || '保存后从下一轮生效。';
+    detail.textContent = selectedModel?.speeds?.find(option => option.id === speed.control.value)?.description ||
+      (settings.draft ? '首次发送时应用到接手账号，切换账号时沿用。' : '保存后从下一轮生效。');
   }
   const saveDefaultRow = element('label', '', 'policy-confirm');
   const saveAsDefault = element('input');
   saveAsDefault.type = 'checkbox';
-  saveDefaultRow.append(saveAsDefault, element('span', `同时设为 ${agentLabel()} 新建会话的默认模型与推理强度`));
+  saveDefaultRow.append(saveAsDefault, element('span', `同时设为 ${agentLabel()} 新建会话的默认${saveSpeed ? '模型、推理强度与速度' : '模型与推理强度'}`));
   model.control.addEventListener('change', () => updateFields(effort.control.value, speed.control.value));
   effort.control.addEventListener('change', syncUltra);
   speed.control.addEventListener('change', showSpeedDetails);
   updateFields(current.effort, current.serviceTier);
-  const matchesDefault = () => Boolean(defaults?.model || defaults?.effort) &&
-    defaults.model === model.control.value && defaults.effort === effort.control.value;
+  const modelFields = () => ({ model: model.control.value.trim(), effort: effort.control.value,
+    ...(saveSpeed ? { serviceTier: speed.control.value } : {}) });
+  const matchesDefault = () => Boolean(defaults?.model || defaults?.effort || defaults?.serviceTier) &&
+    Object.entries(modelFields()).every(([field, value]) => (defaults[field] || '') === value);
   saveAsDefault.defaultChecked = matchesDefault();
   const clearDefault = () => saveAsDefault.defaultChecked && !saveAsDefault.checked && matchesDefault();
   const defaultHint = element('p', '', 'subtext');
   function describeDefault() {
-    const saved = [defaults?.model, efforts[defaults?.effort] || defaults?.effort].filter(Boolean).join(' · ');
+    const saved = [defaults?.model, efforts[defaults?.effort] || defaults?.effort, speeds[defaults?.serviceTier]].filter(Boolean).join(' · ');
     defaultHint.textContent = !defaults ? '未能读取新会话默认设置。' :
-      clearDefault() ? '保存后，新会话将恢复跟随客户端默认模型与推理强度。' :
-        saved ? '当前新会话默认：' + saved : '';
+      clearDefault() ? (pooled ? '保存后，聚合新会话将跟随普通账号的模型设置。' : '保存后，新会话将恢复跟随客户端默认模型与推理强度。') :
+        saved ? '当前新会话默认：' + saved : pooled ? '聚合新会话当前沿用普通账号的模型设置。' : '';
     defaultHint.hidden = !defaultHint.textContent;
   }
   saveAsDefault.addEventListener('change', describeDefault);
   model.control.addEventListener('change', describeDefault);
   effort.control.addEventListener('change', describeDefault);
+  speed.control.addEventListener('change', describeDefault);
   describeDefault();
   form.append(model.row, effort.row, speed.row, detail, ultra, automatic, saveDefaultRow, defaultHint);
   addSettingsSave(form, target, '保存设置', () => {
-    const values = [['model', model.control.value], ['effort', effort.control.value], ['serviceTier', speed.control.value]];
+    const values = [['model', model.control.value.trim()], ['effort', effort.control.value], ['serviceTier', speed.control.value]];
     const changes = values.filter(([key, value]) => value && value !== current[key]);
+    if (pooled && (changes.length || customModel || (settings.draft && saveAsDefault.checked))) {
+      if (saveSpeed) return Object.fromEntries(values.filter(([, value]) => value));
+      return modelFields();
+    }
     if (!desktopModels || !changes.length) return Object.fromEntries(changes);
     return { ...Object.fromEntries(values.filter(([, value]) => value)),
       ...(requiresUltraConfirmation() ? { confirmUltra: confirmUltra.checked, autoUltra: autoUltra.checked } : {}) };
   }, () => {
-    if (saveAsDefault.checked) return { [client]: { model: model.control.value, effort: effort.control.value } };
-    return clearDefault() ? { [client]: { model: '', effort: '' } } : null;
+    if (saveAsDefault.checked) return { [key]: modelFields() };
+    return clearDefault() ? { [key]: { model: '', effort: '', ...(saveSpeed ? { serviceTier: '' } : {}) } } : null;
   });
   content.append(form);
   const usage = state?.tokenUsage;
@@ -6085,7 +6186,7 @@ function confirmAutomaticMode(mode, client) {
   return window.confirm(`允许 ${agentLabel()} 使用「${meta.label}」权限？${mode === 'yolo' ? meta.description : '这会解除审批限制。'}`);
 }
 
-async function applyPermissionMode(target, permissionMode, activeMode, { saveDefault = false } = {}) {
+async function applyPermissionMode(target, permissionMode, activeMode) {
   const client = activeClientType();
   if (permissionMode && permissionMode !== activeMode) {
     const confirmFullAccess = isFullAutoMode(permissionMode);
@@ -6093,9 +6194,6 @@ async function applyPermissionMode(target, permissionMode, activeMode, { saveDef
       return false;
     }
     await api(agentBase() + '/threads/' + target + '/settings', { permissionMode, confirmFullAccess });
-  }
-  if (saveDefault && permissionMode) {
-    await api('/api/client-defaults', { [client]: { permissionMode } });
   }
   return true;
 }
@@ -6124,11 +6222,12 @@ async function openPermissionPopover() {
     if (seq !== permissionPopoverSeq || permissionPopover.hidden || target !== selected) return;
     if (!catalog.desktopPermissions) {
       closePermissionPopover();
-      return openApprovalSheet(catalog);
+      return openApprovalSheet({ ...catalog, defaults: defaultsData?.clients?.[activeDefaultKey()] });
     }
     const client = activeClientType();
     const { current: activeMode, modes, disabledReason } = catalog.desktopPermissions;
-    const savedDefault = defaultsData?.clients?.[client]?.permissionMode || '';
+    const key = activeDefaultKey();
+    const savedDefault = defaultsData?.clients?.[key]?.permissionMode || '';
     const nodes = [];
     const { list } = buildPermissionChoiceList({
       modes,
@@ -6168,7 +6267,7 @@ async function openPermissionPopover() {
       setDefBtn.addEventListener('click', async () => {
         setDefBtn.disabled = true;
         try {
-          await api('/api/client-defaults', { [client]: { permissionMode: activeMode } });
+          await saveClientDefaults({ [key]: { permissionMode: activeMode } });
           closePermissionPopover();
           showFeedback(`已将「${permissionModeMeta(activeMode, client).label}」设为 ${agentLabel()} 新建会话默认`);
         } catch (error) {
@@ -6197,13 +6296,12 @@ async function openApprovalSheet(preloaded) {
   closePermissionPopover();
   const settings = preloaded ? { content: showSheet('审批与权限'), target: selected, ...preloaded } : await sessionSettingsSheet('审批与权限', true);
   if (!settings) return;
-  const { content, target, current, approvalPolicies, permissionProfiles = [], desktopPermissions } = settings;
+  const { content, target, current, approvalPolicies, permissionProfiles = [], desktopPermissions, defaults } = settings;
   const form = element('form', '', 'thread-settings');
   if (desktopPermissions) {
     const client = activeClientType();
-    const defaultsData = await api('/api/client-defaults').catch(() => null);
-    if (!sheet.open || target !== selected) return;
-    const savedDefault = defaultsData?.clients?.[client]?.permissionMode || '';
+    const key = activeDefaultKey();
+    const savedDefault = defaults?.permissionMode || '';
     const { current: activeMode, modes, disabledReason } = desktopPermissions;
     let chosenMode = activeMode ?? '';
     const { list } = buildPermissionChoiceList({
@@ -6233,7 +6331,7 @@ async function openApprovalSheet(preloaded) {
         return { permissionMode, confirmFullAccess };
       }, () => {
         if (!saveAsDefault.checked || !chosenMode) return null;
-        return { [client]: { permissionMode: chosenMode } };
+        return { [key]: { permissionMode: chosenMode } };
       });
     }
     content.append(form);
@@ -6248,21 +6346,42 @@ async function openApprovalSheet(preloaded) {
   if (permissionProfiles.length) {
     setChoices(permissions.control, permissionProfiles.map(id => ({ id, name: permissionNames[id] || id })),
       selectedProfile, '当前由 Codex 配置');
-    permissions.control.addEventListener('change', () => {
-      const enablingFullAccess = permissions.control.value === ':danger-full-access' && selectedProfile !== ':danger-full-access';
+    const syncFullAccess = () => {
+      const enablingFullAccess = permissions.control.value === ':danger-full-access';
       if (enablingFullAccess) policy.control.value = 'never';
       policy.control.disabled = enablingFullAccess || !approvalPolicies.length;
-    });
+    };
+    permissions.control.addEventListener('change', syncFullAccess);
+    if (activeAgent === 'codex-pool') syncFullAccess();
     form.append(permissions.row);
     if (permissionProfiles.includes(':danger-full-access')) {
       form.append(element('p', '选择完全访问会移除沙箱限制，并设为不弹审批。', 'subtext'));
     }
   }
   form.append(element('p', '从下一轮生效。已弹出的审批仍可以在会话中处理。', 'subtext'));
-  addSettingsSave(form, target, '保存设置', () => Object.fromEntries([
-    ['approvalPolicy', policy.control.value, selectedPolicy],
-    ['permissions', permissions.control.value, selectedProfile]
-  ].filter(([, value, original]) => value && value !== original).map(([key, value]) => [key, value])));
+  const saveAsDefault = element('input');
+  if (activeAgent === 'codex-pool') {
+    const row = element('label', '', 'policy-confirm');
+    saveAsDefault.type = 'checkbox';
+    row.append(saveAsDefault, element('span', `同时设为 ${agentLabel()} 新建会话默认审批策略与权限范围`));
+    form.append(row);
+    const saved = [policies[defaults?.approvalPolicy], permissionNames[defaults?.permissions]].filter(Boolean);
+    if (defaults) form.append(element('p', saved.length ? '当前聚合新会话默认：' + saved.join(' · ') :
+      '聚合新会话当前沿用普通账号的默认权限。', 'subtext'));
+  }
+  const selectedAccess = () => ({
+    approvalPolicy: approvalPolicies.includes(policy.control.value) ? policy.control.value : '',
+    permissions: permissionProfiles.includes(permissions.control.value) ? permissions.control.value : ''
+  });
+  addSettingsSave(form, target, '保存设置', () => {
+    const access = selectedAccess();
+    const changes = Object.fromEntries(Object.entries(access).filter(([key, value]) =>
+      value && value !== (key === 'approvalPolicy' ? selectedPolicy : selectedProfile)));
+    if (activeAgent === 'codex-pool' && (changes.permissions === ':danger-full-access' ||
+        (saveAsDefault.checked && access.permissions === ':danger-full-access')) &&
+        !confirmAutomaticMode('full-access', 'codex')) return;
+    return changes;
+  }, () => saveAsDefault.checked ? { 'codex-pool': selectedAccess() } : null);
   content.append(form);
   if (state?.approvals?.length) content.append(sheetAction('shield', '查看待处理审批', () => {
     sheet.close();
@@ -6454,6 +6573,19 @@ function render(next, { keepPosition = false } = {}) {
     (state?.connection !== 'live' || state?.canSend === false);
   const poolChanged = next.pool?.notice && next.pool.notice !== state?.pool?.notice;
   const memberChanged = next.pool?.id !== state?.pool?.id;
+  const compatibility = byId('kimi-compatibility');
+  if (compatibility) {
+    const alert = next.kimiCompatibility;
+    const hidden = compatibility.hidden;
+    compatibility.hidden = !alert || !readable || next.pool?.switching === true;
+    if (!compatibility.hidden && (hidden || memberChanged || alert.summary !== state?.kimiCompatibility?.summary ||
+        alert.detail !== state?.kimiCompatibility?.detail || next.threadId !== state?.threadId)) {
+      compatibility.open = Boolean(alert.issue);
+      compatibility.classList.toggle('has-issue', Boolean(alert.issue));
+      compatibility.querySelector('summary').textContent = alert.summary;
+      compatibility.querySelector('span').textContent = alert.detail;
+    }
+  }
   state = next;
   if (memberChanged && lastQuotaResult?.agent === activeAgent) renderQuotaIndicator(lastQuotaResult.data);
   if (poolChanged && !next.pool.switching) {
@@ -6576,10 +6708,96 @@ function renderDraftItems() {
   updateSend();
 }
 
+const recentFolderPaths = new Map();
+
+async function chooseAttachmentFolder(folder, current) {
+  const host = machine?.id;
+  const recent = recentFolderPaths.get(host) || [];
+  const cwd = selected ? readItem.workspace(selected).cwd : undefined;
+  const remember = path => {
+    if (host && path) recentFolderPaths.set(host, [path, ...recent.filter(other => other !== path)].slice(0, 5));
+    return path;
+  };
+  let matches;
+  if (folder.pickPath) {
+    matches = [...new Set([cwd, ...recent].filter(Boolean))].map(path => ({ path }));
+  } else {
+    const named = path => path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() === folder.name;
+    const known = [...new Set([cwd, ...recent, ...workspaces.map(item => item.path)].filter(Boolean))];
+    const namedRoots = known.filter(named);
+    const roots = [...new Set([cwd, ...namedRoots, ...known].filter(Boolean))].slice(0, 16);
+    let local = false;
+    try {
+      const result = await api('/api/workspaces/folder-match', {
+        name: folder.name, modified: folder.modified, hint: folder.hint, roots
+      }, { signal: AbortSignal.timeout?.(4000) });
+      matches = result.matches || [];
+      local = result.local === true && !window.__moraiRelay?.active;
+    } catch {
+      // The host may only allow this client to see the workspace paths already in the sidebar.
+      matches = namedRoots.map(path => ({ path }));
+    }
+    if (!current() || sheet.open) return null;
+    const exact = matches.find(item => item.explicit);
+    const timed = matches.filter(item => item.sameTime);
+    // Never infer a path from a bare name, or silently substitute a folder on another host.
+    if (local && exact) return remember(exact.path);
+    if (local && !folder.hint && timed.length === 1) return remember(timed[0].path);
+  }
+  return new Promise(resolve => {
+    const content = showSheet('引用文件夹路径');
+    const finish = path => {
+      resolve(current() ? remember(path) : null);
+      sheet.close();
+    };
+    dismissSheetContent = () => resolve(null);
+    const form = element('form', '', 'create-form');
+    const field = element('input');
+    field.type = 'text';
+    field.placeholder = machine?.platform === 'darwin' ? '/Users/name/Projects/demo' : 'D:\\Projects\\demo';
+    field.autocomplete = 'off';
+    field.value = matches.find(match => match.explicit)?.path || folder.hint || '';
+    const label = element('label', '', 'create-field');
+    label.append(element('span', '文件夹完整路径'), field);
+    const status = element('p', !folder.pickPath && !matches.length && !folder.hint
+      ? '未能识别完整路径。请选择电脑上的文件夹，或粘贴路径。'
+      : '只把路径加入草稿，不上传文件夹内容。', 'subtext');
+    status.setAttribute('role', 'status');
+    const name = folder.pickPath ? '' : ' · ' + folder.name;
+    form.append(element('strong', (machine?.name || '当前电脑') + name, 'folder-path-name'), status);
+    for (const { path } of matches) {
+      const choice = sheetAction('folder', path, () => finish(path));
+      choice.classList.add('folder-path-name');
+      form.append(choice);
+    }
+    const [toggle, picker] = computerFolderPicker(field, null, null, finish);
+    const submit = element('button', '加入路径', 'action-button primary');
+    submit.type = 'submit';
+    form.append(label, toggle, picker, submit);
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const path = folderPath(field.value);
+      if (!path) {
+        status.textContent = '请选择文件夹或粘贴完整路径。';
+        field.focus();
+        return;
+      }
+      finish(path);
+    });
+    if (!folder.pickPath) {
+      form.append(sheetAction('file', '打包上传 ZIP', () => finish('')),
+        element('p', '文件夹在其他设备上时可选择上传，ZIP 可能包含隐藏文件。', 'subtext'));
+    }
+    content.append(form);
+    if (folder.pickPath) toggle.click();
+  });
+}
+
 const attachmentPickers = [
   ['camera-photo', 'camera', '拍照'],
   ['photo-files', 'image', '选择图片'],
-  ['document-files', 'file', '选择文档']
+  ['document-files', 'file', '选择文件'],
+  ['folder-files', 'folder', '上传文件夹（ZIP）']
 ];
 
 function readReferenceCatalog(threadId) {
@@ -6596,7 +6814,12 @@ function readReferenceCatalog(threadId) {
 
 byId('add-trigger').addEventListener('click', () => {
   const content = showSheet('添加');
+  content.append(sheetAction('folder-open', '引用电脑上的文件夹', () => {
+    sheet.close();
+    void addAttachmentFiles([{ pickPath: true }]);
+  }));
   for (const [id, glyph, label] of attachmentPickers) {
+    if (id === 'folder-files' && !('webkitdirectory' in byId(id))) continue;
     content.append(sheetAction(glyph, label, () => {
       sheet.close();
       byId(id).click();
@@ -6613,7 +6836,8 @@ byId('add-trigger').addEventListener('click', () => {
       });
     }));
   }
-  content.append(element('p', '支持多选。每条消息最多 10 个附件，合计 40 MB。文档支持 PDF、Word、表格和演示文稿等。', 'subtext'));
+  content.append(element('p', '可拖入文件或文件夹。电脑上的文件夹可直接引用路径，其他设备上的文件夹可打包上传。', 'subtext'));
+  content.append(element('p', '每条消息最多 10 个附件，合计 40 MB。单张图片最多 12 MB，其他文件每个最多 20 MB。', 'subtext'));
 });
 
 function addChatgptAttachment(chat) {
@@ -6716,8 +6940,8 @@ async function openReferences() {
 }
 
 async function standardImage(file, photoPicker) {
-  if (!photoPicker && attachmentType(file.name)?.kind !== 'image' && !file.type.startsWith('image/') &&
-      !/\.(heic|heif|avif|bmp|tiff?)$/i.test(file.name)) return file;
+  // Generic file selection and drops should preserve originals such as SVG and TIFF.
+  if (!photoPicker && attachmentType(file.name)?.kind !== 'image' && !/^image\/(png|jpeg|webp|gif)$/i.test(file.type)) return file;
   if (!file.size) throw new Error(file.name + ' 是空文件。');
   const format = imageFormat(new Uint8Array(await file.slice(0, 12).arrayBuffer()));
   if (format) {
@@ -6778,36 +7002,31 @@ function extractClipboardFiles(clipboardData) {
 
 async function addAttachmentFiles(chosen, { photoPicker = false, pasted = false } = {}) {
   const target = selected;
-  const source = stream;
+  const feed = historyFeed;
   const version = feedbackVersion;
+  const current = () => target === selected && feed === historyFeed && conversationMode === 'codex';
   if (!chosen.length || !target || preparingAttachments.has(target) || posting) return;
   if (state?.readOnly || (state?.connection === 'live' && state?.canSend === false)) return;
-  if (chosen.length + attachments.length > maxAttachments) return showFeedback('每条消息最多 10 个附件。', true);
   preparingAttachments.add(target);
   updateSend();
   try {
-    const entries = [];
-    for (let i = 0; i < chosen.length; i++) {
-      let picked = chosen[i];
-      if (pasted && picked.type?.startsWith('image/')) {
-        const nextName = pastedImageName(picked, i);
-        if (nextName !== picked.name) {
-          picked = new File([picked], nextName, { type: picked.type || 'image/png', lastModified: picked.lastModified || Date.now() });
+    const prepared = await prepareAttachments(chosen, attachments, {
+      current,
+      chooseFolder: chooseAttachmentFolder,
+      packing: () => showFeedback('正在打包文件夹…', false, true, 'attachments'),
+      transform(picked, index) {
+        if (pasted && picked.type?.startsWith('image/')) {
+          const nextName = pastedImageName(picked, index);
+          if (nextName !== picked.name) {
+            picked = new File([picked], nextName, { type: picked.type, lastModified: picked.lastModified });
+          }
         }
+        return standardImage(picked, photoPicker);
       }
-      const isImageLike = photoPicker || Boolean(picked.type?.startsWith('image/'));
-      const file = await standardImage(picked, isImageLike);
-      const type = attachmentType(file.name);
-      if (!type) throw new Error(file.name + ' 的格式不受支持。图片支持 JPG、PNG、WebP 和 GIF。');
-      if (!file.size || file.size > type.maxBytes) {
-        throw new Error(file.name + ' 为空或超过 ' + type.maxBytes / 1024 / 1024 + ' MB。');
-      }
-      entries.push({ file, kind: type.kind });
-    }
-    if (stream !== source) return;
-    if ([...attachments, ...entries].reduce((bytes, entry) => bytes + entry.file.size, 0) > maxAttachmentBytes) {
-      throw new Error('附件合计最多 40 MB。');
-    }
+    });
+    if (!prepared || !current()) return;
+    const { entries, paths } = prepared;
+    insertFolderPaths(input, paths);
     for (const entry of entries) if (entry.kind === 'image') entry.preview = URL.createObjectURL(entry.file);
     attachments = [...attachments, ...entries];
     renderDraftItems();
@@ -6817,8 +7036,9 @@ async function addAttachmentFiles(chosen, { photoPicker = false, pasted = false 
       else if (pasted) showFeedback(`已添加 ${entries.length} 个附件`);
       else showFeedback('');
     }
-  } catch (error) { if (stream === source && version === feedbackVersion) showFeedback(localizeError(error, '读取附件失败，请重试。'), true); }
+  } catch (error) { if (current()) showFeedback(localizeError(error, '读取附件失败，请重试。'), true); }
   finally {
+    if (current()) showFeedback('', false, false, 'attachments');
     preparingAttachments.delete(target);
     updateSend();
   }
@@ -6828,7 +7048,11 @@ async function chooseAttachments(event) {
   const picker = event.currentTarget;
   const chosen = Array.from(picker.files);
   picker.value = '';
-  return addAttachmentFiles(chosen, { photoPicker: picker.id !== 'document-files' });
+  if (picker.id === 'folder-files' && chosen[0]?.webkitRelativePath) {
+    const name = chosen[0].webkitRelativePath.split('/')[0];
+    return addAttachmentFiles([{ isDirectory: true, name, selection: chosen }]);
+  }
+  return addAttachmentFiles(chosen, { photoPicker: picker.id === 'photo-files' || picker.id === 'camera-photo' });
 }
 
 function handleComposerPaste(event) {
@@ -6844,30 +7068,8 @@ function handleComposerPaste(event) {
 input.addEventListener('paste', handleComposerPaste);
 composer.addEventListener('paste', handleComposerPaste);
 
-let composerDragDepth = 0;
-composer.addEventListener('dragenter', event => {
-  if (!event.dataTransfer?.types?.includes('Files') || input.disabled) return;
-  event.preventDefault();
-  composerDragDepth++;
-  composer.dataset.dropActive = 'true';
-});
-composer.addEventListener('dragover', event => {
-  if (!event.dataTransfer?.types?.includes('Files') || input.disabled) return;
-  event.preventDefault();
-  event.dataTransfer.dropEffect = 'copy';
-});
-composer.addEventListener('dragleave', () => {
-  if (composerDragDepth > 0) composerDragDepth--;
-  if (composerDragDepth === 0) delete composer.dataset.dropActive;
-});
-composer.addEventListener('drop', event => {
-  composerDragDepth = 0;
-  delete composer.dataset.dropActive;
-  const files = Array.from(event.dataTransfer?.files ?? []);
-  if (!files.length || input.disabled) return;
-  event.preventDefault();
-  void addAttachmentFiles(files, { photoPicker: files.every(f => f.type?.startsWith('image/')), pasted: true });
-});
+installAttachmentDrop(composer, () => conversationMode === 'codex' && configPage.hidden &&
+  !input.disabled && !byId('add-trigger').disabled, addAttachmentFiles);
 
 for (const [id] of attachmentPickers) byId(id).addEventListener('change', chooseAttachments);
 
@@ -7029,6 +7231,12 @@ window.addEventListener('morai:relay-status', event => {
   relayReconnecting = next === 'connecting' || next === 'reconnecting';
 });
 document.addEventListener('visibilitychange', () => void refreshClients());
+setInterval(async () => {
+  if (!paired || document.hidden || !machine?.capabilities?.primary || voice.localActive) return;
+  await refreshClients();
+  updateVoiceButton();
+  if (machine?.capabilities?.primary?.scopes?.includes('preferences')) void syncUiPreferencesFromHost();
+}, 20000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sendQueue.wake(); });
 setInterval(() => {
   if (stream?.readyState === EventSource.OPEN) wakeThreadStream();
@@ -7236,6 +7444,8 @@ composer.addEventListener('submit', async event => {
       }
       try {
         pending.requestId = await sendQueue.enqueue(target, text, source, selectedReferences.map(entry => entry.id), {
+          afterTurn: !state?.active && historyFeed?.id === target && !state?.turns?.some(turn => turn.queued)
+            ? state?.turns?.at(-1)?.id ?? null : undefined,
           baseUserCount, baseUserIds, delivery, referenceDetails: selectedReferences
         });
       } catch (error) {
@@ -7261,8 +7471,10 @@ composer.addEventListener('submit', async event => {
     if (selected === target && version === feedbackVersion) {
       const willQueue = Boolean(state?.active && delivery === 'queue');
       const willSteer = state?.active && delivery === 'immediate' && state?.queueAction !== 'next';
+      const fallback = state?.active && delivery === 'immediate' && state?.queueAction === 'next'
+        ? '当前连接无法引导，将优先排队' : '消息已发送';
       showFeedback(sending
-        ? (willQueue ? '已加入排队，等待当前回复完成' : willSteer ? '正在引导…' : '消息已发送')
+        ? (willQueue ? '已加入排队，等待当前回复完成' : willSteer ? '正在引导…' : fallback)
         : '已请求停止');
     }
   } catch (error) {
@@ -7290,8 +7502,9 @@ for (const [id, key, update] of [
 function applySyncedUiPreferences() {
   syncPreferences();
 
-  const nextPagePercent = displayPercent('page-scale', defaultPagePercent, pageZoomBaseline);
-  const nextTextPercent = displayPercent('text-scale', 100);
+  const nextPagePercent = pageScaleControl.disabled ? pageScaleControl.valueAsNumber :
+    displayPercent('page-scale', defaultPagePercent, pageZoomBaseline);
+  const nextTextPercent = textScaleControl.disabled ? textScaleControl.valueAsNumber : displayPercent('text-scale', 100);
   pageScale = nextPagePercent * pageZoomBaseline / 10000;
   document.documentElement.style.setProperty('--page-scale', pageScale);
   document.documentElement.style.setProperty('--text-scale', nextTextPercent / 100);
@@ -7305,9 +7518,7 @@ function applySyncedUiPreferences() {
     const out = textScaleControl.parentElement?.querySelector('output');
     if (out) out.value = nextTextPercent + '%';
   }
-  if (resetScale) {
-    resetScale.disabled = pageScaleControl?.value === String(defaultPagePercent) && textScaleControl?.value === '100';
-  }
+  syncScaleReset();
   watchSidebarWidth();
   positionSettingsMenu();
 
@@ -7318,6 +7529,7 @@ function applySyncedUiPreferences() {
     ['voice-trigger', 'toggle'],
     ['voice-delivery', 'hybrid'],
     ['voice-layout', 'single'],
+    ['voice-polish', 'button'],
     ['voice-focus', 'standard']
   ];
   for (const [key, fallback] of selectMap) byId('config-' + key).value = preference(key, fallback);
@@ -7333,7 +7545,7 @@ function applySyncedUiPreferences() {
   }
 
   syncComposerLayout();
-  voice.syncTriggerMode();
+  chatgpt.refreshVoice();
 
   if (window.__moraiRelay?.active) {
     const wantBadge = preference('show-relay-badge', 'true') !== 'false';

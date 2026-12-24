@@ -92,8 +92,81 @@ function fitPet() {
   const width = live ? 136 : 78;
   const height = live ? 168 : 78;
   const size = Number(options.size) || 1;
-  return Math.max(0.3, Math.min(size, (innerWidth - 4) / width, (innerHeight - 8) / height));
+  return Math.max(0.3, Math.min(size, innerWidth / width, innerHeight / height));
 }
+
+// The window can already touch the screen while the artwork is still inset.
+// Measure the resting silhouette only when aligning, never on every animation frame.
+function artworkBounds(avatar) {
+  const robot = avatar.querySelector('.pet-body-group');
+  if (robot) {
+    const box = robot.getBBox();
+    const side = robot.ownerSVGElement.viewBox.baseVal.width;
+    return [box.x / side, box.y / side, (box.x + box.width) / side, (box.y + box.height) / side];
+  }
+  const source = avatar.querySelector('canvas, img');
+  if (!source) return;
+  const size = 128;
+  let w = size, h = size;
+  if (source instanceof HTMLImageElement) {
+    if (!source.naturalWidth) return;
+    // Custom images use object-fit: contain and may also have a skin scale.
+    const scale = source.getBoundingClientRect().width / avatar.offsetWidth;
+    const fit = size * scale / Math.max(source.naturalWidth, source.naturalHeight);
+    w = source.naturalWidth * fit;
+    h = source.naturalHeight * fit;
+  }
+  const sample = document.createElement('canvas');
+  sample.width = sample.height = size;
+  const ctx = sample.getContext('2d');
+  ctx.drawImage(source, (size - w) / 2, (size - h) / 2, w, h);
+  const pixels = ctx.getImageData(0, 0, size, size).data;
+  let left = size, top = size, right = 0, bottom = 0;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (pixels[(y * size + x) * 4 + 3] < 16) continue;
+      left = Math.min(left, x);
+      top = Math.min(top, y);
+      right = Math.max(right, x + 1);
+      bottom = Math.max(bottom, y + 1);
+    }
+  }
+  if (right) return [left / size, top / size, right / size, bottom / size];
+}
+
+let edgeX = 0, edgeY = 0, alignTimer;
+function alignPet(retries = 5) {
+  clearTimeout(alignTimer);
+  const avatar = document.querySelector('.morai-pet-avatar');
+  if (!avatar) return;
+  avatar.toggleAttribute('data-vertical-edge', edgeY !== 0);
+  let box;
+  if (edgeX || edgeY) {
+    try {
+      box = artworkBounds(avatar);
+      // Resizing clears the canvas until the model draws its next frame.
+      if (!box && retries) {
+        alignTimer = setTimeout(() => alignPet(retries - 1), 100 * 2 ** (5 - retries));
+        return;
+      }
+    } catch { /* Unreadable images stay centered. */ }
+  }
+  const [left, top, right, bottom] = box || [0, 0, 1, 1];
+  const x = edgeX < 0 ? -left : edgeX > 0 ? 1 - right : 0;
+  const y = edgeY < 0 ? -top : edgeY > 0 ? 1 - bottom : 0;
+  avatar.style.setProperty('--align-x', x * 100 + '%');
+  avatar.style.setProperty('--align-y', y * 100 + '%');
+}
+
+document.addEventListener('load', event => {
+  if (event.target.matches?.('.pet-custom-img')) alignPet();
+}, true);
+
+window.moraiSetOverlayEdges = (x, y) => {
+  edgeX = x;
+  edgeY = y;
+  alignPet();
+};
 
 function overlayBehavior() {
   const behavior = { ...options.behavior, roamMode: 'off' };
@@ -130,6 +203,7 @@ function renderPet() {
       onLive2dReady: id => {
         if (id !== options.skin) return;
         readySkin = id;
+        requestAnimationFrame(() => alignPet());
         renderer.setBehavior(overlayBehavior());
         if (lastState?.active && selectedMotion('working')) {
           renderer.resetMood();
@@ -150,6 +224,7 @@ function renderPet() {
   renderer.setSize(fitPet());
   renderer.setBehavior(overlayBehavior());
   renderer.syncVisibility();
+  alignPet();
   if (settingsChanged && live.savedToggles) renderer.syncLive2dToggles(live.savedToggles);
   const animations = JSON.stringify([options.skin, options.animation, options.motions, pet?.moodBindings,
     options.behavior?.workingAction, options.behavior?.workingTarget]);
@@ -285,5 +360,8 @@ async function applyOverlaySettings(next) {
 window.moraiSetOverlaySettings = value => {
   void applyOverlaySettings(value);
 };
-window.addEventListener('resize', () => renderer?.setSize(fitPet()));
+window.addEventListener('resize', () => {
+  renderer?.setSize(fitPet());
+  alignPet();
+});
 window.addEventListener('pagehide', () => { clearTimeout(settingsRetry); stopStream(); connection?.close(); });

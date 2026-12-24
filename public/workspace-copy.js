@@ -1340,8 +1340,8 @@ export async function retryWorkspaceCopy({ row, api, relay, copyTasks, onToast, 
   void handle.promise.catch(() => {});
 }
 
-export function openWorkspaceSync({ row, content, element, api, relay, copyTasks, onBackground, onDismiss }) {
-  const baseSpec = row?.retrySpec || {};
+export function openWorkspaceSync({ row, content, element, api, relay, copyTasks, onBackground, onDismiss, destinations, loadDestinations, picker }) {
+  let baseSpec = row?.retrySpec || {};
   const localDirDefault = row.sourceRoot || baseSpec.localDir || baseSpec.sourceRoot || '';
   const remoteDirDefault = row.syncDirection === 'pull'
     ? (baseSpec.remoteDir || '')
@@ -1447,6 +1447,69 @@ export function openWorkspaceSync({ row, content, element, api, relay, copyTasks
 
   let diffState = null; // { sender, receiver, meta, targetConn, localPinned, pull, localDir, remoteDir }
   let closed = false, valid = true;
+  const loading = new AbortController();
+  let browsing;
+  function closeBrowser() {
+    browsing?.then(connection => connection.close()).catch(() => {});
+    browsing = null;
+  }
+  if (destinations) {
+    const select = element('select');
+    select.id = 'sync-target';
+    select.required = true;
+    select.style.cssText = direction.style.cssText;
+    title.after(field('目标电脑', select));
+    const saved = copyTasks.syncDirectories(localDirDefault);
+    const targets = new Map();
+    const identity = dest => dest.machineId || dest.id;
+    const directoryPicker = element('div');
+    remoteInput.parentElement.after(directoryPicker);
+    function chooseTarget() {
+      const dest = targets.get(select.value);
+      if (!dest) return;
+      closeBrowser();
+      baseSpec = { ...row.retrySpec, destId: dest.id, destOrigin: dest.origin || '',
+        destHostId: dest.isRelay ? dest.id : '', destMachineId: dest.machineId || '', destLabel: dest.label };
+      remoteInput.value = saved.find(pair => pair.target === identity(dest))?.remote || '';
+      if (picker) directoryPicker.replaceChildren(...picker(remoteInput, null, async path => {
+        const pending = browsing ??= openTargetFromSpec(baseSpec, { api, relay, signal: loading.signal });
+        try {
+          const connection = await pending;
+          if (pending !== browsing || closed) return;
+          return await connection.call('folders', { path });
+        } catch (error) {
+          if (pending === browsing) closeBrowser();
+          throw error;
+        }
+      }));
+      lanInput.value = '';
+      includeSecrets.checked = false;
+      status.textContent = '';
+    }
+    function addTargets(list) {
+      const previous = select.value;
+      for (const dest of list) if (dest?.id && !dest.local) targets.set(dest.id, dest);
+      const items = [...targets.values()];
+      if (!items.length) {
+        select.replaceChildren(option('请先配对另一台电脑', ''));
+        return;
+      }
+      select.replaceChildren(...items.map(dest => option(dest.label + (dest.hint ? ' · ' + dest.hint : ''), dest.id)));
+      if (targets.has(previous)) { select.value = previous; return; }
+      const known = saved.find(pair => items.some(dest => identity(dest) === pair.target));
+      if (known) select.value = items.find(dest => identity(dest) === known.target).id;
+      chooseTarget();
+    }
+    select.addEventListener('change', chooseTarget);
+    addTargets(destinations);
+    if (loadDestinations) {
+      void loadDestinations(loading.signal).then(list => {
+        if (!closed && !diffState && !fields.disabled) addTargets(list);
+      }).catch(() => {
+        if (!closed && !targets.size) status.textContent = '无法获取在线电脑，请检查连接后重试。';
+      });
+    }
+  }
 
   function syncUi() {
     lanField.hidden = transport.value === 'relay';
@@ -1475,6 +1538,8 @@ export function openWorkspaceSync({ row, content, element, api, relay, copyTasks
 
   onDismiss?.(() => {
     closed = true;
+    loading.abort();
+    closeBrowser();
     clearDiff();
   });
 
@@ -1493,7 +1558,9 @@ export function openWorkspaceSync({ row, content, element, api, relay, copyTasks
         const localPinned = createPinnedSource(api, relay, sourceHostId);
         let targetConn = null;
         try {
-          targetConn = await openTargetFromSpec(baseSpec, { api, relay });
+          const pending = browsing;
+          browsing = null;
+          targetConn = await (pending || openTargetFromSpec(baseSpec, { api, relay, signal: loading.signal }));
           if (closed) { targetConn.close(); localPinned.close(); return; }
           const sender = pull ? targetConn : localPinned;
           const receiver = pull ? localPinned : targetConn;

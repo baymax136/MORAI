@@ -38,13 +38,14 @@
 #quick-settings-items .settings-quick-toggle { min-height: 38px; }
 #quick-settings-items .quick-pet-size-presets { margin-inline: 6px; }
 #quick-settings-items .quick-pet-size-ctrl { min-width: 115px; }
-#config-browser > .setting-row:not(.setting-scale) { padding-inline-end: 47px; }
+/* Keep controls aligned with rows that have a lock button. */
+:is(#config-appearance, #config-voice-input) > .setting-row { padding-inline-end: 47px; }
 #config-browser > .setting-toggles { gap: 2px; }
 #config-more-quick, #quick-settings-items { container: quick-panel / inline-size; }
 #config-more-quick [data-quick-setting]:has(> :first-child:not([hidden])) ~ [data-quick-setting] { border-top: 1px solid var(--thin-line); }
 #config-more-quick :is(.settings-quick-row, .settings-quick-toggle, .settings-menu-item) {
-  min-height: 48px;
-  padding: 8px 9px;
+  min-height: var(--config-control-height);
+  padding: 5px 9px;
   font-size: 14px;
   flex-wrap: wrap;
 }
@@ -63,7 +64,7 @@
   .setting-lock { width: 42px; height: 42px; font-size: 18px; }
   .pet-size-stepper button { min-width: 42px; min-height: 40px; }
   .quick-pet-size-presets button { min-height: 40px; }
-  #config-browser > .setting-row:not(.setting-scale) { padding-inline-end: 55px; }
+  :is(#config-appearance, #config-voice-input) > .setting-row { padding-inline-end: 55px; }
 }
 @container quick-panel (max-width: 210px) {
   .setting-with-lock > .settings-pet-size-row { display: contents; }

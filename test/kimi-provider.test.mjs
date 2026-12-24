@@ -691,6 +691,27 @@ test('Kimi KAP 只取消仍在排队的指定手机消息', async t => {
   assert.deepEqual(requests, [base + '/prompts', base + '/prompts/edit:abort']);
 });
 
+test('Kimi 引导转为新轮次时输入跟随回复，重复记录和后台通知不增加用户消息', () => {
+  const origin = { kind: 'user', clientMetadata: [{ morai: { text: '继续' } }] };
+  const steer = { type: 'prompt.steered', messageId: 'msg', promptIds: ['second'], content: '继续' };
+  const first = [
+    { type: 'turn.prompt', turnId: 0, promptId: 'first', input: '继续', origin },
+    steer, steer
+  ];
+  const users = rows => parseKimiWire(rows).turns.flatMap(turn =>
+    turn.items.filter(item => item.kind === 'userMessage').map(item => [turn.id, item.requestId]));
+  assert.deepEqual(users(first), [['turn-0', 'first'], ['turn-0', 'second']]);
+  const rows = [
+    ...first,
+    { type: 'turn.ended', turnId: 0, reason: 'interrupted' },
+    { type: 'turn.prompt', turnId: 1, promptId: 'second', trigger: 'notify', input: '继续', origin },
+    { type: 'context.append_loop_event', event: { type: 'content.part', part: { type: 'text', text: '回复' } } },
+    { type: 'turn.prompt', turnId: 2, trigger: 'notify', input: '后台通知', origin: { kind: 'task' } }
+  ];
+  assert.deepEqual(users(rows), [['turn-0', 'first'], ['turn-1', 'second']]);
+  assert.deepEqual(parseKimiWire(rows).turns[1].items.map(item => item.text), ['继续', '回复']);
+});
+
 test('parseKimiWire marks last turn inProgress when running is true', () => {
   const parsed = parseKimiWire([
     { type: 'turn.prompt', turnId: 't1', input: [{ type: 'text', text: 'hello' }], timestamp: 1700000001000 },

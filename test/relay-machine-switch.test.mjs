@@ -123,6 +123,7 @@ test('the public computer picker switches between two same-name account hosts on
 
   async function openPicker(name) {
     await page.locator(`#machine-trigger[title="切换电脑 · ${name}"]`).waitFor({ timeout: 5000 });
+    assert.equal(await page.locator('.topbar .current-machine-name').innerText(), name);
     if (await page.locator('#sheet').isVisible()) await page.locator('#sheet-close').click();
     await page.getByRole('button', { name: '切换电脑' }).click();
   }

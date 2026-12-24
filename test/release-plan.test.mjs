@@ -36,6 +36,14 @@ test('自动判断发布端，文档、测试、发布工具不触发客户端�
   assert.deepEqual(server.targets,[]);
 });
 
+test('组内 Android 包领先官网时，正式版继续递增，其他端发布保留官网版本',()=>{
+  const opts={ localAndroid:'98.2.10' };
+  const plan=makePlan(previous,['mobile/android.css'],date,opts);
+  assert.equal(plan.next.android,'98.2.11-20261214');
+  assert.equal(makePlan(previous,['server.mjs'],date,opts).next.android,previous.android);
+  assert.throws(()=>makePlan(previous,[],date,{...opts,versions:{android:'98.2.10'}}),/必须高于/);
+});
+
 test('同步桌面发布统一提升 Windows 与两种 Mac 架构版本，网页随变更更新，安卓独立保留',()=>{
   const opts=parseOptions(['--sync-desktop','--plan']);
   const plan=makePlan(previous,['public/app.js'],date,opts);

@@ -9,11 +9,47 @@ import {
   codexPermissionModeToAppServer,
   loadClientDefaults,
   normalizeClientDefaults,
+  poolDefaults,
   publicClientDefaults,
   writeClientDefaults
 } from '../lib/client-defaults.mjs';
 import { createAntigravityProvider } from '../lib/providers/antigravity/index.mjs';
 import { createKimiProvider } from '../lib/providers/kimi/index.mjs';
+
+test('聚合按客户端独立保存默认值，空项继承普通账号，调整权限不重置模型和速度', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'morai-pool-defaults-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, 'client-defaults.json');
+  const old = { codex: { permissionMode: 'full-access', model: 'ordinary', effort: 'high' },
+    kimi: { permissionMode: 'plan', model: 'kimi' }, antigravity: { permissionMode: 'auto' } };
+  writeClientDefaults(path, old);
+  const current = loadClientDefaults(path);
+  assert.deepEqual(poolDefaults('codex', key => current[key]), current.codex);
+  const next = normalizeClientDefaults({
+    'codex-pool': { model: 'pooled', serviceTier: 'priority' },
+    'kimi-pool': { effort: 'max', permissionMode: 'default' },
+    'antigravity-pool': { model: 'Gemini', effort: 'medium' }
+  }, current);
+  writeClientDefaults(path, normalizeClientDefaults({
+    'codex-pool': { approvalPolicy: 'on-request', permissions: ':workspace' }
+  }, next));
+  const saved = loadClientDefaults(path);
+  const read = key => saved[key];
+  assert.deepEqual(saved.codex, old.codex);
+  assert.deepEqual(saved.kimi, current.kimi);
+  assert.deepEqual(poolDefaults('kimi', read), { model: 'kimi', effort: 'max', permissionMode: 'default' });
+  assert.deepEqual(poolDefaults('antigravity', read), { model: 'Gemini', effort: 'medium', permissionMode: 'auto' });
+  assert.deepEqual(poolDefaults('codex', read), { model: 'pooled', effort: 'high', serviceTier: 'priority',
+    approvalPolicy: 'on-request', permissions: ':workspace' });
+  assert.deepEqual(codexStartSettings(poolDefaults('codex', read)), {
+    model: 'pooled', serviceTier: 'priority', config: { model_reasoning_effort: 'high' }
+  });
+  const { clients } = publicClientDefaults(saved, { kimi: [{ id: 'kimi' }] });
+  assert.deepEqual(clients['kimi-pool'].models, clients.kimi.models);
+  assert.equal(clients['codex-pool'].serviceTier, 'priority');
+  assert.throws(() => normalizeClientDefaults({ 'codex-pool': { serviceTier: 'broken' } }), /不支持/);
+  assert.throws(() => normalizeClientDefaults({ 'kimi-pool': { permissionMode: 'turbo' } }), /权限/);
+});
 
 test('client-defaults validates, persists atomically, preserves untouched clients, and maps Codex modes', () => {
   const dir = mkdtempSync(join(tmpdir(), 'morai-defaults-'));
@@ -130,6 +166,11 @@ test('Kimi and Antigravity createThread automatically apply configured default p
       ['setConfigOption', 'model', 'kimi-k2.5'],
       ['setConfigOption', 'thinking', 'high']
     ]);
+    const pooled = await kimi.createThread({ cwd: dir }, { poolSettings: { permissionMode: 'plan', model: 'pool', effort: 'low' } });
+    assert.equal(pooled.settingsApplied, true);
+    assert.deepEqual(kimiCalls.slice(4).map(c => c.mode || c.value), [undefined, 'plan', 'pool', 'low']);
+    fakeAcp.setMode = async () => { throw new Error('拒绝切换权限'); };
+    await assert.rejects(kimi.createThread({ cwd: dir }, { poolSettings: { permissionMode: 'plan' } }), /拒绝切换权限/);
     await kimi.close();
 
     // 2) Antigravity
@@ -163,6 +204,8 @@ test('Kimi and Antigravity createThread automatically apply configured default p
       { op: 'setPermissionMode', tid: '11111111-1111-4111-8111-111111111111', body: { permissionMode: 'turbo' } },
       { op: 'setModelSettings', tid: '11111111-1111-4111-8111-111111111111', body: { model: 'Gemini 3.1 Pro', effort: 'high' } }
     ]);
+    await agy.createThread({}, { poolSettings: { permissionMode: 'request_review' } });
+    assert.deepEqual(agyCalls.slice(3), [{ op: 'createConversation' }]);
     await agy.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });

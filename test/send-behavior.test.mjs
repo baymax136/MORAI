@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { reconcileOptimisticRows } from '../public/send-queue.js';
+import { reconcileOptimisticRows, resolveSentPrompts } from '../public/send-queue.js';
 import { SHARED_UI_PREF_KEYS } from '../lib/ui-preferences.mjs';
 import { takeQueuedMessage } from '../lib/queued-message.mjs';
 
@@ -57,6 +57,26 @@ test('only untouched local queue rows can change to immediate delivery', () => {
 
   assert.deepEqual(result.map(row => row.items[0].canPromote), [false, false, false, false, false, true]);
   assert.deepEqual(result.map(row => row.items[0].canCancel), [false, false, false, false, true, true]);
+  assert.deepEqual(result.map(row => row.items[0].canDismiss), [false, false, true, false, false, false]);
+});
+
+test('只清理已尝试发送的过期占位，按实际开始发送时间计时，保留未发出的消息', () => {
+  const now = 16 * 60_000;
+  const queuedSendRows = [
+    { status: 'uncertain', recheckUntil: 21_000 },
+    { status: 'sending', attempted: true },
+    { status: 'timedOut', attempted: true },
+    { status: 'queued', attempted: true },
+    { status: 'queued' },
+    { status: 'held' },
+    { status: 'timedOut', attempted: false },
+    { status: 'uncertain', attempted: true, sendStartedAt: now - 1000 },
+    { status: 'timedOut', attempted: true, sendStartedAt: now - 60_001 }
+  ].map((row, id) => ({ ...row, id: String(id), threadId: 't', createdAt: 1000, text: '继续' }));
+  const items = reconcileOptimisticRows({ queuedSendRows, threadId: 't', active: true, now }).flatMap(row => row.items);
+  assert.deepEqual(items.map(item => item.localQueueId), ['4', '5', '6', '7', '8']);
+  assert.deepEqual(items.filter(item => item.canCancel).map(item => item.localQueueId), ['4', '6']);
+  assert.deepEqual(items.filter(item => item.canDismiss).map(item => item.localQueueId), ['7', '8']);
 });
 
 test('取消只移除指定会话的指定消息，引导中的消息或失效按钮不能移除其他消息', () => {
@@ -79,4 +99,56 @@ test('相同内容的排队消息按请求编号分别匹配', () => {
     serverUsers: [{ id: 'deferred:two', requestId: 'two', text: '继续' }], threadId: 'thread', active: true
   });
   assert.deepEqual(rows.map(row => row.items[0].localQueueId), ['one']);
+});
+
+test('同一请求的本地记录、排队卡、直播及保存的输入只显示一次，保留其他同文消息', () => {
+  const local = ['one', 'two'].map(id => ({ id, threadId: 't', text: '继续', status: 'confirmed', baseUserIds: ['saved'] }));
+  const echo = { kind: 'userMessage', requestId: 'one', text: '继续' };
+  const saved = { ...echo, id: 'saved', text: '合并了草稿的正式输入' };
+  const next = { ...echo, requestId: 'another' };
+  const rows = resolveSentPrompts([
+    { turn: { id: 'live' }, items: [echo] },
+    { turn: { id: 'history', saved: true }, items: [saved, next] },
+    { turn: { id: 'queue', queued: true }, items: [{ ...echo, queueState: 'queued' }] }
+  ], local);
+  const serverUsers = rows.flatMap(row => row.items);
+  assert.deepEqual(serverUsers, [saved, next]);
+  assert.equal(rows.some(row => row.turn.queued), false);
+  const pending = reconcileOptimisticRows({ threadId: 't', queuedSendRows: local, serverUsers });
+  assert.deepEqual(pending.map(row => row.items[0].localQueueId), ['two']);
+});
+
+test('回复先到时用同一请求的文字占位，正式输入到达后在回复上方替换，保留轮中引导位置', () => {
+  const local = [{ id: 'a', threadId: 't', text: '我的问题', status: 'sending' }];
+  const turn = { id: 't0', promptId: 'a' };
+  const reply = { kind: 'agentMessage', turnId: 't0', text: '回复' };
+  const queued = { turn: { id: 'q', queued: true }, items: [
+    { kind: 'userMessage', id: 'queued-a', requestId: 'a', queueState: 'queued', text: '我的问题' }
+  ] };
+  for (const pending of [local, []]) {
+    const rows = resolveSentPrompts([{ turn, items: [reply] }, queued], pending);
+    assert.equal(rows.length, 1);
+    const { items } = rows[0];
+    assert.deepEqual(items.map(i => i.text), ['我的问题', '回复']);
+    assert.equal(items[0].turnId, 't0');
+    assert.equal(items[0].queueState, undefined);
+    assert.deepEqual(reconcileOptimisticRows({ threadId: 't', queuedSendRows: local, serverUsers: [items[0]] }), []);
+  }
+  const saved = { kind: 'userMessage', requestId: 'a', text: '保存后的问题' };
+  const steer = { kind: 'userMessage', requestId: 'b', text: '再补一句' };
+  const items = [reply, saved, steer];
+  assert.deepEqual(resolveSentPrompts([{ turn, items }])[0].items, [saved, reply, steer]);
+  assert.deepEqual(items, [reply, saved, steer]);
+});
+
+test('缺少请求号时只把空闲时发送且已确认的消息放到紧接的新回复上方', () => {
+  const local = { id: 'a', status: 'confirmed', createdAt: 100, afterTurn: 'old', text: '问题' };
+  const rows = [
+    { turn: { id: 'old' }, items: [{ kind: 'agentMessage', text: '上一轮' }] },
+    { turn: { id: 'new' }, items: [{ kind: 'agentMessage', text: '答复' }] }
+  ];
+  assert.deepEqual(resolveSentPrompts(rows, [local], 200).flatMap(row => row.items.map(i => i.text)), ['上一轮', '问题', '答复']);
+  assert.equal(resolveSentPrompts(rows, [{ ...local, afterTurn: undefined }], 200), rows);
+  assert.equal(resolveSentPrompts(rows, [{ ...local, status: 'queued' }], 200), rows);
+  assert.equal(resolveSentPrompts(rows, [local], 1000000), rows);
 });

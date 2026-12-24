@@ -6,6 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MORAI</title>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="../public/primary-overview.css">
   <script src="renderer.js" type="module"></script>
 </head>
 <body>
@@ -241,6 +242,7 @@
           <div class="settings-tabs" role="tablist" aria-label="设置分类">
             <button class="settings-tab is-active" type="button" role="tab" aria-selected="true" data-settings-tab="general">常规</button>
             <button class="settings-tab" id="voice-tab" type="button" role="tab" aria-selected="false" data-settings-tab="voice">语音中心</button>
+            <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="primary">主力机共享</button>
             <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="relay">中继服务</button>
             <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="network">网络入口</button>
             <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="pairing">设备配对</button>
@@ -262,6 +264,19 @@
             <label><input type="radio" name="close-action" value="quit"><span><strong>直接退出</strong><small>关闭窗口并停止 MORAI 服务，下次需要重新启动。</small></span></label>
           </div>
           <p id="settings-status" class="settings-status"></p>
+        </section>
+
+        <section class="settings-pane" data-settings-pane="primary" id="sharing-pane" hidden>
+          <div class="group-heading">
+            <h3>主力机共享</h3>
+            <div class="group-actions">
+              <button id="sharing-refresh" class="secondary" type="button">刷新状态</button>
+              <button id="sharing-manage" class="primary" type="button">管理共享 ↗</button>
+            </div>
+          </div>
+          <p id="sharing-result" class="group-note" role="status"></p>
+          <div id="sharing-overview" class="sharing-overview"></div>
+          <p class="muted pane-intro">在「管理共享」中设置主副机、邀请电脑或调整授权。服务密钥留在主力机，客户端、账号、权限和 MCP 由本机管理。</p>
         </section>
 
         <section class="settings-pane" data-settings-pane="updates" id="group-pane" hidden>

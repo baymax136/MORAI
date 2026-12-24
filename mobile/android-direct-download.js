@@ -5,6 +5,12 @@ import { installQuickSettings } from './quick-settings.js';
 
 // Direct connections may still use the previous desktop's settings menu.
 installQuickSettings();
+if (!document.querySelector('link[href^="/voice-hold.css"]')) {
+  const style = document.createElement('link');
+  style.rel = 'stylesheet';
+  style.href = '/voice-hold.css';
+  document.head.append(style);
+}
 
 async function api(path) {
   const response = await fetch(path, { cache: 'no-store' });

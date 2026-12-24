@@ -110,6 +110,10 @@ export function createConfigurationClient(getManagementUrl) {
 
   return {
     view: () => request('/api/configuration').then(withQr),
+    primaryStatus: refresh => request('/api/configuration/primary', {
+      ...(refresh === true ? { method: 'POST', body: { action: 'refresh' } } : {}),
+      signal: AbortSignal.timeout(15000)
+    }),
     desktopUpdate: (action, batch) => request('/api/configuration/desktop-updates/local', {
       method: 'POST', body: { action, batch }, signal: AbortSignal.timeout(12000)
     }),

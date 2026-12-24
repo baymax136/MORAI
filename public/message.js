@@ -636,6 +636,7 @@ export function createMessage(item, loadText, threadId, tts, onPromote, onHandof
   cancelButton.hidden = true;
   let currentItem = item;
   let queueBusy = false;
+  const cancelButtonText = item => t(item.canDismiss ? '移除' : '取消发送');
   const queueButtonText = item => t(item.queueState === 'held' ? '处理手机消息' :
     item.queueState === 'failed' || item.queueAction === 'retry' ? '重试发送' :
       item.queueAction === 'next' ? '优先发送' : '引导');
@@ -652,11 +653,11 @@ export function createMessage(item, loadText, threadId, tts, onPromote, onHandof
       queueBusy = false;
       promoteButton.disabled = cancelButton.disabled = false;
       promoteButton.textContent = queueButtonText(currentItem);
-      cancelButton.textContent = t('取消发送');
+      cancelButton.textContent = cancelButtonText(currentItem);
     }
   }
   promoteButton.addEventListener('click', () => runQueueAction(promoteButton, onPromote, '正在提交…'));
-  cancelButton.addEventListener('click', () => runQueueAction(cancelButton, onCancelQueued, '正在取消…'));
+  cancelButton.addEventListener('click', () => runQueueAction(cancelButton, onCancelQueued, currentItem.canDismiss ? '移除' : '正在取消…'));
   const time = element('time');
   let lastText = '';
   let preview = '';
@@ -980,8 +981,12 @@ export function createMessage(item, loadText, threadId, tts, onPromote, onHandof
       const showPromote = Boolean(onPromote && (next.queueState === 'queued' && next.canPromote ||
         ['failed', 'held'].includes(next.queueState) && next.localQueueId));
       promoteButton.hidden = !showPromote;
-      cancelButton.hidden = !(onCancelQueued && next.queueState === 'queued' && next.canCancel);
-      if (!queueBusy) promoteButton.textContent = queueButtonText(next);
+      const showCancel = next.canCancel && (next.queueState === 'queued' || next.queueState === 'failed' && next.localQueueId);
+      cancelButton.hidden = !(onCancelQueued && (showCancel || next.localQueueId && next.canDismiss));
+      if (!queueBusy) {
+        promoteButton.textContent = queueButtonText(next);
+        cancelButton.textContent = cancelButtonText(next);
+      }
       text.hidden = !next.text && !next.html && !(next.questionReplies?.length);
       const ctxSig = JSON.stringify(next.contextBlocks ?? []);
       if (ctxSig !== lastContextBlocks) {

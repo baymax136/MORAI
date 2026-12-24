@@ -2,11 +2,13 @@ import { execFile, spawn } from 'node:child_process';
 import { watch } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { sourceUpdateKind } from '../lib/source-update.mjs';
+import { createSourceUpdateDetector } from '../lib/source-update.mjs';
 import { prepareCdp } from './start-cdp.mjs';
 
 const execute = promisify(execFile);
 const workspace = fileURLToPath(new URL('../', import.meta.url));
+// Packaged snapshots are switched by the desktop updater after its idle check.
+const watchSource = process.env.MORAI_WATCH_SOURCE !== '0';
 let web;
 let watcher;
 let retryTimer;
@@ -26,7 +28,7 @@ function launch() {
     detached: process.platform !== 'win32'
   });
   web = child;
-  console.log(`MORAI 服务已启动（PID ${child.pid}），守护和文件更新自动重启已启用。`);
+  console.log(`MORAI 服务已启动（PID ${child.pid}），已启用进程守护${watchSource ? '和源码更新监听' : ''}。`);
   stableTimer = setTimeout(() => { retryDelay = 1000; }, 30_000);
   child.once('error', error => console.error(`MORAI 服务启动失败：${error.message}`));
   child.once('exit', (code, signal) => {
@@ -88,8 +90,7 @@ async function applyUpdate() {
   }
 }
 
-function scheduleUpdate(file) {
-  const kind = sourceUpdateKind(file);
+function scheduleUpdate(kind) {
   if (!kind || closing) return;
   dependencyUpdate ||= kind === 'dependencies';
   clearTimeout(updateTimer);
@@ -111,10 +112,13 @@ async function main() {
   const { args, env } = await prepareCdp();
   serverArgs = args;
   serverEnv = env;
+  if (watchSource) {
+    const detect = createSourceUpdateDetector(workspace);
+    watcher = watch(workspace, { recursive: true }, (_event, file) => {
+      if (file) scheduleUpdate(detect(file));
+    });
+  }
   launch();
-  watcher = watch(workspace, { recursive: true }, (_event, file) => {
-    if (file) scheduleUpdate(file);
-  });
   process.once('SIGINT', () => void shutdown());
   process.once('SIGTERM', () => void shutdown());
 }

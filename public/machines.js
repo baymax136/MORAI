@@ -192,11 +192,16 @@ export function installMachines({ trigger, openSheet, scan }) {
   }
 
   trigger.addEventListener('click', show);
+  const currentName = document.createElement('span');
+  currentName.className = 'current-machine-name';
+  trigger.before(currentName);
   return {
     connect,
     savedMachines: () => [...directory],
     remember(machine) {
       trigger.title = '切换电脑 · ' + (machine.name || location.host);
+      currentName.textContent = machine.name && machine.name !== 'MORAI' ? machine.name : '';
+      currentName.title = currentName.textContent;
       if (window.__moraiRelay?.active) return;
       const existing = directory.find(row => row.origin === location.origin);
       directory = mergeMachines([{

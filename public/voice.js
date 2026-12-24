@@ -1,12 +1,13 @@
 import { openVoiceStream } from './voice-stream.js';
-import { dictateOnDevice, finishPhoneText, listenOnPhone, phoneModels } from './phone-speech.js?v=voice-center-4';
+import { dictateOnDevice, finishPhoneText, listenOnPhone, phoneModels } from './phone-speech.js?v=voice-hold-1';
 import { writeSpeechRange } from './speech-tools.js';
 import { finalNumberChoices } from './speech-numbers.js';
 import { invalidSpeechPorts, repairPauseText, checkTranscriptRevision, shouldStartNewParagraph } from './speech-format.js';
-import { focusMicrophone, prepareVoiceFocus, voiceConstraints } from './voice-focus.js?v=voice-focus-6';
+import { focusMicrophone, prepareVoiceFocus, voiceConstraints } from './voice-focus.js?v=voice-hold-1';
 import { localizeError, microphonePermissionMessage } from './error-text.js';
 
 const VAD_INTERVAL_MS = 60;
+const HOLD_DELAY_MS = 220;
 const PAUSE_FLUSH_MS = 500;
 const MIN_SPEECH_MS = 250;
 const LONG_SPEECH_LULL_AFTER_MS = 4_500;
@@ -270,6 +271,7 @@ export function installVoice(button, input, feedback, transcribe, {
   useDictation = () => false,
   phoneSpeech,
   localScope = () => undefined,
+  onStart,
   onLocalEnd,
   onTiming,
   getDictationFormat = () => undefined,
@@ -282,6 +284,7 @@ export function installVoice(button, input, feedback, transcribe, {
   speechTools,
   getTriggerMode = () => 'toggle',
   getLayoutMode = () => 'single',
+  hidePolishButton = () => false,
   getDeliveryMode = () => 'stream',
   isVisible = () => true,
   canAutoPolish = () => false,
@@ -299,7 +302,7 @@ export function installVoice(button, input, feedback, transcribe, {
   let programmatic = false;
   let pendingInserts = [];
   let holdPointerId = null;
-  let holdStartedAt = 0;
+  let holdTimer;
   let sharedAudioCtx = null;
   let sharedWorkletPromise = null;
   let warmStream = null;
@@ -369,7 +372,7 @@ export function installVoice(button, input, feedback, transcribe, {
     if (raw === 'bar' || raw === 'toolbar' || raw === 'single') return raw;
     return 'single';
   };
-  const shouldAutoPolish = () => Boolean(polishText && (canAutoPolish() || layoutMode() === 'single'));
+  const shouldAutoPolish = () => Boolean(polishText && (canAutoPolish() || layoutMode() === 'single' || hidePolishButton()));
 
   function syncPlacement(mode) {
     const visible = isVisible?.() !== false;
@@ -401,7 +404,7 @@ export function installVoice(button, input, feedback, transcribe, {
         comboSlot.append(button);
       }
       if (polishButton) {
-        polishButton.hidden = false;
+        polishButton.hidden = hidePolishButton();
         if (polishButton.parentNode !== comboSlot && typeof comboSlot.append === 'function') {
           comboSlot.append(polishButton);
         }
@@ -589,10 +592,12 @@ export function installVoice(button, input, feedback, transcribe, {
     button.title = useVoice3() && !useDictation() ? 'MORAI Voice 3.0 · ' + label : label;
     // Touch screens have no hover interval. Prepare just the processor while
     // the paired composer is visible. Only a recording gesture can open a mic.
-    if (!state && !sharedAudioCtx && button.isConnected && useVoice3() && !useDictation() &&
+    if (!state && !sharedAudioCtx && button.isConnected && (useVoice3() || (mode === 'hold' && canStream())) && !useDictation() &&
         window.isSecureContext && typeof window.AudioWorkletNode === 'function' &&
         !document.hidden && button.getClientRects().length) {
-      void ensureWorkletLoaded(ensureSharedAudioContext(false));
+      const ctx = ensureSharedAudioContext(false);
+      void ensureWorkletLoaded(ctx);
+      void prepareVoiceFocus(ctx, getVoiceFocus());
     }
     button.dataset.voiceState = state || '';
     button.dataset.triggerMode = mode;
@@ -773,7 +778,9 @@ export function installVoice(button, input, feedback, transcribe, {
       return raw;
     }
     session.openingStream = raw;
-    const capture = await focusMicrophone(raw, mode, session.audioCtx, { direct: session.voice3 });
+    const capture = await focusMicrophone(raw, mode, session.audioCtx, {
+      direct: session.voice3, immediate: session.triggerMode === 'hold'
+    });
     session.openingStream = null;
     if (active !== session || session.cancelled) {
       capture.dispose();
@@ -839,6 +846,8 @@ export function installVoice(button, input, feedback, transcribe, {
 
   function clearHoldListeners() {
     if (holdPointerId === null) return;
+    clearTimeout(holdTimer);
+    holdTimer = undefined;
     holdPointerId = null;
     window.removeEventListener('pointerup', onWindowPointerUp);
     window.removeEventListener('pointercancel', onWindowPointerUp);
@@ -1140,7 +1149,7 @@ export function installVoice(button, input, feedback, transcribe, {
   }
 
   // --- Mode 1: True Local WebSocket Word-by-Word Streaming ASR ---
-  async function startStreamingSession(session) {
+  async function startStreamingSession(session, earlyCapture) {
     session.streaming = true;
     session.bufferedFinals = [];
     session.bufferedPartial = '';
@@ -1485,7 +1494,7 @@ export function installVoice(button, input, feedback, transcribe, {
     }
     if (session.phone) {
       const focus = getVoiceFocus();
-      const options = await phoneSpeech.prepare(session.timing, session.controller.signal);
+      const options = await phoneSpeech.prepare(session.timing, session.controller.signal, session.triggerMode === 'hold');
       session.timing.prepareMs = Math.round(performance.now() - session.timing.start);
       session.lite = options.model === 'morai-lite';
       session.speakerFilter = options.speakerCheck && options.speakerFilter;
@@ -1514,15 +1523,15 @@ export function installVoice(button, input, feedback, transcribe, {
     if (!audioCtx) throw new Error('当前浏览器不支持 Web Audio 实时采集。');
     let loaded = false;
     const workletPromise = ensureWorkletLoaded(audioCtx).then(ok => (loaded = ok));
-    // If getUserMedia wins the cold-start race, a ScriptProcessor would run
-    // for the entire turn. UI stalls then replay its two buffers as speech.
-    if (session.voice3 && audioCtx.audioWorklet) {
+    // A tap can wait for the audio thread. For hold-to-talk the first samples
+    // already belong to the user, so use the guarded fallback if still cold.
+    if (session.voice3 && audioCtx.audioWorklet && !earlyCapture) {
       const ready = await preparePairedRecorder(session, workletPromise);
       if (active !== session || session.cancelled) return;
       if (!sameVoiceTarget(session)) return cancel({ releaseMic: true });
       if (!ready && !audioCtx.createScriptProcessor) throw new Error('音频模块未就绪，请重试。');
     }
-    const capture = acquireMicStream(session, true);
+    const capture = earlyCapture || acquireMicStream(session, true);
     session.transport = openVoiceStream(url, context, {
       message,
       allow: () => !session.provider || session.provider === getSpeechProvider(),
@@ -1543,12 +1552,14 @@ export function installVoice(button, input, feedback, transcribe, {
     });
     // Other speech modes keep their existing immediate cold capture.
     const stream = await capture;
-    const workletReady = loaded || (!audioCtx.createScriptProcessor && await workletPromise);
+    const workletReady = loaded || (!audioCtx.createScriptProcessor && await preparePairedRecorder(session, workletPromise));
     if (active !== session || session.cancelled) {
       stream.getTracks().forEach(track => track.stop());
       return;
     }
     session.stream = stream;
+    if (session.voice3 && !sameVoiceTarget(session)) return cancel({ releaseMic: true });
+    if (!workletReady && !audioCtx.createScriptProcessor) throw new Error('音频模块未就绪，请重试。');
     if (!session.voice3 && delivery === 'hybrid' && canCloudRefine()) {
       startParallelFullRecorder(session, stream);
     }
@@ -1833,11 +1844,12 @@ export function installVoice(button, input, feedback, transcribe, {
   }
 
   async function startSession(mode) {
+    onStart?.();
     resetNumbers();
     discardRevision();
     const timing = { start: performance.now(), engine: '配对电脑' };
-    const terms = speechTools?.begin();
     if (useDictation()) {
+      const terms = speechTools?.begin();
       releaseWarmStream();
       const phone = Boolean(phoneSpeech && phoneSpeech.mode !== 'system');
       timing.engine = phone ? '手机识别' : '系统听写';
@@ -1886,7 +1898,7 @@ export function installVoice(button, input, feedback, transcribe, {
     }
     if (voice3) timing.engine = 'MORAI Voice 3.0';
     const session = {
-      terms, timing, voice3, scope: voice3 ? localScope() : undefined, sentBytes: 0, hadFocus: startedInInput,
+      timing, voice3, scope: voice3 ? localScope() : undefined, sentBytes: 0, hadFocus: startedInInput,
       controller: new AbortController(),
       queue: [],
       draining: false,
@@ -1906,24 +1918,22 @@ export function installVoice(button, input, feedback, transcribe, {
       manualEdited: false
     };
     active = session;
-    setStatus('opening');
-    feedback(
-      useStreaming
-        ? (delivery === 'whole' ? '正在准备本地整段录音…' : '正在连接本地实时语音引擎…')
-        : '正在打开麦克风…',
-      false,
-      true
-    );
-
-    session.audioCtx = ensureSharedAudioContext();
-
     try {
+      // Request permission and start the device as soon as the hold is confirmed,
+      // before extracting hotwords, updating the UI or waiting for modules.
+      const earlyCapture = mode === 'hold' ? acquireMicStream(session, useStreaming) : null;
+      session.audioCtx = ensureSharedAudioContext();
+      session.terms = speechTools?.begin();
+      setStatus('opening');
+      feedback(useStreaming
+        ? (delivery === 'whole' ? '正在准备本地整段录音…' : '正在连接本地实时语音引擎…')
+        : '正在打开麦克风…', false, true);
       if (useStreaming) {
-        await startStreamingSession(session);
+        await startStreamingSession(session, earlyCapture);
         return;
       }
 
-      const stream = await acquireMicStream(session, false);
+      const stream = await (earlyCapture || acquireMicStream(session, false));
       if (active !== session || session.cancelled) {
         stream.getTracks().forEach(track => track.stop());
         teardownAudio(session);
@@ -2020,12 +2030,12 @@ export function installVoice(button, input, feedback, transcribe, {
   function releaseHold(pointerId) {
     if (holdPointerId === null) return;
     if (pointerId !== undefined && pointerId !== holdPointerId) return;
+    const pending = holdTimer !== undefined;
     clearHoldListeners();
-    if (!active || active.triggerMode !== 'hold') return;
+    if (pending || !active || active.triggerMode !== 'hold') return;
     if (!active.started) {
-      const quickTap = Date.now() - holdStartedAt < 220;
-      cancel({ clearFeedback: !quickTap });
-      feedback(quickTap ? '当前为长按说话模式：请按住麦克风说话，松开结束。' : '麦克风尚未就绪，未开始录音。请等到显示录音中再说话。', !quickTap);
+      cancel();
+      feedback('麦克风尚未就绪，未开始录音。请等到显示录音中再说话。', true);
       return;
     }
     if (!active.stopping) stopGracefully(active);
@@ -2047,35 +2057,39 @@ export function installVoice(button, input, feedback, transcribe, {
   button.addEventListener('focus', prepareCapture);
   let startedInInput = false;
   button.addEventListener('pointerdown', event => {
+    if (holdPointerId !== null || event.isPrimary === false) return;
     startedInInput = document.activeElement === input;
-    prepareCapture();
-    if (triggerMode() !== 'hold') return;
+    if (triggerMode() !== 'hold') return prepareCapture();
+    if (button.disabled || input.disabled) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     event.preventDefault();
-    if (active) {
-      if (active.stopping || !active.started) cancel();
-      return;
-    }
     holdPointerId = event.pointerId ?? 0;
-    holdStartedAt = Date.now();
     try { button.setPointerCapture?.(event.pointerId); } catch { /* ignore */ }
     window.addEventListener('pointerup', onWindowPointerUp);
     window.addEventListener('pointercancel', onWindowPointerUp);
-    void startSession('hold');
+    holdTimer = setTimeout(() => {
+      holdTimer = undefined;
+      if (triggerMode() !== 'hold' || button.disabled || button.hidden || input.disabled || document.hidden) {
+        return clearHoldListeners();
+      }
+      if (active) {
+        if (active.stopping || !active.started) cancel();
+        return;
+      }
+      void startSession('hold');
+    }, HOLD_DELAY_MS);
   });
 
-  button.addEventListener('pointerup', event => {
-    if (holdPointerId !== null) releaseHold(event.pointerId);
-  });
-  button.addEventListener('pointercancel', event => {
-    if (holdPointerId !== null) releaseHold(event.pointerId);
-  });
+  button.addEventListener('pointerup', onWindowPointerUp);
+  button.addEventListener('pointercancel', onWindowPointerUp);
+  button.addEventListener('lostpointercapture', onWindowPointerUp);
   button.addEventListener('contextmenu', event => {
     if (triggerMode() === 'hold') event.preventDefault();
   });
 
   button.addEventListener('click', async event => {
-    if (triggerMode() === 'hold' && event.detail > 0) return;
+    // Keyboard and assistive activation can still toggle without a pointer.
+    if (triggerMode() === 'hold' && (event.detail > 0 || event.pointerType)) return;
     if (active) {
       if (active.stopping || !active.started) return cancel();
       return stopGracefully(active);
@@ -2090,6 +2104,7 @@ export function installVoice(button, input, feedback, transcribe, {
   });
 
   function syncTriggerMode() {
+    if (holdTimer !== undefined && triggerMode() !== 'hold') clearHoldListeners();
     if (!active) setStatus();
   }
   setStatus();

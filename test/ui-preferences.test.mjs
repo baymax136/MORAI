@@ -24,6 +24,7 @@ test('ui-preferences isolates desktop and mobile buckets, syncs shared keys, str
       shared: {
         theme: 'dark',
         'voice-delivery': 'hybrid',
+        'voice-polish': 'auto',
         'pet-opacity': '0.75',
         'pairing-code': 'SECRET-MUST-DROP',
         'notify-browser': 'true'
@@ -38,6 +39,7 @@ test('ui-preferences isolates desktop and mobile buckets, syncs shared keys, str
     assert.ok(r1.prefs.updatedAt);
     assert.equal(r1.prefs.shared.theme, 'dark');
     assert.equal(r1.prefs.shared['voice-delivery'], 'hybrid');
+    assert.equal(r1.prefs.shared['voice-polish'], 'auto');
     assert.equal(r1.prefs.shared['pet-opacity'], '0.75');
     assert.equal(r1.prefs.shared['pairing-code'], undefined);
     assert.equal(r1.prefs.shared['notify-browser'], undefined);

@@ -102,6 +102,10 @@ export function serveUpdatePeer(dir, deviceId, body, now = Date.now(), forwardMo
   const members = all.filter(item => item.android === true)
     .concat(all.filter(item => !item.android && item.deviceId !== deviceId).slice(-39));
   const row = publicReport(body.report);
+  // A desktop can be addressed through the same account's relay. This is
+  // only a routing hint. Its public key must come from the authenticated
+  // device record, never from this report, and service grants are separate.
+  if (typeof body.hostId === 'string' && /^[a-zA-Z0-9_-]{8,64}$/.test(body.hostId)) row.hostId = body.hostId;
   members.push({ ...row, deviceId, seen: now });
   writeRecord(path, members);
   const forceFor = row.supportsForce && row.phase === 'waiting' && row.batch === offer?.batch
@@ -143,7 +147,8 @@ export function createPeerTransport(dataDir, open = createRelayClient) {
     try {
       const response = await client.fetch(syncRoute, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: group.token, ...body }), signal: AbortSignal.timeout(20000)
+        body: JSON.stringify({ token: group.token, ...body, ...(body.report ? { hostId: identity.hostId } : {}) }),
+        signal: AbortSignal.timeout(20000)
       });
       const reply = await response.json();
       if (!response.ok) throw Error(reply.error || '更新组连接失败。');

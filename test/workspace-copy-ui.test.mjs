@@ -130,6 +130,47 @@ async function enablePool(page, source) {
 
 const browserCase = { skip: !chrome || !['win32', 'darwin'].includes(process.platform), timeout: 50000 };
 
+test('手机在 Kimi 聚合首条消息前保存模型和权限，下一条新会话自动应用且不改普通账号', browserCase, async t => {
+  const { source, page, errors } = await pairedPage(t);
+  const { home, origin, machineId, cwd } = source;
+  await writeFile(join(home, 'config.toml'), 'api_key = "dummy-local"\ndefault_model = "one"\n[models.one]\n[models.two]\nsupport_efforts = ["low","high"]\n');
+  await enablePool(page, source);
+  await page.addInitScript(id => localStorage.setItem('morai:client-list:v1:browser:' + id, '["kimi-pool"]'), machineId);
+  const url = origin + '/api/agents/kimi-pool/threads';
+  const create = async () => {
+    const response = await page.request.post(url, { headers: { origin }, data: { cwd, requestId: randomUUID() } });
+    assert.equal(response.status(), 201, await response.text());
+    return (await response.json()).threadId;
+  };
+  const id = await create();
+  await page.goto(origin + '/?agent=kimi-pool&thread=' + id);
+  await page.locator('#input:enabled').waitFor();
+  await page.click('#model-trigger');
+  await page.getByLabel('模型', { exact: true }).selectOption('two');
+  await page.getByLabel('推理强度', { exact: true }).selectOption('high');
+  await page.getByLabel(/同时设为 Kimi Code · 聚合/).check();
+  await page.getByRole('button', { name: '保存设置', exact: true }).click();
+  await page.locator('#sheet').waitFor({ state: 'hidden' });
+  await page.locator('#approval-trigger').click();
+  await page.locator('#permission-popover [data-mode-id="plan"]').click();
+  await page.locator('#permission-popover').waitFor({ state: 'hidden' });
+  await page.locator('#approval-trigger').click();
+  await page.getByRole('button', { name: '设为新建会话默认', exact: true }).click();
+  await page.locator('#permission-popover').waitFor({ state: 'hidden' });
+  const { clients } = await (await page.request.get(origin + '/api/client-defaults')).json();
+  assert.equal(clients.kimi.permissionMode, '');
+  assert.equal(clients.kimi.model, '');
+  assert.equal(clients['kimi-pool'].permissionMode, 'plan');
+  const next = await create();
+  await page.goto(origin + '/?agent=kimi-pool&thread=' + next);
+  await page.locator('#model-label').getByText('two', { exact: true }).waitFor();
+  assert.match(await page.locator('#effort').innerText(), /高/);
+  assert.match(await page.locator('#policy-label').innerText(), /规划/);
+  const rows = JSON.parse(await readFile(join(source.dir, 'data', 'kimi-pool', 'threads.json')));
+  assert.ok(rows.every(row => !row.nativeId && !row.accountId));
+  assert.deepEqual(errors, []);
+});
+
 test('公网界面后台直传时切换到另一台电脑或刷新，仍能认回同一任务和接收结果', {
   ...browserCase, timeout: 75000
 }, async t => {
@@ -546,9 +587,20 @@ test('手机选择工作区部分会话、Git 和大文件，再按目录增量�
   assert.ok(!existsSync(join(copied, 'exclude.bin')));
   await writeFile(join(copied, 'from-target.txt'), 'pull');
   await writeFile(join(copied, 'ignore.txt'), 'ignore');
-  await pushed.getByRole('button', { name: '同步文件' }).click();
+  await page.getByRole('button', { name: '清空已完成' }).click();
+  await cards.first().waitFor({ state: 'detached' });
+  await page.reload();
+  await page.click('#thread-trigger');
+  await page.getByRole('tab', { name: '按工作区' }).click();
+  await page.getByRole('button', { name: '示例项目 的选项' }).first().click();
+  await page.getByRole('button', { name: '同步工作区' }).click();
+  assert.equal(await page.inputValue('#sync-target'), target.origin);
+  assert.equal(await page.inputValue('#sync-local-dir'), source.cwd);
+  assert.equal(await page.inputValue('#sync-remote-dir'), copied);
+  await approve('选择电脑上的文件夹');
+  await page.getByRole('button', { name: '使用此文件夹' }).click();
   await page.locator('#sync-direction').selectOption('pull');
-  await approve('比对差异');
+  await page.getByRole('button', { name: '比对差异' }).click();
   await sync.getByRole('button', { name: '取消全选' }).click();
   await sync.getByLabel('搜索变更路径').fill('from-target');
   await sync.getByRole('checkbox', { name: 'from-target.txt' }).check();

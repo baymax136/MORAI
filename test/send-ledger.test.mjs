@@ -59,9 +59,13 @@ test('a send receipt belongs to one thread and survives reopening the service', 
     assert.equal(second.lookup('thread-two', id), undefined);
     first.finish('thread-one', id, 'confirmed');
     first.begin('thread-one', pending, 'initial');
-    time += 121_000;
+    time += 59_999;
+    assert.equal(second.lookup('thread-one', pending).status, 'sending');
+    time++;
     assert.equal(second.lookup('thread-one', pending).status, 'uncertain');
     assert.equal(second.begin('thread-one', pending, 'initial').accepted, false);
+    first.finish('thread-one', pending, 'confirmed');
+    assert.equal(second.lookup('thread-one', pending).status, 'confirmed');
     assert.equal(second.lookup('thread-one', id).status, 'confirmed');
     const reopened = openSendLedger(file, () => time);
     try { assert.deepEqual(reopened.lookup('thread-one', id), { requestId: id, status: 'confirmed' }); }

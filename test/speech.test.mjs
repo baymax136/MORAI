@@ -552,7 +552,8 @@ test('LLM speech polish resolves endpoints, reuses same-origin API key, strips w
   );
 });
 
-test('installVoice supports switching between tap-to-toggle and hold-to-talk trigger modes', async () => {
+test('installVoice supports switching between tap-to-toggle and hold-to-talk trigger modes', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const makeEmitter = () => {
     const map = new Map();
     return {
@@ -574,6 +575,7 @@ test('installVoice supports switching between tap-to-toggle and hold-to-talk tri
   const win = Object.assign(makeEmitter(), { isSecureContext: true, MediaRecorder: class { static isTypeSupported() { return true; } } });
   const doc = Object.assign(makeEmitter(), { hidden: false });
   let micOpened = 0;
+  let playbackPauses = 0;
   let mode = 'toggle';
   let layout = 'bar';
   const feedbacks = [];
@@ -649,6 +651,7 @@ test('installVoice supports switching between tap-to-toggle and hold-to-talk tri
     const input = Object.assign(makeEmitter(), { value: '', disabled: false });
     const voice = installVoice(button, input, (text, error) => feedbacks.push({ text, error }), async () => ({ text: '' }), {
       getTriggerMode: () => mode,
+      onStart: () => playbackPauses++,
       getLayoutMode: () => layout,
       holdSlot,
       comboSlot,
@@ -686,18 +689,44 @@ test('installVoice supports switching between tap-to-toggle and hold-to-talk tri
     assert.deepEqual(toolbar.children, [comboSlot, sendAnchor]);
     assert.deepEqual(comboSlot.children, [button, polishButton]);
 
-    // Hold pointerdown starts session, quick pointerup cancels with a helpful hint.
+    // Short taps and interrupted gestures leave the microphone, playback and UI alone.
     let prevented = false;
-    button.emit('pointerdown', { pointerId: 7, pointerType: 'touch', button: 0, preventDefault() { prevented = true; } });
+    const press = () => button.emit('pointerdown', { pointerId: 7, pointerType: 'touch', button: 0, preventDefault() { prevented = true; } });
+    press();
     assert.equal(prevented, true);
+    t.mock.timers.tick(219);
+    button.emit('pointerup', { pointerId: 7 });
+    button.emit('click', { detail: 1 });
+    button.emit('click', { detail: 0, pointerType: 'touch' });
+    for (const interrupt of [
+      () => win.emit('pointercancel', { pointerId: 7 }),
+      () => button.emit('lostpointercapture', { pointerId: 7 }),
+      () => win.emit('pagehide'),
+      () => voice.cancel()
+    ]) {
+      press();
+      interrupt();
+      t.mock.timers.tick(300);
+    }
+    assert.equal(micOpened, 0);
+    assert.equal(playbackPauses, 0);
+    assert.equal(button.dataset.voiceState, '');
+    assert.equal(attrs['aria-pressed'], 'false');
+    assert.equal(labelNode.textContent, '按住说话');
+    assert.deepEqual(feedbacks, []);
+
+    press();
+    button.emit('pointerup', { pointerId: 8 });
+    t.mock.timers.tick(220);
     assert.equal(micOpened, 1);
+    assert.equal(playbackPauses, 1);
     assert.equal(button.dataset.voiceState, 'opening');
     assert.equal(labelNode.textContent, '正在连接…');
 
     button.emit('pointerup', { pointerId: 7 });
     assert.equal(button.dataset.voiceState, '');
     assert.equal(labelNode.textContent, '按住说话');
-    assert.ok(feedbacks.some(item => /长按说话模式/.test(item.text)));
+    assert.match(feedbacks.at(-1).text, /麦克风尚未就绪/);
 
     // Pointer click (detail > 0) in hold mode does not accidentally start toggle recording.
     button.emit('click', { detail: 1 });

@@ -9,11 +9,13 @@
   <link rel="icon" type="image/svg+xml" href="/morai-icon.svg">
   <link rel="apple-touch-icon" href="/morai-icon-192.png">
   <title>MORAI · 用手机继续桌面 AI 会话</title>
-  <link rel="stylesheet" href="/app.css?v=voice-center-4">
-  <link rel="stylesheet" href="/configuration.css?v=group-updates-1">
-  <link rel="stylesheet" href="/quick-settings.css?v=voice-center-4">
+  <link rel="stylesheet" href="/app.css?v=full-settings-1">
+  <link rel="stylesheet" href="/voice-hold.css?v=1">
+  <link rel="stylesheet" href="/configuration.css?v=sharing-3">
+  <link rel="stylesheet" href="/primary-overview.css?v=1">
+  <link rel="stylesheet" href="/quick-settings.css?v=compact-settings-1">
   <link rel="stylesheet" href="/landing.css?v=pwa-colors-1">
-  <script src="/app.js?v=group-updates-1" type="module"></script>
+  <script src="/app.js?v=sharing-overview-2" type="module"></script>
 </head>
 <body>
   <div id="app-toast-stack" class="app-toast-stack" aria-live="polite" aria-atomic="false"></div>
@@ -35,7 +37,7 @@
       <div class="topbar-inner">
         <button id="sidebar-show" class="icon-button" type="button" aria-label="展开会话侧栏" title="展开会话侧栏" aria-controls="conversation-sidebar" data-icon="sidebar" hidden></button>
         <button id="thread-trigger" class="breadcrumbs" type="button" aria-label="切换会话 / 工作区" aria-haspopup="dialog" disabled>
-          <span id="workspace-name" class="workspace-name">MORAI</span>
+          <span id="workspace-name" class="workspace-name" data-placeholder="true">MORAI</span>
           <span class="slash" aria-hidden="true">/</span>
           <strong id="thread-name">Codex</strong>
           <span data-icon="chevron-down"></span>
@@ -67,6 +69,7 @@
               <div class="settings-menu-heading">切换客户端</div>
               <div id="settings-client-list" class="settings-client-list"></div>
               <button id="manage-clients" class="settings-menu-item" type="button" aria-haspopup="dialog"><span data-icon="settings"></span><span>管理客户端</span></button>
+              <button id="open-sharing" class="settings-menu-item" type="button"><span data-icon="computer"></span><span>主力机共享</span></button>
               <button id="desktop-connections" class="settings-menu-item" type="button" aria-haspopup="dialog" hidden><span data-icon="computer"></span><span>桌面端接入</span></button>
             </div>
             <div class="settings-menu-section">
@@ -143,6 +146,13 @@
                   <button type="button" data-voice-layout="toolbar">工具栏</button>
                 </div>
               </div>
+              <div class="settings-quick-row">
+                <span>整理文字</span>
+                <div id="quick-voice-polish-group" class="quick-segmented" role="group" aria-label="整理文字">
+                  <button type="button" data-voice-polish="button">显示按钮</button>
+                  <button type="button" data-voice-polish="auto">隐藏并自动整理</button>
+                </div>
+              </div>
               <label class="settings-quick-toggle">
                 <span>上下文圆环</span>
                 <input id="quick-show-context" type="checkbox">
@@ -213,11 +223,9 @@
               </div>
             </div>
             <div class="settings-menu-footer">
-              <div class="settings-menu-links">
-                <button id="settings-open-full" class="settings-menu-full" type="button">
-                  <span data-icon="settings"></span><span>详细设置</span><span data-icon="chevron-right"></span>
-                </button>
-              </div>
+              <button id="settings-open-full" class="settings-menu-full" type="button">
+                <span data-icon="settings"></span><span>详细设置</span><span data-icon="chevron-right"></span>
+              </button>
               <a class="settings-menu-home" href="/?view=home">
                 <span>退出到主页</span><span data-icon="chevron-right" aria-hidden="true"></span>
               </a>
@@ -455,7 +463,12 @@
           </button>
           <button id="dismiss-draft-suggestion" class="icon-button" type="button" aria-label="隐藏这条建议" title="隐藏这条建议" data-icon="close"></button>
         </div>
+        <details id="kimi-compatibility" class="kimi-compatibility" hidden>
+          <summary></summary>
+          <span role="status"></span>
+        </details>
         <form id="composer" class="composer">
+          <div class="attachment-drop-hint"><strong>松开以添加文件或文件夹</strong><span>文件夹可引用路径或打包上传</span></div>
           <div id="composer-connection" class="composer-connection" role="status" hidden>
             <span class="composer-spinner" aria-hidden="true"></span>
             <span id="composer-connection-text" class="composer-connection-text">正在连接桌面会话…</span>
@@ -484,7 +497,8 @@
             <button id="add-trigger" class="icon-button add" type="button" aria-label="添加" title="添加" aria-haspopup="dialog" data-icon="plus" disabled></button>
             <input id="camera-photo" type="file" accept="image/*" capture="environment" hidden>
             <input id="photo-files" type="file" accept="image/*,.heic,.heif" multiple hidden>
-            <input id="document-files" type="file" accept=".pdf,.doc,.docx,.odt,.rtf,.pages,.txt,.md,.log,.csv,.tsv,.xls,.xlsx,.ods,.ppt,.pptx,.odp,.json,.yaml,.yml,.xml,.toml" multiple hidden>
+            <input id="document-files" type="file" multiple hidden>
+            <input id="folder-files" type="file" webkitdirectory multiple hidden>
             <button id="session-options-trigger" class="icon-button session-options" type="button" aria-label="模型与审批权限" title="模型与审批权限" aria-haspopup="dialog" data-icon="settings" hidden></button>
             <button id="approval-trigger" class="tool-button policy" type="button" aria-haspopup="dialog" aria-expanded="false"><span id="policy-icon" data-icon="shield"></span><span id="policy-label">审批与权限</span></button>
             <div class="toolbar-spacer"></div>
@@ -514,13 +528,14 @@
           <button id="chatgpt-export-chip" class="chip" type="button" aria-haspopup="dialog" hidden><span data-icon="file"></span><span>导出 / 分享</span></button>
         </div>
         <form id="chatgpt-composer" class="composer">
+          <div class="attachment-drop-hint"><strong>松开以添加文件或文件夹</strong><span>文件夹可引用路径或打包上传</span></div>
           <label class="sr-only" for="chatgpt-input">ChatGPT 消息输入框</label>
           <div id="chatgpt-attachments" class="attachments" hidden></div>
           <div id="chatgpt-input-speech-warning" class="speech-port-warning" role="status" hidden>语音中有端口号超出 0–65535 范围，请核对数字。</div>
-          <textarea id="chatgpt-input" rows="2" maxlength="6000" placeholder="给 ChatGPT 发消息（支持粘贴或拖拽图片/文件）…"></textarea>
+          <textarea id="chatgpt-input" rows="2" maxlength="6000" placeholder="给 ChatGPT 发消息（可拖入文件或文件夹）…"></textarea>
           <div class="composer-tools">
             <button id="chatgpt-attach" class="icon-button add" type="button" aria-label="添加图片或文件" title="添加图片或文件" data-icon="plus"></button>
-            <input id="chatgpt-files" type="file" accept="image/*,.pdf,.doc,.docx,.odt,.rtf,.pages,.txt,.md,.log,.csv,.tsv,.xls,.xlsx,.ods,.ppt,.pptx,.odp,.json,.yaml,.yml,.xml,.toml" multiple hidden>
+            <input id="chatgpt-files" type="file" multiple hidden>
             <button id="chatgpt-import" class="tool-button chatgpt-import" type="button" hidden><span data-icon="file"></span><span id="chatgpt-import-label">带入当前会话</span></button>
             <div class="toolbar-spacer"></div>
             <button id="chatgpt-model" class="tool-button model" type="button" aria-label="切换 ChatGPT 模型" aria-haspopup="dialog" hidden>
@@ -568,6 +583,7 @@
           <a href="#config-notifications" data-admin hidden><span data-icon="sparkles"></span>任务与通知</a>
           <span class="config-nav-heading">连接与管理</span>
           <a id="config-nav-login" href="#config-login"><span data-icon="shield"></span>管理解锁</a>
+          <a href="#config-primary"><span data-icon="computer"></span>主力机共享</a>
           <a href="#config-updates" data-admin hidden><span data-icon="refresh"></span>多设备更新</a>
           <a href="#config-pairing" data-admin hidden><span data-icon="scan"></span>配对与二维码</a>
           <a href="#config-network" data-admin hidden><span data-icon="computer"></span>网络入口</a>
@@ -895,6 +911,48 @@
           </form>
           <p id="config-notifications-status" role="status"></p>
         </section>
+        <section id="config-primary" class="config-panel" data-admin hidden>
+          <div class="config-title">
+            <h2>主力机共享</h2>
+            <button id="primary-refresh" class="action-button" type="button"><span data-icon="refresh"></span>刷新状态</button>
+          </div>
+          <p class="config-hint">主力机在线处理请求，服务密钥留在主力机。客户端、账号、MCP、权限和项目仍由各台电脑管理。</p>
+          <div id="primary-computers" hidden>
+            <label for="primary-managed">管理的电脑</label>
+            <select id="primary-managed" aria-describedby="primary-managed-hint"></select>
+            <p id="primary-managed-hint" class="config-hint">仅切换下方的共享设置，当前会话保持连接。</p>
+          </div>
+          <div id="primary-overview" class="sharing-overview"></div>
+          <div class="config-actions">
+            <button id="primary-enable" class="action-button primary" type="button">设为主力机</button>
+            <button id="primary-leave" class="action-button" type="button" hidden>结束共享</button>
+          </div>
+          <p id="primary-status" role="status"></p>
+          <div id="primary-setup" hidden>
+            <h3 id="primary-heading">跟随其他主力机</h3>
+            <p id="primary-hint" class="config-hint"></p>
+            <div id="primary-targets" hidden>
+              <label for="primary-target">要跟随的主力机</label>
+              <select id="primary-target"></select>
+            </div>
+            <div class="setting-toggles" id="primary-scopes">
+              <label><input type="checkbox" value="speech" checked>语音识别、复核与 AI 纠错</label>
+              <label><input type="checkbox" value="tts" checked>朗读服务与音色</label>
+              <label><input type="checkbox" value="translation" checked>翻译与跨语言搜索</label>
+              <label><input type="checkbox" value="preferences" checked>界面偏好与兼容的新会话模型</label>
+              <label><input type="checkbox" value="notifications">任务通知（将标题和事件交给主力机投递）</label>
+            </div>
+            <div id="primary-manual">
+              <label for="primary-code">主力机邀请</label>
+              <input id="primary-code" type="password" maxlength="1024" autocomplete="off" spellcheck="false" placeholder="粘贴一次性邀请">
+            </div>
+            <div class="config-actions">
+              <button id="primary-invite" class="action-button primary" type="button" hidden>复制一次性邀请</button>
+              <button id="primary-join" class="action-button primary" type="button">核对并跟随</button>
+            </div>
+            <p id="primary-feedback" role="status"></p>
+          </div>
+        </section>
         <section id="config-updates" class="config-panel" data-admin hidden>
           <div class="config-title">
             <h2>多设备更新</h2>
@@ -983,8 +1041,9 @@
             <h2>新会话默认选项</h2>
             <button id="config-client-defaults-refresh" class="action-button" type="button">刷新各端模型列表</button>
           </div>
-          <p>分别为 <strong>Codex</strong>、<strong>Antigravity</strong> 与 <strong>Kimi Code</strong> 配置新建会话时默认采用的<strong>审批权限模式</strong>、<strong>默认模型</strong>与<strong>推理强度</strong>（对该客户端的主副账号均生效）。</p>
+          <p>每种客户端的普通账号和聚合入口可分别设置。聚合新会话优先使用聚合设置，未指定的项目沿用普通账号默认值。切换账号时保留当前会话设置。</p>
           <form id="config-client-defaults-form" class="client-defaults-form">
+            <label>设置对象<select id="config-client-defaults-target"></select></label>
             <div id="config-client-defaults-list" class="client-defaults-grid"></div>
             <div class="config-actions">
               <button id="config-client-defaults-save" class="action-button primary" type="submit">保存默认选项</button>
