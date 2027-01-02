@@ -1,0 +1,643 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MORAI</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="../public/identity.css">
+  <link rel="stylesheet" href="../public/primary-overview.css">
+  <link rel="stylesheet" href="../public/configuration-software.css">
+  <script src="renderer.js" type="module"></script>
+</head>
+<body>
+  <div class="window-frame">
+    <div class="app-shell">
+      <header id="titlebar" class="titlebar">
+        <div class="titlebar-brand">
+          <img class="brand-icon" src="../build/icon.png" alt="MORAI">
+          <span class="brand-name">MORAI</span>
+          <span class="brand-sep" aria-hidden="true"></span>
+          <span id="platform" class="brand-platform"></span>
+        </div>
+        <div class="titlebar-right">
+          <button id="voice-open" class="icon-pill-btn" type="button" title="语音中心">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.7" aria-hidden="true">
+              <rect x="7" y="2" width="6" height="10" rx="3"/>
+              <path d="M4 9a6 6 0 0 0 12 0M10 15v3M7.5 18h5"/>
+            </svg>
+            <span id="voice-label">语音中心</span>
+          </button>
+          <span id="server-status" class="status" data-state="stopped">未启动</span>
+          <button id="settings-open" class="icon-pill-btn" type="button" title="打开设置">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M6.7 1.7a1.4 1.4 0 0 1 2.6 0l.25.67c.16.43.62.66 1.06.54l.69-.19a1.4 1.4 0 0 1 1.7 1.7l-.19.69c-.12.44.11.9.54 1.06l.67.25a1.4 1.4 0 0 1 0 2.6l-.67.25a.88.88 0 0 0-.54 1.06l.19.69a1.4 1.4 0 0 1-1.7 1.7l-.69-.19a.88.88 0 0 0-1.06.54l-.25.67a1.4 1.4 0 0 1-2.6 0l-.25-.67a.88.88 0 0 0-1.06-.54l-.69.19a1.4 1.4 0 0 1-1.7-1.7l.19-.69a.88.88 0 0 0-.54-1.06l-.67-.25a1.4 1.4 0 0 1 0-2.6l.67-.25a.88.88 0 0 0 .54-1.06l-.19-.69a1.4 1.4 0 0 1 1.7-1.7l.69.19c.44.12.9-.11 1.06-.54l.25-.67Z" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/>
+              <circle cx="8" cy="8" r="2.1" fill="none" stroke="currentColor" stroke-width="1.35"/>
+            </svg>
+            <span>设置</span>
+          </button>
+          <span class="titlebar-divider" aria-hidden="true"></span>
+          <div class="window-controls">
+            <button id="win-minimize" class="win-btn" type="button" aria-label="最小化" title="最小化">
+              <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.2 6h7.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+            </button>
+            <button id="win-maximize" class="win-btn" type="button" aria-label="最大化" title="最大化">
+              <svg class="icon-max" viewBox="0 0 12 12" aria-hidden="true"><rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+              <svg class="icon-restore" viewBox="0 0 12 12" aria-hidden="true">
+                <rect x="2" y="3.8" width="6.2" height="6.2" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.25"/>
+                <path d="M4.1 3.8V3.2A1.4 1.4 0 0 1 5.5 1.8h3.3a1.4 1.4 0 0 1 1.4 1.4v3.3a1.4 1.4 0 0 1-1.4 1.4h-.6" fill="none" stroke="currentColor" stroke-width="1.25"/>
+              </svg>
+            </button>
+            <button id="win-close" class="win-btn win-btn-close" type="button" aria-label="关闭" title="关闭">
+              <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.6 2.6l6.8 6.8M9.4 2.6l-6.8 6.8" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main class="app-content">
+        <div class="dashboard">
+          <section class="card control-card">
+            <div class="control-top">
+              <div class="control-title">
+                <div class="card-kicker">SERVICE ENGINE</div>
+                <h2>运行模式</h2>
+                <p id="mode-description" class="muted"></p>
+              </div>
+              <div class="control-actions">
+                <select id="mode" aria-label="运行模式"></select>
+                <button id="start" class="primary" type="button">启动服务</button>
+                <button id="stop" class="secondary" type="button">停止</button>
+                <button id="manage" class="secondary" type="button" disabled>网络与配对设置</button>
+              </div>
+            </div>
+            <details class="mode-guide">
+              <summary>各模式有什么区别？</summary>
+              <div id="mode-guide-content" class="mode-guide-content"></div>
+            </details>
+            <details id="mac-access" class="mode-guide" hidden>
+              <summary id="mac-access-summary" aria-live="polite">macOS 权限 · 文件夹与本地网络</summary>
+              <p class="muted">文件夹按需访问。按住 ⌘ 可一次选择桌面、文稿、下载或其他工作区。</p>
+              <div class="mac-access-actions">
+                <button class="secondary btn-sm" id="mac-access-folders" type="button">选择文件夹…</button>
+                <button class="secondary btn-sm" id="mac-access-files" type="button">文件和文件夹设置</button>
+                <span id="mac-access-selection" aria-live="polite"></span>
+              </div>
+              <div class="mac-access-actions">
+                <button class="secondary btn-sm" id="mac-access-disk" type="button">完全磁盘访问权限设置</button>
+                <span class="muted">可选。此权限还包括邮件、信息等私人数据，仅在确有需要时为 MORAI 开启。</span>
+              </div>
+              <div class="mac-access-actions">
+                <button class="secondary btn-sm" id="mac-access-network" type="button">本地网络设置</button>
+                <button class="secondary btn-sm" id="mac-access-check" type="button">重新检查网络</button>
+                <span class="muted">用于连接已配对的设备。</span>
+              </div>
+            </details>
+            <p id="error" class="error" hidden></p>
+          </section>
+
+          <div class="bento-grid">
+            <section class="card clients-card">
+              <div class="card-header">
+                <div>
+                  <h2>客户端接入</h2>
+                  <p id="engine-count" class="muted">尚未允许任何引擎</p>
+                </div>
+                <div class="group-actions">
+                  <button id="diagnostics-open" type="button" class="secondary btn-sm">功能自检</button>
+                  <button id="software-open" type="button" class="secondary btn-sm">客户端管理</button>
+                  <button id="engine-picker" type="button" class="secondary btn-sm" aria-haspopup="dialog">选择引擎</button>
+                </div>
+              </div>
+
+              <div class="client-list" id="engine-list">
+                <div id="engine-empty" class="engine-empty">
+                  <strong>从一款常用的 AI 应用开始</strong>
+                  <p>点击「选择引擎」自动检测本机应用。手机和网页只能添加你已允许的引擎。</p>
+                </div>
+                <article class="client-row" id="codex-panel" hidden>
+                  <div class="client-main">
+                    <div class="client-icon client-icon-codex" aria-hidden="true">
+                      <svg viewBox="0 0 18 18"><path d="M5.5 6.2 2.8 9l2.7 2.8M12.5 6.2 15.2 9l-2.7 2.8M10.2 4.4 7.8 13.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    </div>
+                    <div class="client-copy">
+                      <div class="client-head">
+                        <h3>Codex 桌面连接</h3>
+                        <span id="cdp-badge" class="badge">检测中</span>
+                      </div>
+                      <p id="cdp-status" class="client-status">正在检测…</p>
+                      <p class="client-hint">若桌面未开启 CDP，将在确认没有运行任务后重启 Codex，再启动 MORAI 的 CDP 模式。</p>
+                    </div>
+                  </div>
+                  <div class="client-actions">
+                    <button id="restart-cdp" class="secondary btn-sm" type="button">重启到 CDP 代理模式</button>
+                  </div>
+                  <div id="codex-dialog-panel" hidden>
+                    <div class="group-actions">
+                      <button id="codex-dialog-check" class="secondary btn-sm" type="button">处理桌面弹窗</button>
+                      <label><input id="codex-dialog-auto" type="checkbox"> 自动关闭常见提示</label>
+                    </div>
+                    <p class="client-hint">仅关闭识别到的欢迎、新功能、快捷键等单按钮提示。登录、授权和付费等仍需手动处理。</p>
+                    <div id="codex-dialog-result" role="status"></div>
+                  </div>
+                </article>
+
+                <article class="client-row" id="antigravity-panel" hidden>
+                  <div class="client-main">
+                    <div class="client-icon client-icon-agy" aria-hidden="true">
+                      <svg viewBox="0 0 18 18"><path d="M9 2.6 14.4 14.6h-2.5l-1.1-2.6H7.2l-1.1 2.6H3.6L9 2.6Zm0 3.9-1.1 3.3h2.2L9 6.5Z" fill="currentColor"/></svg>
+                    </div>
+                    <div class="client-copy">
+                      <div class="client-head">
+                        <h3>Antigravity 桌面连接</h3>
+                        <span id="agy-cdp-badge" class="badge">检测中</span>
+                      </div>
+                      <p id="agy-cdp-status" class="client-status">正在检测…</p>
+                      <p class="client-hint">未开启 CDP 时仍可在手机查看本地历史与进度；开启 CDP 后支持实时发送、审批与远程画面。</p>
+                    </div>
+                  </div>
+                  <div class="client-actions">
+                    <button id="restart-agy-cdp" class="secondary btn-sm" type="button">重启 Antigravity 到 CDP 模式</button>
+                  </div>
+                </article>
+
+                <article class="client-row" id="kimi-panel" hidden>
+                  <div class="client-main">
+                    <div class="client-icon client-icon-kimi" aria-hidden="true">
+                      <svg viewBox="0 0 18 18"><path d="M5 3.6v10.8M5 9.2l5.6-5.6M8.1 6.7l4.9 7.7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    </div>
+                    <div class="client-copy">
+                      <div class="client-head">
+                        <h3>Kimi Code（Desktop / CLI）</h3>
+                        <span id="kimi-badge" class="badge">检测中</span>
+                      </div>
+                      <p id="kimi-status" class="client-status">正在检测…</p>
+                      <p class="client-hint">与 CLI 共用本地会话数据，通过官方 ACP 协议实现手机实时对话、审批与模型切换，无需重启桌面。</p>
+                    </div>
+                  </div>
+                </article>
+              </div>
+            </section>
+
+            <section class="card pairing-card">
+              <div class="card-header pairing-header">
+                <div>
+                  <h2>手机配对</h2>
+                  <p class="muted">使用手机相机或 MORAI 扫码接入</p>
+                </div>
+              </div>
+
+              <div class="pairing-recommendation">
+                <div class="pairing-recommendation-header">
+                  <h3>公网端到端配对</h3>
+                  <span>跨网络推荐</span>
+                </div>
+                <p>手机和电脑不在同一网络时，注册获取中继密钥，启用公网中继后扫码。连接全程端到端加密。</p>
+                <div class="pairing-recommendation-actions">
+                  <button id="pairing-relay-settings" class="primary btn-sm" type="button" disabled>配置公网配对</button>
+                  <a href="https://morai.huivos.com/" target="_blank" rel="noopener noreferrer">打开线上站 ↗</a>
+                  <a href="https://morai.huivos.com/portal" target="_blank" rel="noopener noreferrer">注册账号 ↗</a>
+                  <a href="https://morai.huivos.com/community.html" target="_blank" rel="noopener noreferrer">交流与反馈 ↗</a>
+                </div>
+              </div>
+
+              <div class="qr-stage">
+                <div class="qr-wrap">
+                  <img id="qr" alt="手机配对二维码" hidden>
+                  <div id="qr-placeholder" class="qr-placeholder">启动服务后显示配对二维码</div>
+                </div>
+              </div>
+
+              <div class="pairing-meta">
+                <select id="main-qr-origin" class="select-full" aria-label="二维码入口" hidden></select>
+                <p id="pairing-mode-note" class="pairing-note" hidden>公网模式：手机登录同一中继账号即可免配对码直连，或直接扫码接入。</p>
+                <label id="pairing-code-label" class="field-caption" for="pairing-code">长效配对码</label>
+                <div id="pairing-code-box" class="pairing-code-box">
+                  <code id="pairing-code">—</code>
+                  <button id="copy-pairing-code" class="secondary copy-code-btn" type="button" disabled>复制</button>
+                </div>
+                <button id="open-pairing" class="secondary pairing-open-btn" type="button" disabled>打开配对链接 ↗</button>
+              </div>
+            </section>
+          </div>
+
+          <section class="card logs-card">
+            <div class="logs-header">
+              <div class="logs-title-group">
+                <span class="terminal-dot" aria-hidden="true"></span>
+                <h2>运行日志</h2>
+              </div>
+              <div class="logs-meta">
+                <button id="copy-logs" class="ghost-btn" type="button">复制日志</button>
+                <span id="version" class="version-pill"></span>
+                <button id="group-open" class="ghost-btn" type="button">多电脑更新</button>
+                <button id="check-updates" class="ghost-btn" type="button">检查更新</button>
+              </div>
+            </div>
+            <pre id="logs"></pre>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <dialog id="engine-dialog" class="settings-dialog engine-dialog" aria-labelledby="engine-title">
+    <div class="card-header">
+      <h2 id="engine-title">选择引擎</h2>
+      <button id="engine-scan" type="button" class="secondary btn-sm">重新检测</button>
+    </div>
+    <p class="muted">勾选允许接入的应用。取消勾选会断开该引擎，不会删除会话或账号。</p>
+    <div id="engine-choices" class="engine-choices"></div>
+    <p id="engine-note" class="muted" role="status"></p>
+    <div class="engine-footer">
+      <span id="engine-total"></span>
+      <button id="engine-cancel" type="button" class="secondary">取消</button>
+      <button id="engine-save" type="button" class="primary">保存</button>
+    </div>
+  </dialog>
+  <dialog id="setup-dialog" class="settings-dialog" aria-labelledby="setup-title">
+    <div class="setup-heading">
+      <strong>初次使用 MORAI</strong>
+      <button type="button" class="ghost-btn" id="setup-skip">跳过引导</button>
+    </div>
+    <ol class="setup-steps">
+      <li>1　选择引擎</li><li>2　运行服务</li><li>3　开始使用</li>
+    </ol>
+    <h2 id="setup-title" tabindex="-1"></h2>
+    <div data-setup-step="0">
+      <p>用手机或浏览器接着电脑上的 AI 会话聊。先在电脑上安装并登录常用的 AI 应用，然后只勾选想接入的引擎。</p>
+      <div class="setup-block">
+        <strong id="setup-engines"></strong>
+          <p>第一次可以只选一个。还没安装应用时，可先进入客户端管理。安装后再选择允许接入的引擎。</p>
+          <div class="setup-actions">
+            <button id="setup-pick" class="secondary" type="button">选择引擎</button>
+            <button id="setup-software" class="secondary" type="button">客户端管理</button>
+          </div>
+      </div>
+    </div>
+    <div data-setup-step="1" hidden>
+      <p>电脑保持开机、服务运行时，手机才能连接。关掉窗口后也想继续用，推荐最小化到托盘。</p>
+      <div class="setup-block">
+        <strong id="setup-service"></strong>
+        <p>守护模式包含 CDP 会话同步，主进程和后台意外退出或持续无响应时会自动恢复。</p>
+        <div class="setup-actions">
+          <button id="setup-start" class="primary" type="button">启动服务</button>
+          <button id="setup-tray" class="secondary" type="button">关闭时最小化到托盘</button>
+        </div>
+        <details id="setup-mode" class="mode-guide">
+          <summary>想手动管理服务？</summary>
+          <p>普通 CDP 模式下，服务异常退出后需要自己重新启动。切换模式会重启服务，手机连接将短暂中断。</p>
+          <button id="setup-cdp" type="button" class="secondary">切换到 CDP 模式并重启</button>
+        </details>
+      </div>
+    </div>
+    <div data-setup-step="2" hidden>
+      <div class="setup-pair">
+        <img id="setup-qr" alt="配对二维码" hidden>
+        <div>
+          <strong id="setup-address"></strong>
+          <p id="setup-connect"></p>
+          <button id="setup-web" type="button" class="secondary">在本机打开配对链接 ↗</button>
+        </div>
+      </div>
+      <p>连接后点「选择客户端」，勾选刚才的应用并保存。点顶部会话名称，打开已有会话，试着发一句「总结一下上次的进度」。</p>
+    </div>
+    <p id="setup-error" role="status"></p>
+    <div class="setup-footer">
+      <button id="setup-prev" class="secondary" type="button">上一步</button>
+      <button id="setup-next" class="primary" type="button">下一步</button>
+    </div>
+  </dialog>
+  <dialog id="settings-dialog" class="settings-dialog">
+    <div class="settings-shell">
+      <div class="settings-header">
+        <div class="settings-title-group">
+          <h2>设置</h2>
+          <div class="settings-tabs" role="tablist" aria-label="设置分类">
+            <button class="settings-tab is-active" type="button" role="tab" aria-selected="true" data-settings-tab="general">常规</button>
+            <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="software">客户端管理</button>
+            <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="diagnostics">功能自检</button>
+            <button class="settings-tab" id="voice-tab" type="button" role="tab" aria-selected="false" data-settings-tab="voice">语音中心</button>
+            <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="primary">主力机共享</button>
+            <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="relay">中继服务</button>
+            <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="network">网络入口</button>
+            <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="pairing">设备配对</button>
+            <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="updates">多电脑更新</button>
+          </div>
+        </div>
+        <button id="settings-close" class="win-btn" type="button" aria-label="关闭设置" title="关闭设置">
+          <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.6 2.6l6.8 6.8M9.4 2.6l-6.8 6.8" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+
+      <div class="settings-body">
+        <section class="settings-pane is-active" data-settings-pane="general">
+          <div class="setup-launch">
+            <div><h3>快速开始</h3><p class="muted">从选择引擎到打开第一个会话，分三步完成。</p></div>
+            <button id="setup-open" type="button" class="primary">打开引导</button>
+          </div>
+          <h3>电脑头像</h3>
+          <div id="machine-avatar-editor"></div>
+          <h3>关闭窗口行为</h3>
+          <p class="muted pane-intro">自定义点击右上角关闭按钮时的默认操作。</p>
+          <div class="close-options">
+            <label><input type="radio" name="close-action" value="ask"><span><strong>每次询问</strong><small>关闭时选择最小化到托盘或退出，可临时决定是否记住。</small></span></label>
+            <label><input type="radio" name="close-action" value="tray"><span><strong>最小化到托盘</strong><small>窗口隐藏到系统托盘，MORAI 服务继续在后台运行。</small></span></label>
+            <label><input type="radio" name="close-action" value="quit"><span><strong>直接退出</strong><small>关闭窗口并停止 MORAI 服务，下次需要重新启动。</small></span></label>
+          </div>
+          <p id="settings-status" class="settings-status"></p>
+        </section>
+
+        <section class="settings-pane" data-settings-pane="software" hidden>
+          <div class="card-header">
+            <h3>安装与版本管理</h3>
+            <button id="software-diagnostics" type="button" class="secondary btn-sm">打开功能自检</button>
+          </div>
+          <div id="desktop-software" class="software-center"></div>
+        </section>
+        <section class="settings-pane" data-settings-pane="diagnostics" hidden>
+          <div id="client-diagnostics"></div>
+        </section>
+        <section class="settings-pane" data-settings-pane="primary" id="sharing-pane" hidden>
+          <div class="group-heading">
+            <h3>主力机共享</h3>
+            <div class="group-actions">
+              <button id="sharing-refresh" class="secondary" type="button">刷新状态</button>
+              <button id="sharing-manage" class="primary" type="button">管理共享 ↗</button>
+            </div>
+          </div>
+          <p id="sharing-result" class="group-note" role="status"></p>
+          <div id="sharing-overview" class="sharing-overview"></div>
+          <p class="muted pane-intro">在「管理共享」中邀请电脑、同步偏好和桌宠，或选择直接调用主力机的 MCP。同步 MCP 配置会复制命令和密钥，请仅授权可信电脑。</p>
+        </section>
+
+        <section class="settings-pane" data-settings-pane="updates" id="group-pane" hidden>
+          <div class="group-heading">
+            <h3 id="group-heading">多电脑更新</h3>
+            <button id="group-leave" class="ghost-btn" type="button" hidden>退出更新组</button>
+          </div>
+          <p class="muted pane-intro">同一账号的电脑通过加密中继同步。离线时保留最新批次，下次与发起端同时在线时补上。</p>
+          <div id="group-setup" class="group-setup">
+            <div class="group-card">
+              <strong>在这台电脑发起</strong>
+              <p>先在各台电脑的「中继服务」中启用同一账号的个人密钥。在常用的开发电脑创建更新组。</p>
+              <button id="group-create" type="button" class="primary">创建更新组</button>
+            </div>
+            <div class="group-card">
+              <strong>加入已有更新组</strong>
+              <p>粘贴发起端的邀请，核对发布者指纹。只需加入一次。</p>
+              <div class="group-actions">
+                <input id="group-code" type="password" maxlength="800" autocomplete="off" spellcheck="false" placeholder="粘贴更新组邀请" aria-label="更新组邀请">
+                <button id="group-join" type="button" class="secondary">加入</button>
+              </div>
+            </div>
+          </div>
+          <div id="group-publisher" class="group-card" hidden>
+            <div class="group-actions">
+              <label for="group-channel">更新内容</label>
+              <select id="group-channel">
+                <option value="source">本机源码 · 优先热更新</option>
+                <option value="local">本地修复包</option>
+                <option value="official">官网正式版</option>
+              </select>
+              <button id="group-update" type="button" class="primary">全部更新</button>
+              <button id="group-copy" type="button" class="secondary">复制邀请</button>
+            </div>
+            <div class="group-actions" id="group-source">
+              <span id="group-source-path">首次更新时选择 MORAI 源码仓库</span>
+              <button id="group-directory" type="button" class="ghost-btn">选择目录</button>
+            </div>
+            <p id="group-channel-help"></p>
+            <p>选好更新内容后，可在下方设备旁点「仅更新此设备」。离线设备上线后接收。</p>
+            <div class="group-actions">
+              <button id="group-mobile" type="button" class="ghost-btn">允许手机更新</button>
+              <p id="group-mobile-state"></p>
+            </div>
+          </div>
+          <div id="group-overview" hidden>
+            <div class="group-heading">
+              <strong id="group-batch"></strong>
+              <button id="group-force" type="button" class="ghost-btn" hidden>强制更新</button>
+              <button id="group-retry" type="button" class="ghost-btn">立即同步</button>
+            </div>
+            <div id="group-machines"></div>
+            <details class="group-trust">
+              <summary>发布者指纹</summary>
+              <code id="group-fingerprint"></code>
+            </details>
+          </div>
+          <p class="group-note" id="group-connection" role="status"></p>
+          <p class="group-note" id="group-result" role="status"></p>
+          <p class="muted group-foot">优先热更新本机服务提供的页面。后台或桌面变更默认在空闲时重启 MORAI。强制更新可能中断任务，请先保存内容。官网页面单独发布。</p>
+        </section>
+
+        <section class="settings-pane" data-settings-pane="voice" hidden>
+          <section class="host-profile">
+            <div class="voice-heading">
+              <h3>手机与网页识别</h3>
+              <span class="muted" id="host-profile-current"></span>
+            </div>
+            <div id="host-profile-tiers" role="group" aria-label="电脑识别档位"></div>
+            <p class="muted" id="host-profile-hint" role="status"></p>
+            <div class="host-profile-actions">
+              <button class="primary" type="button" id="host-profile-save" disabled>应用档位</button>
+              <button class="secondary" type="button" id="host-profile-open">自定义与模型下载 ↗</button>
+              <button class="secondary" type="button" id="host-tts-open">语音朗读 ↗</button>
+              <span class="muted" id="host-tts-shared" hidden>语音朗读 · 已经随主机更新</span>
+              <button class="secondary" type="button" id="host-profile-refresh">刷新</button>
+            </div>
+          </section>
+          <div id="voice-global" hidden>
+          <div class="voice-heading">
+            <div>
+              <h3>Windows 全局听写 · Voice 3.0</h3>
+              <p class="muted" id="voice-models">Qwen3-ASR 1.7B · Qwen3.5 9B</p>
+            </div>
+            <span id="voice-health" role="status"></span>
+          </div>
+          <div class="voice-options">
+            <label><input type="checkbox" id="voice-enabled">
+              <span><strong>启用全局听写</strong><small>在可编辑输入框中使用。浮窗显示初稿，Esc 取消，成稿只写入一次。</small></span>
+            </label>
+            <label><input type="checkbox" id="voice-paired">
+              <span><strong>允许安卓和网页调用 Voice 3.0</strong><small>开启后，可在电脑识别方案中选择 Voice 3.0。手机客户端请选择配对电脑。</small></span>
+            </label>
+            <label class="voice-terms"><input type="checkbox" id="voice-online-terms">
+              <span><strong>疑难词联网核对</strong>
+                <small>说完后，用疑难词的拼音、类别、品牌或型号查询百度和必应搜索建议。两家服务可能保留查询记录。录音和整段原文不会发给搜索服务。</small>
+                <small>这是总开关。手机和网页还需在「自定义与模型下载 → 电脑本地识别」选择 Voice 3.0，勾选「联网查词」并保存。逐字模式不查词。</small>
+                <small id="voice-term-result" role="status" hidden></small>
+              </span>
+            </label>
+          </div>
+          <div class="voice-fields">
+            <div class="voice-binding">
+              <label for="voice-shortcut">听写快捷键</label>
+              <div class="voice-key-controls">
+                <select id="voice-shortcut" aria-describedby="voice-key-hint">
+                  <optgroup label="鼠标侧键">
+                    <option value="Mouse4">侧键 1 · 后退</option>
+                    <option value="Mouse5">侧键 2 · 前进</option>
+                  </optgroup>
+                  <optgroup label="键盘">
+                    <option value="Ctrl+Win">Ctrl + Win</option>
+                    <option value="Ctrl+Alt+Space" selected>Ctrl + Alt + 空格</option>
+                    <option value="Ctrl+Shift+F8">Ctrl + Shift + F8</option>
+                    <option value="Alt+F8">Alt + F8</option>
+                    <option value="Ctrl+Alt+M">Ctrl + Alt + M</option>
+                    <option value="Ctrl+Alt+V">Ctrl + Alt + V</option>
+                    <option value="F8">F8</option>
+                  </optgroup>
+                </select>
+                <button id="voice-bind" class="secondary" type="button" aria-pressed="false"
+                  aria-describedby="voice-key-hint">自定义</button>
+              </div>
+            </div>
+            <label>触发方式
+              <select id="voice-trigger">
+                <option value="hold">按住说话，松开整理</option>
+                <option value="toggle" selected>按一下开始，再按结束</option>
+              </select>
+            </label>
+            <p id="voice-key-hint" class="muted" role="status"></p>
+            <label>电脑麦克风<select id="voice-mic"></select></label>
+            <label id="voice-silence-field">停顿多久后精修初稿
+              <select id="voice-silence">
+                <option value="1200">1.2 秒 · 短句</option>
+                <option value="2300">2.3 秒 · 日常听写</option>
+                <option value="3500">3.5 秒 · 长段口述</option>
+                <option value="0">仅结束时整理</option>
+              </select>
+            </label>
+            <label>成稿方式
+              <select id="voice-mode">
+                <option value="auto">智能整理 · 短句直出</option>
+                <option value="edit">整段整理 · 适合文稿</option>
+                <option value="exact">原文转写 · 保留口语</option>
+              </select>
+            </label>
+          </div>
+          <label class="voice-resident"><input id="voice-resident" type="checkbox">保持模型常驻显存<span>关闭后空闲 10 分钟自动释放</span></label>
+          <div class="voice-bottom">
+            <p id="voice-result" role="status">只写入文字，不自动发送。切换输入框后需再次按快捷键确认。</p>
+            <button class="primary" type="button" id="voice-apply">保存全局听写</button>
+          </div>
+          </div>
+        </section>
+
+        <section class="settings-pane" data-settings-pane="relay" hidden>
+          <div class="section-heading">
+            <div>
+              <h3>公网安全中继（E2EE · 主备高可用）</h3>
+              <p class="muted">无需公网 IP 与端口映射。主机主动出站连接主备中继，业务流量全程端到端加密，并自动协商 WebRTC P2P 直连。</p>
+            </div>
+            <button id="relay-reload" class="secondary btn-sm" type="button">刷新状态</button>
+          </div>
+          <div class="relay-toggles">
+            <label><input id="relay-enabled" type="checkbox"><span>启用公网安全中继</span></label>
+            <label><input id="relay-p2p" type="checkbox"><span>优先 WebRTC P2P / TURN 直连（失败自动回落 WSS 加密中继）</span></label>
+          </div>
+          <div class="form-field">
+            <label for="relay-token">个人专属中继密钥（注册账号后自动生成，以 mrk_ 开头；留空保持原值）</label>
+            <input id="relay-token" type="password" placeholder="粘贴您的专属密钥 mrk_...">
+          </div>
+          <div class="actions actions-compact">
+            <button id="relay-open-portal" class="secondary" type="button">前往用户中心注册 / 获取密钥 / 续费 ↗</button>
+          </div>
+          <p id="relay-subscription" class="muted sub-note"></p>
+          <div class="relay-policy">
+            <p class="muted">公网安全护栏（远程设备通过公网接入时的权限边界）：</p>
+            <div class="relay-toggles">
+              <label><input id="relay-allow-terminal" type="checkbox"><span>允许公网打开 Web 终端</span></label>
+              <label><input id="relay-allow-remote" type="checkbox"><span>允许公网远程画面控屏</span></label>
+              <label><input id="relay-allow-config" type="checkbox"><span>允许公网访问配置中心</span></label>
+              <label><input id="relay-allow-fullauto" type="checkbox"><span>允许公网切换「完全自动」权限</span></label>
+            </div>
+          </div>
+          <div class="actions">
+            <button id="relay-save" class="primary" type="button">保存公网中继设置</button>
+            <button id="relay-rotate-key" class="secondary" type="button">轮换主机身份密钥</button>
+          </div>
+          <p id="relay-status" class="settings-status"></p>
+          <p id="relay-fingerprint" class="muted"></p>
+          <div id="relay-nodes" class="relay-list"></div>
+          <div id="relay-qr-cards" class="qr-grid"></div>
+          <div class="relay-devices-block">
+            <h4>已配对公网设备（支持单设备独立吊销）</h4>
+            <div id="relay-devices" class="relay-list"></div>
+          </div>
+        </section>
+
+        <section class="settings-pane" data-settings-pane="network" hidden>
+          <div class="section-heading">
+            <div>
+              <h3>本机服务</h3>
+              <p class="muted">只影响这台电脑，保存后需重启服务。局域网端口改变后，请用新地址或重新扫码。</p>
+            </div>
+            <button id="network-reload" class="secondary btn-sm" type="button">重新载入</button>
+          </div>
+          <div class="form-row">
+            <div class="form-field">
+              <label for="network-scope">监听范围</label>
+              <select id="network-scope">
+                <option value="lan">本机和局域网</option>
+                <option value="local">仅本机（可用公网 E2EE）</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label for="network-port">服务端口（1–65535，可留空）</label>
+              <input id="network-port" type="text" inputmode="numeric" autocomplete="off" placeholder="默认 8787">
+            </div>
+          </div>
+          <p id="listener-hint" class="muted sub-note"></p>
+          <p id="network-listeners" class="muted sub-note"></p>
+          <div class="actions"><button id="listener-save" class="primary" type="button">保存端口与范围</button></div>
+          <p id="listener-status" class="settings-status" role="status"></p>
+          <h3>反向代理与 IPv6</h3>
+          <p class="muted">自建代理请同步修改转发目标。仅本机模式下，已保存的 IPv6 监听设置暂停生效。</p>
+          <div class="form-field">
+            <label for="network-origins">公网地址，每行一个</label>
+            <textarea id="network-origins" rows="4" placeholder="https://example.com"></textarea>
+          </div>
+          <div class="form-row">
+            <div class="form-field">
+              <label for="network-ipv6">IPv6 监听</label>
+              <select id="network-ipv6"><option value="auto">自动检测</option><option value="manual">指定地址</option><option value="off">关闭附加监听</option></select>
+            </div>
+            <div id="network-address-field" class="form-field">
+              <label for="network-address">本机 IPv6 地址</label>
+              <input id="network-address" placeholder="2001:db8::1">
+            </div>
+          </div>
+          <div class="actions"><button id="network-save" class="secondary" type="button" disabled>保存代理与 IPv6 设置</button></div>
+          <p id="network-status" class="settings-status"></p>
+        </section>
+
+        <section class="settings-pane" data-settings-pane="pairing" hidden>
+          <h3>配对与二维码</h3>
+          <p class="muted pane-intro">管理长效配对码，并查看所有可用接入入口的二维码。</p>
+          <div class="pairing-long-row">
+            <p id="pairing-long-state" class="muted">正在读取…</p>
+            <button id="pairing-long-copy" class="secondary copy-code-btn" type="button" hidden>复制</button>
+          </div>
+          <div class="actions">
+            <button id="pairing-long-show" class="secondary" type="button">查看长效码</button>
+            <button id="pairing-long-toggle" class="secondary" type="button">关闭长效码</button>
+            <button id="pairing-regenerate" class="secondary" type="button">重新生成</button>
+          </div>
+          <details id="pairing-code-editor">
+            <summary>自定义长效配对码</summary>
+            <form id="pairing-code-form" class="actions">
+              <input id="pairing-new-code" placeholder="20 位配对码" maxlength="64">
+              <button class="secondary" type="submit">保存配对码</button>
+            </form>
+          </details>
+          <p id="pairing-status" class="settings-status"></p>
+          <div id="qr-cards" class="qr-grid"></div>
+        </section>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>

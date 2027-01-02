@@ -1,0 +1,92 @@
+    sealed class Expansion {
+        public string shorter {get;set;}
+        public string longer {get;set;}
+        public int location {get;set;}
+        public int donor {get;set;}
+        public bool prior {get;set;}
+    }
+
+    // A proposal is a suggestion, never an automatic edit. Verify both
+    // original ranges again after the modal prompt, before touching the RHS.
+    Expansion Offer() {
+        if(shown==null || verified!=null || shown.expansion==null ||
+           shown.mode!="faithful" || !preserve || explicitMode || readableMode || fillerMode ||
+           shown.fallback>0 || shown.draft!=input.Text || shown.text!=shown.draft ||
+           shown.text!=output.Text || shown.spans==null || shown.spans.Length!=0 ||
+           shown.revisionBase!=null) return null;
+        var hint=shown.expansion;
+        var src=hint.prior?priorText:input.Text;
+        if(String.IsNullOrEmpty(hint.shorter) || String.IsNullOrEmpty(hint.longer) ||
+           hint.shorter.Length<4 || hint.longer.Length>14 || hint.longer.Length<hint.shorter.Length+2 ||
+           hint.location<0 || hint.location>input.Text.Length-hint.shorter.Length ||
+           hint.donor<0 || hint.donor>src.Length-hint.longer.Length ||
+           input.Text.Substring(hint.location,hint.shorter.Length)!=hint.shorter ||
+           src.Substring(hint.donor,hint.longer.Length)!=hint.longer) return null;
+        return hint;
+    }
+
+    void ConfirmTerm() {
+        if(!ready || busy) return;
+        Expansion hint=Offer();
+        if(hint==null) return;
+        input.Select(hint.location,hint.shorter.Length);
+        input.ScrollToCaret();
+        string note="“"+hint.shorter+"”可能是有意使用的简称。\r\n\r\n"+
+            (hint.prior?"前文":"另一句")+"里出现过“"+hint.longer+"”。\r\n"+
+            "两处指的是同一个事物，并且你想在这里写完整吗？\r\n\r\n"+
+            "选择“是”只会修改右侧结果，可用“还原此处”撤销。";
+        if(MessageBox.Show(this,note,"核对简称和全称",MessageBoxButtons.YesNo,
+            MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes) AcceptTerm(hint);
+    }
+
+    bool AcceptTerm(Expansion hint) {
+        if(hint==null || busy || hint!=Offer()) return false;
+        int pos=hint.location;
+        var currentText=shown.text.Remove(pos,hint.shorter.Length).Insert(pos,hint.longer);
+        Display(new Reply{draft=shown.draft,text=currentText,mode="faithful",
+            spans=new[]{new[]{pos,pos+hint.shorter.Length,pos,hint.longer.Length}},
+            ms=shown.ms,generated=shown.generated});
+        SelectChange(0);
+        info.Text="已按你的选择补全“"+hint.longer+"”。左侧原稿保持不变，可点“还原此处”撤销。";
+        Sync();
+        return true;
+    }
+
+    void CheckExpansion() {
+        const string background="我刚试用了校园网络广播系统。";
+        const string query="这个校园系统还能借多久？";
+        const string full="这个校园网络广播系统还能借多久？";
+        input.Text=background+query;
+        Display(Request(input.Text));
+        Sync();
+        var hint=Offer();
+        if(hint==null || !sample.Enabled || input.Text!=output.Text) throw new Exception("No optional expansion");
+        style.SelectedIndex=1;
+        if(AcceptTerm(hint)) throw new Exception("Mode mismatch accepted");
+        style.SelectedIndex=0;
+        if(!AcceptTerm(hint) || output.Text!=background+full || input.Text!=background+query ||
+              Offer()!=null || !restore.Enabled || AcceptTerm(hint)) throw new Exception("Invalid expansion");
+        RestoreChange();
+        if(input.Text!=output.Text || current!=-1 || AcceptTerm(hint)) throw new Exception("Expansion undo");
+        input.Text=query;
+        ApplyOptions(background,"");
+        Display(Request(input.Text));
+        hint=Offer();
+        if(hint==null || !hint.prior || !AcceptTerm(hint) || output.Text!=full || input.Text!=query)
+            throw new Exception("Expansion across history");
+        RestoreChange();
+        Display(Request(input.Text));
+        hint=Offer();
+        ApplyOptions(background,"校园系统");
+        if(AcceptTerm(hint) || Request(query).expansion!=null)
+            throw new Exception("Terms invalidation");
+        ApplyOptions("","");
+        input.Text=background+query;
+        Display(Request(input.Text));
+        hint=Offer();
+        input.AppendText("我只想保留原话。");
+        if(AcceptTerm(hint) || Request(input.Text).expansion!=null)
+            throw new Exception("Draft invalidation");
+        input.Clear();
+        Sync();
+    }

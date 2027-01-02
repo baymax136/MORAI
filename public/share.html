@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow">
+  <title>MORAI 分享</title>
+  <style>
+    :root { color-scheme:light dark; font:16px/1.6 system-ui,sans-serif; }
+    body { margin:0; }
+    main { display:grid; place-items:center; width:100%; height:100vh; height:100dvh; }
+    iframe, video { display:block; border:none; width:100%; height:100%; min-height:0; }
+    video { background:#101417; }
+    audio { width:min(90vw,580px); }
+    aside { position:fixed; inset:0; display:grid; justify-items:center; align-content:center; gap:12px;
+      text-align:center; padding:24px; background:light-dark(#f5f8fa,#161d24); }
+    strong { letter-spacing:.14em; color:light-dark(#13635d,#87dacc); }
+    p { max-width:32em; margin:0; overflow-wrap:anywhere; }
+    button { font:inherit; padding:8px 22px; border:0; border-radius:10px; background:#15665f; color:white; cursor:pointer; }
+    [hidden] { display:none; }
+    #notice { position:fixed; bottom:12px; left:50%; transform:translateX(-50%); padding:6px 12px;
+      border-radius:10px; background:#142531dc; color:white; font-size:13px; }
+    #notice:empty { display:none; }
+  </style>
+  <script type="module" src="/share-view.js?v=video-1"></script>
+</head>
+<body>
+  <main></main>
+  <p id="notice" role="status"></p>
+  <aside><strong>MORAI</strong><p id="status" role="status">正在打开分享…</p><button hidden>重新打开</button></aside>
+</body>
+</html>

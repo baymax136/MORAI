@@ -1,0 +1,386 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>MORAI-Polish 1.7 · 中文听写对比</title>
+<style>
+:root{--paper:#f5f6f3;--ink:#162e2b;--quiet:#566a65;--teal:#006a58;--wash:#e6f4ed;--line:#dae3de;--gold:#975123;--slate:#698b9e}
+*{box-sizing:border-box}body{background:var(--paper);color:var(--ink);font:15px/1.65 system-ui,"Microsoft YaHei UI","PingFang SC",sans-serif;font-variant-numeric:tabular-nums;margin:0}
+main{max-width:1150px;padding:0 32px 48px;margin:auto}a{color:var(--teal)}p,h1,h2,h3{margin:0}small,.hint,footer{font-size:13px;color:var(--quiet)}
+h1{letter-spacing:-.04em;font-size:clamp(27px,4vw,42px);line-height:1.25;margin-bottom:9px}h2{font-size:19px}h3{font-size:15px}
+button,select,input{font:inherit;color:inherit;cursor:pointer}button{border:none;background:none}
+button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #59aa98;outline-offset:3px}
+select,input{border-radius:8px;border:1px solid #c6d3cf;background:white;padding:8px 10px;min-height:43px;width:100%;min-width:0}
+input{cursor:text}select:hover,input:hover{border-color:var(--teal)}label{display:block;min-width:0;font-size:14px}label>span{display:block;font-size:13px;color:var(--quiet);margin-bottom:4px}
+.top,.brand,.rowhead,.paging{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.top{padding:20px 0;color:var(--quiet);font-size:13px;border-bottom:1px solid var(--line)}.brand{font-weight:800;letter-spacing:.1em;color:var(--teal)}
+.hero{display:flex;gap:16px;align-items:center;justify-content:space-between;padding:30px 0}.hero p{color:var(--quiet)}
+.specs{display:flex;gap:26px;white-space:nowrap}.specs b{display:block;font-size:24px;line-height:1.2;margin-bottom:4px;letter-spacing:-.03em}
+nav{display:flex;gap:28px;align-items:center}nav button{font-size:16px;font-weight:650;padding:10px 1px 12px;color:var(--quiet);border-bottom:3px solid transparent}nav button:hover,nav button[aria-pressed=true]{color:var(--teal);border-color:var(--teal)}
+.panel{padding:24px 26px;background:white;border:1px solid var(--line);border-radius:14px;margin:16px 0 0;min-width:0}.panel.first{margin-top:0}
+.filters{display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:16px}.scope{font-size:14px;color:var(--quiet);margin-top:15px}
+.mainGrid{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(270px,1fr);gap:28px;border-top:1px solid var(--line);padding-top:22px;margin-top:18px}
+.block{margin-top:17px}.block h3{font-size:13px;font-weight:500;color:var(--quiet);margin-bottom:8px}.block+.block{border-top:1px dashed var(--line);padding-top:14px}
+.bar{display:grid;grid-template-columns:95px minmax(30px,1fr) 98px;gap:12px;align-items:center;margin:12px 0;font-size:14px}
+.bar strong{text-align:right;white-space:nowrap}.track{border-radius:4px;height:14px;background:#eff2f1;overflow:hidden}.track i{display:block;height:100%;background:#9baea7;border-radius:4px}
+.old .track i{background:var(--slate)}.hot .track i{background:var(--teal)}.other .track i{background:#bd8050}.hot{color:var(--teal);font-weight:700}
+aside{border-radius:11px;background:#edf5f0;padding:22px;align-self:start;font-size:14px}aside>b{display:block;font-size:30px;letter-spacing:-.035em;line-height:1.45;margin:7px 0}
+aside p+p{margin-top:7px}aside h3:not(:first-child){border-top:1px solid #ccded3;padding-top:14px;margin:14px 0 7px}
+.good{color:var(--teal)}.caution{color:var(--gold)}.note{border-left:3px solid #b2c9bf;padding-left:12px;margin-top:20px}
+table{border-collapse:collapse;width:100%;margin-top:15px;text-align:right;font-size:14px}
+td,th{padding:10px 8px;white-space:nowrap;border-bottom:1px solid #e6ebe8}th{font-weight:500;color:var(--quiet);font-size:13px}td:first-child,th:first-child{text-align:left}
+tr.hot{background:#eef8f3}td:first-child{font-weight:650}.panel h2+.hint,table+.hint{margin-top:9px}
+details{margin-top:18px;padding:15px 0 0;border-top:1px solid var(--line)}summary{cursor:pointer;font-size:14px;color:var(--teal)}details p{margin:8px 0}
+#examples .filters{margin:16px 0}.paging{margin-top:14px;font-size:14px}.paging button{padding:6px 12px;border:1px solid #b6c9c1;background:white;border-radius:7px;color:var(--teal)}
+.paging button+button{margin-left:6px}.paging button:disabled{opacity:.45;cursor:default}.paging button:hover:not(:disabled){background:var(--wash)}
+article{padding:18px 0 8px;border-top:1px solid var(--line);margin-top:14px}article h3{margin:0 0 8px;font-size:14px}
+.line{display:grid;grid-template-columns:98px minmax(0,1fr) 75px;gap:10px;padding:5px 9px;border-radius:6px;align-items:start}
+.line span{overflow-wrap:anywhere;white-space:pre-wrap}.line small:last-child{text-align:right}.line.em{background:#f2f8f4}.line.em small:first-child{font-weight:700;color:var(--teal)}
+mark{color:inherit;background:#fbe8ba;border-radius:3px}footer{display:flex;justify-content:space-between;gap:15px;margin-top:24px;flex-wrap:wrap}
+[hidden]{display:none!important}
+.labs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:16px}
+.labs>div{background:#f5f8f6;border-radius:10px;padding:18px;display:flex;flex-direction:column;gap:10px}
+.labs h3{font-size:16px}.labs p{font-size:14px;color:var(--quiet)}
+.labs dl{margin:0}.labs dl>div{display:flex;justify-content:space-between;align-items:center;gap:10px;border-top:1px solid var(--line);padding:8px 0}
+.labs dt{font-size:13px}.labs dd{font-size:17px;font-weight:650;margin:0;white-space:nowrap}.labs dd span{font-weight:400;color:var(--quiet);font-size:14px}
+.labs small{margin-top:auto}.labLabel{color:var(--gold);font-size:13px;font-weight:600}
+#holdout{grid-column:1/-1;background:#edf5f0}#holdout p{min-height:0}
+#holdoutFigures{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+#holdoutFigures>div{display:block}#holdoutFigures dd{color:var(--teal)}
+@media(max-width:640px){#holdoutFigures{grid-template-columns:1fr;gap:0}#holdoutFigures>div{display:flex}#holdoutFigures dt{width:auto}}
+@media(min-width:841px){.labs p{min-height:3.3em}}
+@media(max-width:840px){.labs{grid-template-columns:1fr}.labs>div{padding:13px}.labs dl>div{flex-wrap:wrap;gap:3px}.labs dd{font-size:16px}}
+@media(max-width:480px){.labs dt{width:100%}}
+@media(max-width:965px){.hero{align-items:flex-start;flex-direction:column}.specs{gap:38px}.specs b{font-size:21px}.mainGrid{gap:18px}.bar{grid-template-columns:84px minmax(20px,1fr) 85px;gap:8px}
+table,tbody,tr{display:block}thead{display:none}tr{margin-bottom:8px;padding:10px 14px;background:#f7f9f8;border-radius:8px;display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+td{border:none;display:block;text-align:left;padding:0}td:first-child{grid-column:1/-1}td:not(:first-child)::before{content:attr(data-label);display:block;color:var(--quiet);font-size:12px;font-weight:400}}
+@media(max-width:740px){main{padding:0 15px 30px}.top{padding:14px 0;font-size:12px}.hero{padding:20px 0 12px}.hero p{font-size:14px}.mainGrid{grid-template-columns:1fr;padding-top:16px;margin-top:12px}
+.panel{padding:16px}.specs{white-space:normal;gap:15px;justify-content:space-between;width:100%}.specs small{font-size:12px}.specs b{font-size:19px}
+.filters{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.filters label:first-child{grid-column:1/-1}nav{gap:0;justify-content:space-between}nav button{font-size:14px;padding:10px 2px}
+.bar{margin:9px 0}.block{margin-top:11px}aside{padding:15px}.line{grid-template-columns:78px minmax(0,1fr) 49px;padding:6px 3px;font-size:14px;gap:6px}.line small{font-size:12px}.rowhead{gap:5px}
+.scope{font-size:13px}tr{grid-template-columns:repeat(3,minmax(0,1fr))}td{font-size:13px}h2{font-size:18px}.paging button{padding:6px 10px}}
+@media(max-width:480px){.filters{grid-template-columns:minmax(0,1fr)}.filters label{display:flex;align-items:center;gap:7px}.filters label span{width:60px;flex:none}.bar{grid-template-columns:77px minmax(23px,1fr) 78px;font-size:13px}.specs{gap:8px}.specs b{font-size:17px}.top{gap:5px}.brand{gap:7px}.panel{padding:14px}
+.line{grid-template-columns:minmax(0,1fr) 60px}.line span{grid-row:2;grid-column:1/-1}tr{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style></head>
+<body><main>
+<div class="top">
+<div class="brand"><svg width="31" height="24" viewBox="0 0 31 24" aria-hidden="true"><path d="M2 10v4M7 6v12M12 2v20M17 8v8M22 5v14M27 9v6" stroke="currentColor" stroke-width="3.3" stroke-linecap="round"/></svg>MORAI</div>
+<span>中文听写评测　/　RTX 4080</span>
+</div>
+<header class="hero">
+<div><h1>MORAI-Polish 1.7</h1><p>对照 1.6 保真模式与说吧 4B，比较原话保留、连续漏字和误改。</p></div>
+<div class="specs"><div><b id="total"></b><small>中文主测录音</small></div><div><b id="extra"></b><small>中英混说另测</small></div><div><b id="size"></b><small>模型与布局</small></div></div>
+</header>
+<nav id="tabs" aria-label="评测场景">
+<button data-tab="voice">真人录音</button><button data-tab="loss">模拟断流</button><button data-tab="text">文字纠错</button><button data-tab="intent">语义保真</button>
+</nav>
+<section class="panel first">
+<div class="filters">
+<label><span id="groupLabel">录音分组</span><select id="group"></select></label>
+<label><span id="originLabel">识别初稿</span><select id="origin"></select></label>
+<label><span>图表指标</span><select id="metric"></select></label>
+</div>
+<p id="scope" class="scope" aria-live="polite"></p>
+<div class="mainGrid">
+<div><div class="rowhead"><h2 id="title"></h2><small id="direction"></small></div><div id="chart"></div></div>
+<aside id="aside" aria-live="polite"></aside>
+</div>
+<p id="note" class="hint note"></p>
+</section>
+<section class="panel">
+<h2 id="detailTitle">逐项核对</h2>
+<p id="detailNote" class="hint"></p>
+<table id="table" aria-label="各模型指标明细"></table>
+<p class="hint" id="denominator"></p>
+<details><summary>查看计分口径和限制</summary>
+<div class="hint">
+<p>字符错误率（CER）用插入、删除和替换总数除以参考字符总数。统一全半角和大小写，略去标点与空格。数字规整后的结果单列。对话保留主动重复，参考稿略去指定犹豫音。删减和意译可能被计为错误。</p>
+<p>以字符编辑距离对齐初稿和参考稿，统计连续缺失至少两个字的区间。新增文字漏字题使用命题时记录的区间。只有该区间在输出里连续、逐字正确才算完整补回。一个句子可能有多个缺口，补回一处也可能改错别处。</p>
+<p>改善和变差按每句编辑错误数与初稿相比。误改指原本整句正确的初稿被改错。配对区间按句重采样 2,000 次，反映当前样本的不确定性，无法代表所有说话人。</p>
+<p>同一录音经不同识别器转写仍只计一次。模拟断流只损坏初次识别使用的音频。复听使用原始录音和同一识别器的两次变速识别，错误可能相关。实际录音已经丢失的声音无法通过复听找回。</p>
+<p id="budget"></p>
+</div></details>
+</section>
+<section id="experiments" class="panel" hidden>
+<div class="rowhead"><h2>追加实验</h2><span class="labLabel">单独计分，不计入主测</span></div>
+<div class="labs">
+<div><h3>已知断流时扩大补字范围</h3>
+<p id="dropInfo"></p><dl id="dropFigures"></dl>
+<small>在查看主测结果后追加，复用同一批录音。两种配置都有完整音频、双路复听和中断类型。额外插入按错误字符数计。</small>
+</div>
+<div><h3>独立复验改口与原话保留</h3>
+<p>以整句匹配计。改口题要去掉过时信息，原样保留题要避免误删。</p>
+<dl id="revisionFigures"></dl>
+<small>这里展示改口模块在独立文字题上的首次复验成绩。看过这批题后做的规则修补不纳入盲测。</small>
+</div>
+<div id="holdout" hidden>
+<h3>独立短对话复验 · 连续漏字完整补回</h3>
+<p id="holdoutInfo"></p>
+<dl id="holdoutFigures"></dl>
+<small id="holdoutLong"></small>
+</div>
+</div>
+</section>
+<section id="examples" class="panel" hidden>
+<div class="rowhead"><h2>逐句对照</h2><small id="count" aria-live="polite"></small></div>
+<p class="hint" id="examplesHint"></p>
+<div class="filters">
+<label><span>结果筛选</span><select id="filter"></select></label>
+<label><span>查找内容</span><input type="search" id="search" placeholder="搜索初稿、参考或模型输出"></label>
+<label><span>每页条数</span><select id="limit"><option>6</option><option>12</option><option>24</option></select></label>
+</div>
+<div id="cases"></div>
+<div class="paging"><span id="page"></span><div><button id="prev">上一页</button><button id="next">下一页</button></div></div>
+</section>
+<footer><span>本地离线报告　·　录音只展示汇总指标</span><span>MORAI-Polish 1.7　/　说吧 4B 中文模式</span></footer>
+</main>
+<script id="dataset" type="application/json">__DATA__</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const data=JSON.parse($('dataset').textContent),summary=data.summary,exampleSets=data.cases;
+const titles={all:'中文主测',fresh:'新增中文录音',legacy:'历史录音',conversation:'自然对话',reading:'真人朗读',
+ mixed17:'中英混说 · 另测',session17:'新增自然对话',read17:'新增真人朗读',session15:'1.5 自然对话',read15:'1.5 真人朗读',
+ session16:'1.6 自然对话',read16:'1.6 真人朗读',reserve16:'1.6 追加对话',final16:'1.6 独立复验',
+ challenge17:'1.7 新增文字题',challenge16:'1.6 历史文字题',intent17:'关键语义检查'};
+const topics={all:'全部题型','gap2-8':'连续漏 2–8 字',clean:'原句对照',intact:'原句与保护项',semantic:'语境纠错',homophone:'同音纠错',
+ protected:'保护项',revision:'改口',negative:'否定',roles:'角色指代',literal:'原话保留',repair:'纠错'};
+const labels={asr:'初稿',consensus:'复听共识稿','1.6':'1.6 保真','1.7':'1.7 保真','1.7-tidy':'1.7 整理','4B':'说吧 4B',ref:'参考'};
+const metrics={cer:'字符错误率 CER',neutralCer:'数字规整后 CER',edits:'字符错误数',exact:'整句正确数',damage:'误改句数',worse:'变差句数',
+ restored:'连续漏字完整补回',longRestored:'至少 4 字完整补回',falseInsertions:'新增错误插入字符'};
+const intentMetrics={resolved:'保留要点并去掉旧说法',facts:'保留关键片段'};
+const speech={large:'Qwen3-ASR 1.7B',small:'Qwen3-ASR 0.6B',shared:'双路一致初稿'};
+const drop={loss:'全部模拟断流','loss-internal':'中途缺音','loss-tail':'提前结束','loss-shared':'各方共享复听稿'};
+const groups=['all','fresh','legacy','conversation','reading','mixed17','session17','read17','session16','read16','reserve16','final16','session15','read15'];
+const inputs=[['同一份初稿，仅传入文字',['asr','1.6','1.7','1.7-tidy','4B']],['额外提供原始音频和双路复听，未标记中断',['1.6+audio','1.7+audio']],['额外提供原始音频、双路复听和中断类型',['1.6+marked','1.7+marked']]];
+let scene='voice',pager=0;
+const intent=()=>scene==='intent',isText=()=>scene==='text'||intent();
+const fmt=n=>n.toLocaleString('zh-CN');
+const pct=n=>n.toFixed(2)+'%';
+const frac=(x,y)=>y?fmt(x)+' / '+fmt(y):'—';
+const topic=k=>topics[k]||(/^gap[1-8]$/.test(k)?'漏 '+k.slice(3)+' 字':k);
+const model=k=>labels[k.split('+')[0]];
+const style=k=>k.startsWith('1.7')?'hot':k==='4B'?'other':k.startsWith('1.6')?'old':'';
+const mode=k=>k.includes('marked')?' · 有标记':k.includes('audio')?' · 复听':'';
+const selected=()=>summary[$('group').value][$('origin').value];
+function el(tag,text,cls){
+ const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e;
+}
+function choices(id,items,preferred){
+ const s=$(id);s.replaceChildren();
+ for(const [val,text] of Object.entries(items))s.add(new Option(text,val));
+ if(Object.hasOwn(items,preferred))s.value=preferred;
+}
+function setScene(tab){
+ const previous=$('group').value;scene=tab;
+ for(const b of $('tabs').children)b.setAttribute('aria-pressed',String(b.dataset.tab===scene));
+ $('groupLabel').textContent=isText()?'题库':'录音分组';
+ $('originLabel').textContent=isText()?'题型':scene==='loss'?'断流条件':'识别初稿';
+ const keys=intent()?['intent17']:scene==='text'?['challenge17','challenge16'].filter(k=>exampleSets[k]):groups;
+ const list={};
+ for(const k of keys){
+  const row=summary[k]?.[isText()?'all':scene==='loss'?'loss':'large']?.asr;
+  if(row)list[k]=titles[k]+' · '+fmt(row.n)+(isText()?' 题':' 段');
+ }
+ choices('group',list,previous);
+ choices('metric',intent()?intentMetrics:metrics,'cer');
+ $('examples').hidden=!isText();
+ if(isText()){
+  $('search').value='';
+  choices('filter',intent()?{all:'全部结果',pass:'1.7 通过',fail:'1.7 未通过',win:'1.7 通过，4B 未过',lost:'4B 通过，1.7 未过',tidy:'整理模式与保真结果不同'}
+   :{all:'全部结果',better:'1.7 改善初稿',worse:'1.7 使错误增加',damage:'1.7 误改正确原句',miss:'1.7 尚有错误',win:'1.7 错误少于 4B',lost:'4B 错误少于 1.7',gain:'1.7 错误少于 1.6',regress:'1.6 错误少于 1.7'},'all');
+ }
+ setGroup(true);
+}
+function setGroup(reset=false){
+ const g=$('group').value,keys=summary[g];
+ const names=isText()?Object.fromEntries(Object.keys(keys).map(k=>[k,topic(k)])):scene==='loss'?drop:speech;
+ const list={};
+ for(const [key,name] of Object.entries(names)){
+  if(keys[key])list[key]=name+(isText()||scene==='loss'?' · '+fmt(keys[key].asr.n):'');
+ }
+ choices('origin',list,reset?(isText()?'all':scene==='loss'?'loss':'large'):$('origin').value);
+ render();
+}
+function figure(v,k){
+ if(k==='cer'||k==='neutralCer')return pct(v[k]);
+ const d={damage:'clean',exact:'n',restored:'spans',longRestored:'longSpans',facts:'n',resolved:'n'}[k];
+ return d?frac(v[k],v[d]):fmt(v[k]);
+}
+function render(){
+ const g=$('group').value,o=$('origin').value,k=$('metric').value;
+ const values=selected(),src=values.asr;
+ const names=intent()?intentMetrics:metrics;
+ $('title').textContent=names[k];
+ $('direction').textContent=['exact','restored','longRestored','facts','resolved'].includes(k)?'越高越好 ↑':'越低越好 ↓';
+ let scope=fmt(src.n)+(isText()?' 道文字题':' 段真人录音');
+ if(!intent())scope+=' · '+fmt(src.characters)+' 个参考字符 · '+fmt(src.clean)+' 份初稿完全正确';
+ if(o==='loss-shared')scope+='。双路复听规整后非空且一致时采用首路，否则继续使用受损初稿。所有模型只收到选定的这份文字。';
+ else if(scene==='loss')scope+='。初次用 0.6B 识别受损音频，复听时保留完整录音。';
+ else if(scene==='voice'&&o==='shared')scope+='。0.6B 两次复听结果规整后一致且非空时选第一路，否则沿用 0.6B 初稿。';
+ else if(scene==='voice')scope+='。同一份识别初稿分别交给三个模型。';
+ else if(intent())scope+='。按预先写好的规则核对关键片段，无法代替人工语义评审。';
+ $('scope').textContent=scope;
+ const chart=$('chart');chart.replaceChildren();
+ const ceiling=Math.max(.001,...Object.values(values).map(v=>v[k]));
+ const ordered=[];
+ const tracks=o==='loss-shared'?[['原始受损初稿与复听共识稿',['asr','consensus']],['整理相同的复听共识稿',['1.6','1.7','4B']]]:inputs;
+ for(const [title,keys] of tracks){
+  const entries=keys.filter(key=>values[key]);if(!entries.length)continue;
+  const block=el('div',null,'block');block.append(el('h3',title));
+  for(const key of entries){
+   ordered.push(key);
+   const row=el('div',null,'bar '+style(key)),track=el('div',null,'track'),fill=el('i');
+   fill.style.width=(100*values[key][k]/ceiling)+'%';
+   track.append(fill);row.append(el('span',model(key)),track,el('strong',figure(values[key],k)));block.append(row);
+  }
+  chart.append(block);
+ }
+ const note=intent()?'改口题要求保留最新说法，并对旧说法单独检查。其余题型的两项计数相同。':
+  o==='loss-shared'?'改善、变差、误改和漏字恢复均相对受损初稿计算。单看复听共识稿这一行，可以分辨上游重新识别带来的变化。':
+  o==='shared'?'共享初稿已在上游利用复听。三方都只收到相同的一份文字，没有额外音频。':
+  isText()?'文字题只测试给定文本。完整、受损和敏感原句可分别选择，不能直接推断真实录音表现。':
+  '复听行拥有额外证据。说吧 4B 仅收到初稿，横向比较请看第一组。两次复听来自同一识别器，可能同时识错。';
+ $('note').textContent=note;
+ insight(values,data.paired[g]?.[o],data.duration[g]?.review);
+ detail(values,ordered);
+ if(isText())showExamples(0);
+}
+function insight(values,pair,cost){
+ const box=$('aside');box.replaceChildren();
+ const add=(tag,s,cls)=>box.append(el(tag,s,cls));
+ const ours=values['1.7'],base=values['4B'];
+ if(intent()){
+  const k=$('metric').value;
+  add('h3','同一规则下的通过数');
+  for(const key of ['1.7','1.7-tidy','1.6','4B'])if(values[key])add('p',model(key)+'　'+frac(values[key][k],ours.n));
+  add('h3','逐句核对');add('p','保留原话可能同时保留了已经改口的内容。下方可以筛选两种模式结论不同的句子。');
+  return;
+ }
+ const delta=100*(ours.edits-base.edits)/ours.characters;
+ add('h3','仅文字 · 1.7 相比说吧 4B');
+ add('b',delta===0?'CER 持平':(delta<0?'低 ':'高 ')+Math.abs(delta).toFixed(3)+' 个百分点',delta<0?'good':delta>0?'caution':'');
+ add('p','按 CER 计，1.7 有 '+fmt(ours.edits)+' 处字符错误，说吧 4B 有 '+fmt(base.edits)+' 处。');
+ const p=pair?.['1.7 vs 4B'];
+ if(p){
+  add('p','逐句比较，1.7 的错误更少、相同、更多分别有 '+[p.wins,p.ties,p.losses].map(fmt).join('、')+' 句。');
+  add('p','CER 差值的 95% 配对区间为 '+p.ci95.map(v=>v.toFixed(3)).join(' 至 ')+' 个百分点。','hint');
+ }
+ const heard=values['1.7+audio'];
+ if(heard){
+  add('h3','1.7 复听前后 · 无中断标记');
+  add('p','字符错误 '+fmt(ours.edits)+' → '+fmt(heard.edits)+'，误改 '+fmt(ours.damage)+' → '+fmt(heard.damage)+' 句。');
+  if(heard.spans)add('p','复听后完整补回 '+fmt(heard.restored)+' / '+fmt(heard.spans)+' 处连续漏字。');
+  if(scene==='voice'&&cost?.timed)add('p','双路复听额外耗时中位数为 '+fmt(cost.medianMs)+' ms。','hint');
+ }
+}
+function detail(values,keys){
+ const cols=intent()?['模型','保留关键片段','保留要点并去旧说法']:
+ ['模型','CER','字符错误','整句正确','改善 / 变差','误改','补回 ≥2 字','补回 ≥4 字','中位 ms'];
+ const src=values.asr;
+ $('detailTitle').textContent=intent()?'规则通过情况':'纠错与保真明细';
+ $('detailNote').textContent=intent()?'分母为当前题型的题数。':
+ '改善和变差均相对初稿。误改的分母是原本正确的句数。中位耗时不含录音识别和二次复听。';
+ const table=$('table');table.replaceChildren();
+ const header=table.createTHead().insertRow();
+ for(const col of cols)header.append(el('th',col));
+ const body=table.createTBody();
+ for(const key of keys){
+  const v=values[key],row=body.insertRow();row.className=style(key);
+  const cells=intent()?[model(key),figure(v,'facts'),figure(v,'resolved')]:
+   [model(key)+mode(key),pct(v.cer),fmt(v.edits),figure(v,'exact'),v.better+' / '+v.worse,figure(v,'damage'),
+    figure(v,'restored'),figure(v,'longRestored'),v.medianMs==null?'—':fmt(v.medianMs)];
+  cells.forEach((s,i)=>{const cell=row.insertCell();cell.dataset.label=cols[i];cell.textContent=s});
+ }
+ $('denominator').textContent=intent()?'规则只检查指定片段。句子通过检查时，未检查的其他部分仍可能有误。':
+ '初稿有 '+fmt(src.gapsInRows)+' 句出现连续漏字，共 '+fmt(src.spans)+' 处至少 2 字的缺口，其中 '+fmt(src.longSpans)+' 处至少 4 字。分母为对应缺口数。没有适用样本或计时数据时显示「—」。';
+}
+function showExamples(page){
+ pager=page;
+ const family=$('group').value,sub=$('origin').value,filter=$('filter').value;
+ const query=$('search').value.trim().toLocaleLowerCase(),limit=Number($('limit').value);
+ const criteria=$('metric').value;
+ const rows=exampleSets[family].filter(row=>{
+  if(sub!=='all'&&row.group!==sub){
+   if(sub==='gap2-8'?!/^gap[2-8]$/.test(row.group):sub==='intact'?!['protected','clean'].includes(row.group):true)return false;
+  }
+  if(query&&!Object.values(row.blocks).some(items=>items.map(z=>z[0]).join('').toLocaleLowerCase().includes(query)))return false;
+  const e=intent()?row[criteria]:row.errors;
+  const a=e['1.7'],b=e['4B'],c=e['1.6'];
+  if(filter==='all')return true;
+  if(intent())return {pass:a,fail:!a,win:a&&!b,lost:b&&!a,tidy:a!==e['1.7-tidy']}[filter];
+  return {win:a<b,lost:b<a,gain:a<c,regress:c<a,better:a<e.asr,worse:a>e.asr,damage:!e.asr&&a>0,miss:a>0}[filter];
+ });
+ const box=$('cases');box.replaceChildren();
+ $('count').textContent=fmt(rows.length)+' 条符合条件';
+ $('examplesHint').textContent='浅黄色标出相较初稿新增或替换的文字，含标点。'+
+  (intent()?'通过与否按「'+intentMetrics[criteria]+'」判定。':'每行右侧按规整后的参考稿计算字符错误数。');
+ if(!rows.length)box.append(el('p','没有匹配的题目。可清空搜索或更换结果筛选。','hint'));
+ for(const r of rows.slice(page*limit,(page+1)*limit)){
+  const article=el('article');
+  article.append(el('h3',String(r.id).padStart(3,'0')+'　'+topic(r.group)));
+  for(const key of ['asr','ref','1.6','1.7','1.7-tidy','4B']){
+   if(!Object.hasOwn(r.blocks,key))continue;
+   const line=el('div',null,'line'+(key==='1.7'?' em':'')),text=el('span');
+   for(const [value,changed] of r.blocks[key])text.append(changed?el('mark',value):document.createTextNode(value));
+   if(!text.textContent)text.append(el('small','空输出'));
+   line.append(el('small',model(key)),text);
+   if(key!=='ref'){
+    const ok=intent()?r[criteria][key]:!r.errors[key];
+    line.append(el('small',intent()?(ok?'通过':'未过'):(ok?'一致':r.errors[key]+' 错'),ok?'good':'caution'));
+   }
+   article.append(line);
+  }
+  box.append(article);
+ }
+ $('page').textContent=rows.length?'第 '+(page+1)+' / '+Math.ceil(rows.length/limit)+' 页':'';
+ $('prev').disabled=!page;$('next').disabled=(page+1)*limit>=rows.length;
+}
+$('total').textContent=fmt(summary.all.large.asr.n)+' 段';
+$('extra').textContent=fmt(summary.mixed17.large.asr.n)+' 段';
+const mb=n=>(n/1e6).toFixed(2)+' MB';
+$('size').textContent=mb(data.model.modelBytes);
+if(data.experiments){
+ const {dropout,revision}=data.experiments;
+ function compare(id,label,a,b){
+  const item=el('div'),dd=el('dd',a);
+  dd.append(el('span',' 对 '+b));item.append(el('dt',label),dd);$(id).append(item);
+ }
+ const test=dropout.additional,base=dropout['1.7+marked'];
+ $('dropInfo').textContent='在 '+test.n+' 段模拟断流录音上，追加策略补回了更多连续漏字，也带来了更多错误插入。';
+ compare('dropFigures','补回缺口 · 追加策略对 1.7 主测',frac(test.restored,test.spans),frac(base.restored,base.spans));
+ compare('dropFigures','错误插入 · 追加策略对 1.7 主测',test.falseInsertions+' 字',base.falseInsertions+' 字');
+ for(const [key,label] of [['revision','改口'],['preserve','保留']]){
+  const a=revision[key]['1.7-revision'],b=revision[key]['4B'];
+  compare('revisionFigures',label+' · 1.7 改口模块对说吧 4B',frac(a.exact,a.n),frac(b.exact,b.n));
+ }
+ const h=data.experiments.holdout;
+ if(h){
+  const v=h.additional;
+  $('holdoutInfo').textContent='固定追加策略后，另用 '+v.n+' 段短对话模拟断流，与前述 '+test.n+' 段分开计分。三种配置均保留完整原声并标明中断类型。';
+  for(const [key,label] of [['1.6+marked','1.6 保真'],['1.7+marked','1.7 保真'],['additional','1.7 追加策略']]){
+   const item=el('div');
+   item.append(el('dt',label),el('dd',frac(h[key].restored,h[key].spans)));
+   $('holdoutFigures').append(item);
+  }
+  $('holdoutLong').textContent='分母为连续缺失至少 2 字的缺口数。其中连续缺失至少 4 字的缺口，追加策略完整补回 '+frac(v.longRestored,v.longSpans)+' 处。';
+  $('holdout').hidden=false;
+ }
+ $('experiments').hidden=false;
+}
+$('budget').textContent='模型文件及权重布局合计，1.6 为 '+fmt(data.model.limit)+' 字节，1.7 为 '+fmt(data.model.modelBytes)+' 字节。按 1 MB 等于 100 万字节计算，未计词表、运行时和外部识别器。';
+for(const b of $('tabs').children){
+ b.hidden=b.dataset.tab==='intent'&&!exampleSets.intent17;
+ b.onclick=()=>setScene(b.dataset.tab);
+}
+$('group').onchange=()=>setGroup();
+$('origin').onchange=$('metric').onchange=render;
+$('filter').onchange=$('limit').onchange=$('search').oninput=()=>showExamples(0);
+for(const [id,step] of [['prev',-1],['next',1]])$(id).onclick=()=>{
+ showExamples(pager+step);$('examples').scrollIntoView({block:'start'});
+};
+setScene('voice');
+</script>
+</body>
+</html>

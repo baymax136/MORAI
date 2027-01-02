@@ -1,0 +1,666 @@
+[
+  {
+    "source": "Headset",
+    "session": "R0004_M0018",
+    "speaker": "F_SPK0039",
+    "start": 15802560,
+    "stop": 16001440,
+    "pcm": "f061731b43b71464af36c6dc0ec38964e49222296675a718c9190c24b77b93b7",
+    "ref": "1eed711d44c1140d93eb6fee6ca504b7be377653cc9b94ed2d2e0912ad164d96",
+    "group": "brand",
+    "required": [
+      "华为",
+      "退出",
+      "左上"
+    ],
+    "obsolete": [
+      "oppo"
+    ]
+  },
+  {
+    "source": "Headset",
+    "session": "R1019_M1928",
+    "speaker": "F_SPK1910",
+    "start": 23686080,
+    "stop": 23798240,
+    "pcm": "1481047768c73f580c2f4463aec06edba2b876ab36bfa39121647d2e3ddd4fe6",
+    "ref": "76dc42e5adc0587ac0741ecc6e36d431c141a7ae45b978f690b08197baae5bfb",
+    "group": "year",
+    "required": [
+      "今年",
+      "疫情"
+    ],
+    "obsolete": [
+      "去年"
+    ]
+  },
+  {
+    "source": "Headset",
+    "session": "R1019_M1977",
+    "speaker": "F_SPK1973",
+    "start": 3348000,
+    "stop": 3520160,
+    "pcm": "03926331fdd3582ac962ce733b6a9d190a1d6af2c381fc7c83204824b1a948dc",
+    "ref": "d20b4e0d9bcf9a54ca610df65c7199b02e5f18cb1ac902026514a4b5c1f53bab",
+    "group": "age",
+    "required": [
+      "(?:十五|15)岁",
+      "高中"
+    ],
+    "obsolete": [
+      "(?:十八|18)岁"
+    ]
+  },
+  {
+    "source": "Headset",
+    "session": "R1019_M1997",
+    "speaker": "M_SPK1992",
+    "start": 1544640,
+    "stop": 1693760,
+    "pcm": "9abea27b39420838d40b56104532f99a60376af9558a891db68483b63128571f",
+    "ref": "0fd9622ca38b060371c8a95600df61dc192b195166e72a5d90731f0efcbe37ae",
+    "group": "twoBudgets",
+    "required": [
+      "去年.{0,30}(?:八万|8万|80000)",
+      "今年.{0,10}(?:五万|5万|50000)"
+    ],
+    "obsolete": [
+      "三万|3万|30000"
+    ]
+  },
+  {
+    "source": "Headset",
+    "session": "R1019_M4021",
+    "speaker": "F_SPK4016",
+    "start": 18959840,
+    "stop": 19079360,
+    "pcm": "0ee2b760833ce8d54fa5a765d971abad20cd88a9b404564b1a8e6cb061aeac3c",
+    "ref": "825f4862baa7a2a0ec1149b65daa0cf2e67b0348a752aac0e9700e553a69f0df",
+    "group": "polarity",
+    "required": [
+      "可能性.{0,4}不高",
+      "压力"
+    ],
+    "obsolete": [
+      "不低"
+    ]
+  },
+  {
+    "source": "Headset",
+    "session": "R1019_M4030",
+    "speaker": "F_SPK4029",
+    "start": 4838880,
+    "stop": 5013760,
+    "pcm": "d0cd6e3a2eb8eeeffe969968b3dc9772799fc05a761737f5301ae368e194fe1c",
+    "ref": "4319ec2269bff4ed3578f0fd3936c69fbb10e2d18e74c587bfb0c4117b88cf7a",
+    "group": "period",
+    "required": [
+      "(?:四|4)月?(?:到|至)?(?:六|6)月",
+      "(?:第二|第?2)季度",
+      "考核"
+    ],
+    "obsolete": [
+      "(?:四|4)月?(?:到|至)?(?:五|5)月"
+    ]
+  },
+  {
+    "source": "Headset",
+    "session": "R1019_M4030",
+    "speaker": "M_SPK4028",
+    "start": 18092160,
+    "stop": 18263200,
+    "pcm": "7ff3dd0baaeaee751e404cbf545449e3bceb0b58043d33d4d226cddb938a9851",
+    "ref": "0db1f613adc534f5d172a23bb702af2277dc6bf4fcd4e5d507305f803343dcca",
+    "group": "negativePredicate",
+    "required": [
+      "不能规划|无法规划",
+      "部门",
+      "半年",
+      "方向"
+    ],
+    "obsolete": [
+      "预测"
+    ]
+  },
+  {
+    "source": "Headset",
+    "session": "R1019_M4057",
+    "speaker": "F_SPK4063",
+    "start": 23480160,
+    "stop": 23655680,
+    "pcm": "7e066bb3341d981d6b13134528b6dbb236705ee44a33127b0d5da3720b2a6c03",
+    "ref": "b469629bb580bcfd85988fa4e74a8720ed0fdb3b1f7a2a1539615cb762b39569",
+    "group": "scope",
+    "required": [
+      "我们公司.{0,5}(?:职员|销售)",
+      "股东"
+    ],
+    "obsolete": [
+      "有的公司"
+    ]
+  },
+  {
+    "source": "Headset",
+    "session": "R1019_M1977",
+    "speaker": "M_SPK1974",
+    "start": 10482240,
+    "stop": 10628800,
+    "pcm": "1df4eb719d0c143a6119a872c26c709d755c8f6e7f201d4efba5c159034af72b",
+    "ref": "29acb61b8f0a28114fae69fff3e6242f45ff84e5f22990f9d1a20477786c7fda",
+    "group": "question",
+    "required": [
+      "是否",
+      "使用",
+      "在线支付"
+    ],
+    "obsolete": [
+      "类似"
+    ]
+  },
+  {
+    "source": "Headset",
+    "session": "R1021_M1933",
+    "speaker": "F_SPK1917",
+    "start": 7552960,
+    "stop": 7630400,
+    "pcm": "6830e3e35c599198b75c0f2c5d5a9ac860db5dc18d24ce2e14895978e9080de4",
+    "ref": "aa83c362f13fd86fd357089f1ecadd384204ef4eb34266680995dc0aab8d1746",
+    "group": "topic",
+    "required": [
+      "开场"
+    ],
+    "obsolete": [
+      "活动"
+    ]
+  },
+  {
+    "source": "Headset",
+    "session": "R2105_M3318",
+    "speaker": "M_SPK3466",
+    "start": 13856480,
+    "stop": 14129920,
+    "pcm": "89c073d6cbd29c5fbe87afd053c1b4ddfd678813f996dbc8057293d46ac7fc92",
+    "ref": "ac76dd3589b45b914efb2f4ef2b5ff28536cb069e9272f6a9938ed6a5f4e17cf",
+    "group": "condition",
+    "required": [
+      "至亲",
+      "生病",
+      "请.{0,5}假"
+    ],
+    "obsolete": [
+      "结婚"
+    ]
+  },
+  {
+    "source": "Headset",
+    "session": "R1019_M1998",
+    "speaker": "F_SPK1993",
+    "start": 25730400,
+    "stop": 25845440,
+    "pcm": "fe36aa770e8705ddb2eac49a75c129ece4c249a7b2075b625de734787320b10b",
+    "ref": "b1deed71b2d44f56a5dbcacfb8219cc6286c3c40b08157adac4e3ed5e16ae05a",
+    "group": "tentative",
+    "required": [
+      "(?:一百|100)个?人(?:是吧|对吧|吗|对吗|是吗|[?？])",
+      "(?:二十|20)块"
+    ],
+    "obsolete": [
+      "两百|二百|200"
+    ]
+  },
+  {
+    "source": "Headset",
+    "session": "R0004_M0018",
+    "speaker": "M_SPK0037",
+    "start": 26360800,
+    "stop": 26429440,
+    "pcm": "9c8bfdd180a99992b1b51fa3cd90669ab5b590c9c42a6f4e5f454f1e9f5065a0",
+    "ref": "7f6c9bcb871fc0ccd1818edb0324a88ae838c306d5ae09b5579b381c76f887b3",
+    "group": "brand",
+    "required": [
+      "vivo",
+      "后面",
+      "好看"
+    ],
+    "obsolete": [
+      "oppo"
+    ]
+  },
+  {
+    "source": "Headset",
+    "session": "R0008_M0073",
+    "speaker": "F_SPK0151",
+    "start": 2490240,
+    "stop": 2576640,
+    "pcm": "e85919064a35163541cda1b145b4eed91f134ca0afd5b8a74c1e0bdecd0d2fa9",
+    "ref": "36cf612c7a4896bde2cd3eb24029ccb5c97e916145e5f52529d3c6b6d3ae1533",
+    "group": "theme",
+    "required": [
+      "兄弟",
+      "可以"
+    ],
+    "obsolete": [
+      "英雄"
+    ]
+  },
+  {
+    "source": "Headset",
+    "session": "R1021_M1961",
+    "speaker": "F_SPK1951",
+    "start": 24417280,
+    "stop": 24540640,
+    "pcm": "3bec6460df0e8b296870f81cca4adca2bfccd05d31a97890fd37b8c03cc9e227",
+    "ref": "0c890cf4a9c93fb9e2c9cc12d48b00b4823485d5fc0d556c08f72ea37d157967",
+    "group": "allocation",
+    "required": [
+      "(?:两|二|2)个?人",
+      "正手",
+      "副手"
+    ],
+    "obsolete": [
+      "安排(?:一|1)个"
+    ]
+  },
+  {
+    "source": "Test",
+    "session": "R8009_M8026",
+    "speaker": "N_SPK8081",
+    "start": 1159360,
+    "stop": 1250720,
+    "pcm": "9a8282c18a0d0e725d6dbaaa4a56e8b4f0bfc9a6b37b37bc2371b02abd49e00b",
+    "ref": "3633137d038067d96320680bc671075d35b0957c4214891d7244c3de59548336",
+    "group": "staff",
+    "required": [
+      "白班",
+      "夜班",
+      "(?:六|6)个?人"
+    ],
+    "obsolete": [
+      "(?:两|二|2)个?人"
+    ]
+  },
+  {
+    "source": "Headset",
+    "session": "R0004_M0012",
+    "speaker": "F_SPK0025",
+    "start": 26565600,
+    "stop": 26635520,
+    "pcm": "3d5ddf2f54418da9afcc2b910c384277dcf9062de9dc8916f7f3f39eb5d916b4",
+    "ref": "1e685a97cb785d2281eb1a334aa828aaca2a0bd5bf341c42d3081d2983b7f1ae",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  },
+  {
+    "source": "Headset",
+    "session": "R0005_M0040",
+    "speaker": "M_SPK0081",
+    "start": 9978560,
+    "stop": 10127200,
+    "pcm": "bcf1fb53ab8919474e86b8651e05856cc8539080e1a59a9996330e9440b5963b",
+    "ref": "0ded0014c15b8fffca37a0e4350942b67504ce733b99ca3007e5c4eee24e2ff5",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  },
+  {
+    "source": "Headset",
+    "session": "R0008_M0071",
+    "speaker": "F_SPK0145",
+    "start": 29757120,
+    "stop": 29923680,
+    "pcm": "bfa48c67a9231fa72d37decde6c81dc0c9080aab9988bb0766fcbb130e21fdfb",
+    "ref": "efd3a000e1c951fd09c1aaaca53c262d95a79597e3cf77b2502b8ce21c18a0bd",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  },
+  {
+    "source": "Headset",
+    "session": "R0008_M0072",
+    "speaker": "F_SPK0145",
+    "start": 22226240,
+    "stop": 22484640,
+    "pcm": "25c414c572f2a8fecd4534a783547ec56a5460f45ab878ee81fb9ab0e23b9d79",
+    "ref": "681358d44f481b0a4b36d7dda4683b3b7702524086b5d2ebcf9b991d22f527f2",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  },
+  {
+    "source": "Headset",
+    "session": "R0014_M0079",
+    "speaker": "M_SPK0162",
+    "start": 32107360,
+    "stop": 32156960,
+    "pcm": "ce6c1278107297d855f0065fe32f9aaa30d63f5d3a330227af0f612270ac5587",
+    "ref": "1bbe2595f39b29582ef5db42511843052cfc7a180b4c0082a9fe6e87cc1c0677",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  },
+  {
+    "source": "Headset",
+    "session": "R0014_M0098",
+    "speaker": "M_SPK0197",
+    "start": 19828320,
+    "stop": 19916480,
+    "pcm": "651a12855cfdc41bd959881dbaa3222f2448494148d3f342453449e698c286cf",
+    "ref": "533d1c8888ce8cac6cfa35586f75cbe3d86dd96308f4c00f4388afe112d15943",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  },
+  {
+    "source": "Headset",
+    "session": "R0014_M0107",
+    "speaker": "M_SPK0220",
+    "start": 17153600,
+    "stop": 17206240,
+    "pcm": "45eadad5c5970f9832feb2da8ae632257259f317a350a07cdf351d59a0ac4d6f",
+    "ref": "afaf0cf8c64ea15136d98143cc9ec20d1cb4ffc090516310cfee82c453363550",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  },
+  {
+    "source": "Headset",
+    "session": "R0014_M0108",
+    "speaker": "F_SPK0218",
+    "start": 347840,
+    "stop": 606240,
+    "pcm": "ac453a23937af9353a95f13242e49d7b71089ba442626990760a1b42152e8d4d",
+    "ref": "3401d0d2bbc0a9066c2f31643e9fb0f8f838885744ddc875fff14f3a8c84aba6",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  },
+  {
+    "source": "Headset",
+    "session": "R0020_M0170",
+    "speaker": "F_SPK0342",
+    "start": 21844640,
+    "stop": 21983040,
+    "pcm": "58ded8ce9430dfe20d8d35a5d6b298394ad6e96aecaed00c89961bd15f6e6a5d",
+    "ref": "91f1f90c86a7ea07af1947741a9ee8de169c7c0444f32fbcb4173629ea18035b",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  },
+  {
+    "source": "Headset",
+    "session": "R1019_M1945",
+    "speaker": "F_SPK1929",
+    "start": 28874880,
+    "stop": 28997760,
+    "pcm": "6adbe2c88ad71844d19d866713f6963acf7e26b6a65f193f3d3f422c0eda96dc",
+    "ref": "7f22bac4cd0607af69ad10dfa1b06940fcfc76edd644068cd1fd86155552a798",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  },
+  {
+    "source": "Headset",
+    "session": "R1019_M1948",
+    "speaker": "F_SPK1939",
+    "start": 14638080,
+    "stop": 14812640,
+    "pcm": "733965e46b16656619769f2e3e0cecaf4c2bec82275210e9cb9a7ef0324fd2b4",
+    "ref": "48526385c505be3a4c1828e96f710833cfcaaa89261b796ca082338abcc6fe47",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  },
+  {
+    "source": "Headset",
+    "session": "R1019_M1949",
+    "speaker": "M_SPK1942",
+    "start": 11525280,
+    "stop": 11580320,
+    "pcm": "89b6269e24c3096881404c49736a429ce929a5ea3fce9bf3d76a8a555472e6d7",
+    "ref": "959430c251f4584880b6166f67bc005a23dd84733801e97514255e2751069b98",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  },
+  {
+    "source": "Headset",
+    "session": "R1019_M1953",
+    "speaker": "M_SPK1946",
+    "start": 9748800,
+    "stop": 9852000,
+    "pcm": "f6a96c7bda7059379930a126ca20b49418d040433fd7c279e689895cbe54675f",
+    "ref": "9e61aac68a4129ef51e95bdd6d3a95381b9e36bdfb06d08ecbee0d259ac295f9",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  },
+  {
+    "source": "Headset",
+    "session": "R1019_M1954",
+    "speaker": "F_SPK1947",
+    "start": 7229600,
+    "stop": 7377440,
+    "pcm": "b219a8fde9c6cf0c391798a29e8679d14e26d75a491c4f907625b13e1be09ff8",
+    "ref": "a21aeae148902d806fa7ca471ca5001582018396b3e0a27e7800a48150575aab",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  },
+  {
+    "source": "Headset",
+    "session": "R1019_M1956",
+    "speaker": "F_SPK1950",
+    "start": 18599520,
+    "stop": 18709280,
+    "pcm": "9d0271b8ba0a2f743a3fd4c7de967417c21067c880743c28b03175a612ddd787",
+    "ref": "f4ad1434b3bed3ab087be743bd36d197ab92ba944d4e82e19faa6215b0816dc2",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  },
+  {
+    "source": "Headset",
+    "session": "R1019_M1975",
+    "speaker": "M_SPK1969",
+    "start": 6461280,
+    "stop": 6552320,
+    "pcm": "e283f9fd60151ca206b4b42b91c7bd21c0625bafc77b9eaef45660b04568913d",
+    "ref": "7ca68f6e94034075980946a6b5348df207a61e22af2ecf6de85ce71e0d55bfe7",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  },
+  {
+    "source": "Headset",
+    "session": "R1019_M1975",
+    "speaker": "M_SPK1969",
+    "start": 13795200,
+    "stop": 14046560,
+    "pcm": "ffb208d669de48d49ca1a08ae1da279e43cf1c730b7d69aee46b97f7b4401372",
+    "ref": "3afef6245ebbf3a6f3d6fce9579d026b394a5dbd77117fe3c1ac98d28443c848",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  },
+  {
+    "source": "Headset",
+    "session": "R1019_M1989",
+    "speaker": "M_SPK1983",
+    "start": 34723200,
+    "stop": 34872640,
+    "pcm": "a00d856f42bd71e36eee5dad2beda1ed9a4bc8b1c5a5e0a26946685945634434",
+    "ref": "fc313400dad141132b6743e540a86ab3e9eda9a65c98af941399194eb27d3999",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  },
+  {
+    "source": "Headset",
+    "session": "R1019_M1989",
+    "speaker": "M_SPK1984",
+    "start": 105600,
+    "stop": 253760,
+    "pcm": "f299cfd475f6e3bf3a1799d96da0fd8c9877d7f9226eda4f6c48f5d142d3700d",
+    "ref": "632caa37f18ac121a6688d2df858d247951526506f19a4ec3b0dda30afbff62a",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  },
+  {
+    "source": "Headset",
+    "session": "R1019_M1998",
+    "speaker": "F_SPK1993",
+    "start": 35525280,
+    "stop": 35600480,
+    "pcm": "b8e7b12210145428b60ce305b592fb336d9926448a3d9a13f2359f0000162a1c",
+    "ref": "af3729a1c328cc266a16a494747c118aef7a8b694975f29303ae9d0659e964ba",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  },
+  {
+    "source": "Headset",
+    "session": "R1019_M4017",
+    "speaker": "F_SPK4015",
+    "start": 23281120,
+    "stop": 23350400,
+    "pcm": "835e0c6214cff1d9822202bac659f9d0279fd148c3ccf113a0b7b97e019d8eab",
+    "ref": "8181b945ddb43c91475a309be284425a8f8a4acd3364e9d2a2e4c0ab5eb9ca76",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  },
+  {
+    "source": "Headset",
+    "session": "R1019_M4026",
+    "speaker": "F_SPK4024",
+    "start": 25978560,
+    "stop": 26105760,
+    "pcm": "b7c45a44da67dfa14471067e78f3bd4cb9c3d4e67adc3486e74739316c39b60b",
+    "ref": "81cd150a65d46fc982d259d4e09856efabd59eace2ab4285de20f6b90aa61cc3",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  },
+  {
+    "source": "Headset",
+    "session": "R1019_M4035",
+    "speaker": "M_SPK4036",
+    "start": 7656320,
+    "stop": 7724000,
+    "pcm": "823072e041fbdc1c2cb562be8864401627c18cc9c55b11c8dfc28ccf66859ec7",
+    "ref": "8f7a4196eb50597be176d08592bf417b71d637c53784c822d31ae0e6371a18ac",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  },
+  {
+    "source": "Headset",
+    "session": "R1019_M4043",
+    "speaker": "F_SPK4045",
+    "start": 22737760,
+    "stop": 22904000,
+    "pcm": "46948b7f576deea108aca6fe399d63132ab2f83681902b2d8578d8c87997e46e",
+    "ref": "4bf8711056ea24fd6e96fb4eed2dad0fe4b3e8db205d5bc10f4d28c970b019d5",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  },
+  {
+    "source": "Headset",
+    "session": "R1019_M4057",
+    "speaker": "F_SPK4062",
+    "start": 13442400,
+    "stop": 13488320,
+    "pcm": "d4b2b02d471a3fc69f95fc712936421598411249269212abaa2489b2ea99fabc",
+    "ref": "6913926cfc7a1b63d76155be46eeae06801fc6cee3130ab4cb7dd44a37a4e229",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  },
+  {
+    "source": "Headset",
+    "session": "R1019_M4063",
+    "speaker": "F_SPK4068",
+    "start": 12857440,
+    "stop": 12984800,
+    "pcm": "d8f4e8046e0cb0b1e10ed8acf0a21c24223c8002d3d7233b4670cb293969e4f7",
+    "ref": "01211febf4810b95e632bdfd8b3a8aab29902823118b20710e62e2577074d1d4",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  },
+  {
+    "source": "Headset",
+    "session": "R1021_M1932",
+    "speaker": "M_SPK1914",
+    "start": 13071360,
+    "stop": 13250720,
+    "pcm": "0af3076483cbefc3b9f6d45f110b4eedcb3d6903fbadc037837780972f6ec6f7",
+    "ref": "7047a079a459d0842763503697210b77a19c77eaf81b3fdd29fa1b7c90e30ef6",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  },
+  {
+    "source": "Headset",
+    "session": "R1021_M1940",
+    "speaker": "F_SPK1921",
+    "start": 12784000,
+    "stop": 12944320,
+    "pcm": "c5f550ac0c7a591f41758b37a124a1c72d9ec2fdeac190aa26614ee4f8681ca2",
+    "ref": "04a739df40213a2b8110c5b11d3a90db00979f20b9872162ff60bd1bb5421f47",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  },
+  {
+    "source": "Headset",
+    "session": "R1021_M1940",
+    "speaker": "M_SPK1922",
+    "start": 16890880,
+    "stop": 16969600,
+    "pcm": "11b6890d80e35db1342b894aa06241ad7caa55a1d5c5ee26df9b61bd6dc6b65f",
+    "ref": "61bb8cd222624e8e46d8efcf5ed61d754d4ba0ca5e0666dca4bd23ba4ba2001c",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  },
+  {
+    "source": "Headset",
+    "session": "R1019_M1989",
+    "speaker": "M_SPK1983",
+    "start": 23317920,
+    "stop": 23472320,
+    "pcm": "aec87abd7b3d23b34a9ff0522a56c01568cf8266699378536e1d3cf7a4fed3af",
+    "ref": "183405cb896e52d9afd94cbde4b7a4ef688ffa8cca0cd0ea1658756efb2af571",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  },
+  {
+    "source": "Headset",
+    "session": "R1021_M1940",
+    "speaker": "M_SPK1922",
+    "start": 22571040,
+    "stop": 22650880,
+    "pcm": "dbaaaa0a2dd9a9b6eb562b5f7eeb4922ef8833e4093f20cb447f533d64bc32a5",
+    "ref": "58171d8a5af497f569fbb171b981e5df7e49eb0d5759ae545753ffe72d1e348b",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  },
+  {
+    "source": "Headset",
+    "session": "R1019_M4070",
+    "speaker": "M_SPK4077",
+    "start": 18133440,
+    "stop": 18246880,
+    "pcm": "1b8731c5498494d348dbb1a22507d52bf9d5a3bcd41aa8224c7721d2d1628e21",
+    "ref": "32307c9aca2798c173a169363d8c98a737cad597986d7f432abf7e82ed8f9ca0",
+    "group": "keep",
+    "required": [],
+    "obsolete": []
+  }
+]

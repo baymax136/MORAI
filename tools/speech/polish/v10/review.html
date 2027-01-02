@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>MORAI-Polish 1.0 · 听写对照</title>
+<style>
+*{box-sizing:border-box}
+:root{font:15px/1.65 "Segoe UI","Microsoft YaHei",sans-serif;color:#152c33;background:#f5f7f6;--green:#00685e;--line:#d9e3e0;--muted:#516663}
+body{margin:0}
+main{max-width:1120px;margin:auto;padding:38px 26px 80px}
+header,.pairs,.row,.scores,.split{display:flex;gap:16px;align-items:center}
+header,.split{justify-content:space-between}
+h1{font-size:clamp(24px,4vw,36px);letter-spacing:-1px;margin:6px 0;line-height:1.25}
+small,p,label{color:var(--muted)}p{margin:5px 0}
+small{font-size:13px}
+.brand{color:var(--green);font-size:13px;font-weight:700;letter-spacing:1.25px}
+.wave{display:flex;align-items:center;gap:4px;min-height:52px}
+.wave i{width:5px;background:#178c7d;border-radius:10px}
+.wave i:nth-child(3n){background:#72b6ac}
+details,article,.card{background:white;border:1px solid var(--line);border-radius:15px}
+details{margin:23px 0;padding:14px 20px}summary{cursor:pointer;font-weight:600;color:var(--green)}
+h3{font-size:15px;margin:17px 0 4px}
+table{width:100%;border-collapse:collapse;text-align:right;font-variant-numeric:tabular-nums;border:0}
+th,td{padding:9px;border-bottom:1px solid #edf2f0;font-size:14px}
+td:first-child,th:first-child{text-align:left}th:nth-child(4),td:nth-child(4){color:var(--green);font-weight:600}
+th:nth-child(5),td:nth-child(5){color:var(--green);font-weight:600}
+td small{display:block;margin:3px 0 0;font-size:12px;color:#48645d}
+.wrap{overflow:auto}
+.scores{align-items:stretch;margin:18px 0;gap:12px;display:grid;grid-template-columns:repeat(3,1fr)}
+.card{padding:15px 20px;min-width:0}
+.primary{background:#0a514d;color:#fff;border-color:#0a514d}
+.primary small{color:#d7f1ea}
+b.score{display:block;font-size:clamp(20px,3vw,30px);font-variant-numeric:tabular-nums}
+button,select{font:inherit;background:white;color:#183733;min-height:39px;border:1px solid #cadbd6;border-radius:9px;padding:6px 12px;cursor:pointer}
+:focus-visible{outline:3px solid #0a8676;outline-offset:3px}
+button[aria-pressed=true]{color:white;background:#00685e;border-color:#00685e}
+.row{gap:10px;flex-wrap:wrap}
+select{max-width:100%}
+label{font-size:13px;display:flex;align-items:center;gap:8px}
+#list{display:grid;gap:12px}
+article{padding:16px 20px;overflow-wrap:anywhere}
+.index{color:#516663;letter-spacing:.4px;font-size:13px}
+article p{color:#163036;margin:3px 0;font-size:16px}
+article>p>small{display:inline-block;min-width:72px}
+.pairs{margin-top:12px;align-items:stretch}
+.pair{flex:1;min-width:0;background:#f3f6f6;border-radius:10px;padding:10px 14px}
+.ok{color:#00675c}.miss{color:#9b4f1b}
+.missbox{background:#fff5eb}
+.pair b{font-size:13px}
+#count{margin:13px 0 9px}
+@media(max-width:700px){
+main{padding:22px 12px 50px}.wave{display:none}.scores{gap:5px}
+.card{padding:11px 7px;border-radius:10px}.card small{display:block;font-size:11px}.card span{font-size:13px}
+label{width:100%;justify-content:space-between}
+select{min-width:68%}button{flex:1;padding:6px 5px}
+article,details{padding:12px}
+.pairs{flex-direction:column;gap:7px}article p{font-size:15px}
+td,th{white-space:nowrap}details>summary{font-size:14px}.split{gap:8px;flex-wrap:wrap}}
+</style>
+<main>
+<header><div><div class="brand">MORAI-POLISH　/　1.0</div><h1>听写纠错逐句对照</h1>
+<p>64 句口述 · 48 组跨段样本 · 同一份识别稿逐句对照</p></div><div class="wave" aria-hidden="true"></div></header>
+<details><summary>查看个人录音、真实对话和跨段测试汇总</summary>
+<h3>个人录音 · 字符匹配率，越高越好</h3>
+<div class="wrap"><table id="private"></table></div>
+<p>同一份 <span id="duration"></span> 秒录音，按五种初稿分别整理。只有手机初稿、实际采用稿和 0.6B 重识别提供二次复听。</p>
+<h3>新样本 · 上行是整句命中数，下行是字符错误率</h3>
+<div class="wrap"><table id="public"></table></div>
+<p id="crossInfo"></p>
+<p>前两行取自同一组 64 段 ASCEND 对话，人工标注要删除的口误。第三行的每组分两次合成，包含半句中断、换词重说、连续改口和正常接话。</p>
+<section id="control" hidden>
+<h3>说吧 4B · 语言字段复测</h3>
+<p>逐句结果采用与 0.9 相同的听写参数。复测仅把语言字段从英文改为中文。两次都只给中文听写稿。</p>
+<div class="wrap"><table id="labels"></table></div>
+</section>
+</details>
+<div class="row">
+<button id="voice" aria-pressed="true">合成语音</button><button id="text" aria-pressed="false">直接输入</button><button id="pairs" aria-pressed="false">跨段重说</button>
+<label>样本类型<select id="group" aria-label="样本类型"><option value="">全部类型</option></select></label>
+<label>对照模型<select id="other" aria-label="对照模型"><option value="4B">说吧 4B</option><option>0.9</option><option value="asr">原稿</option></select></label>
+</div>
+<div id="scores" class="scores"></div>
+<div class="split"><small>整句命中忽略常见标点、空白及大小写。误改指原本命中的句子被改错。</small>
+<label>显示<select id="show" aria-label="显示"><option value="">全部句子</option><option value="win">只有 1.0 命中</option><option value="loss">只有对照命中</option><option value="miss">1.0 未命中</option><option value="risk">原本正确被改错</option><option value="diff">两版输出不同</option></select></label></div>
+<p id="count" role="status"></p><div id="list"></div>
+</main>
+<script>
+const data=/* local results */;
+const $=x=>document.getElementById(x), el=(tag,cls,s)=>{const e=document.createElement(tag);e.className=cls;e.textContent=s;return e};
+[10,23,14,35,54,41,15,28,14,42,31,15,9].forEach(h=>{const e=el('i','','');e.style.height=h+'px';document.querySelector('.wave').append(e)});
+function table(id,heads,rows){
+ const head=el('tr','','');heads.forEach(h=>head.append(el('th','',h)));$(id).append(head);
+ for(const row of rows){const tr=el('tr','','');row.forEach(v=>tr.append(el('td','',v)));$(id).append(tr)}
+}
+const personal={phone:'手机初稿',accepted:'实际采用稿',paired:'0.6B 重识别',fixed:'1.7B 分段识别',full:'1.7B 完整音轨'};
+$('duration').textContent=(data.duration/1000).toFixed(3);
+const field={text:'直接输入',voice:'合成语音',manual:'自然对话 · 逐字稿',natural:'自然对话 · 识别稿',pairs:'分两次合成 · 跨段'};
+table('private',['输入','初稿','0.9','1.0 常规','1.0 复听','说吧 4B'],Object.entries(personal).map(([k,n])=>[n,...['asr','0.9','base','1.0','4B'].map(m=>m==='1.0'&&['fixed','full'].includes(k)?'—':data.personal.find(r=>r[0]===k&&r[1]===m)[2].toFixed(2)+'%')]));
+table('public',['输入','初稿','0.9','1.0 常规','1.0 复听','说吧 4B'],data.ambience.map(([k,d])=>[field[k],...['asr','0.9','base','1.0','4B'].map(m=>m==='1.0'&&!['pairs'].includes(k)?'—':d[m].exact+' / '+d[m].n)]));
+for (const [i,[suite,result]] of data.ambience.entries()){
+ const row=$('public').rows[i+1];
+ ['asr','0.9','base','1.0','4B'].forEach((m,j)=>{
+   if(m==='1.0' && !['pairs'].includes(suite)) return;
+   row.cells[j+1].append(el('small','',result[m].cer.toFixed(2)+'%'));
+ });
+}
+if(data.controls){
+ $('control').hidden=false;
+ const rows=data.controls.map(([k,a,b,n])=>[field[k],a+' / '+n,b+' / '+n]);
+ for(const [k,v] of data.personalAlt||[]){
+   const orig=data.personal.find(r=>r[0]===k&&r[1]==='4B')[2];
+   rows.push([personal[k],orig.toFixed(2)+'%',v.toFixed(2)+'%']);
+ }
+ table('labels',['输入','原听写参数','中文字段'],rows);
+}
+const t=data.trace;
+$('crossInfo').textContent='跨段合成组复听 '+(t.listened||0)+' 处，改变输出 '+(t.different||0)+' 条。整句由错转对 '+t.recheckGain+' 条，由对转错 '+t.recheckLoss+' 条。';
+function groups(){
+ const old=$('group').value;
+ $('group').replaceChildren(new Option('全部类型',''));
+ const current=new Set(data.rows.filter(r=>r.suite===suite).map(r=>r.group));
+ for(const group of current)$('group').append(new Option(group,group));
+ if(current.has(old))$('group').value=old;
+}
+let suite='voice';groups();
+const labels={'4B':'说吧 4B','0.9':'0.9','1.0':'1.0',base:'1.0 常规',asr:'原稿'};
+function render(){
+ const compare=$('other').value,mode=$('show').value;
+ const group=data.rows.filter(r=>r.suite===suite&&(!$('group').value||r.group===$('group').value));
+ $('scores').replaceChildren();
+ for(const m of ['asr','1.0',compare]){
+  const a=el('div','card'+(m==='1.0'?' primary':''),'');
+  const total=group.filter(r=>r.exact[m]).length;
+  const damage=group.filter(r=>r.exact.asr&&!r.exact[m]).length;
+  a.append(el('span','',labels[m]),el('b','score',total+' / '+group.length),el('small','',m==='asr'?'原稿已命中':'整句命中 · 误改 '+damage));
+  $('scores').append(a);
+ }
+ const filtered=group.filter(r=>{
+  const a=r.exact['1.0'],b=r.exact[compare];
+  return !mode||({win:a&&!b,loss:!a&&b,miss:!a,risk:r.exact.asr&&(!a||!b),diff:r.output['1.0']!==r.output[compare]})[mode];
+ });
+ $('count').textContent=filtered.length?'显示 '+filtered.length+' 条，分数按所选类型统计。':'没有符合条件的句子。';
+ $('list').replaceChildren();
+ for(const r of filtered){
+  const card=el('article','','');
+  const top=el('div','split index','');
+  top.append(el('span','','#'+String(r.id).padStart(2,'0')+'　'+r.group),el('span','',r.stats.joined?'合并重说':r.stats.generated?'已运行生成复核':r.stats.literal?'原样保留':'快速整理'));card.append(top);
+  for(const [tag,v] of [[suite==='text'?'输入':'识别稿',r.input],['参考稿',r.expected]]){
+    const line=el('p','','');line.append(el('small','',tag),document.createTextNode(v));card.append(line);
+  }
+  const pair=el('div','pairs','');
+  for(const m of ['1.0',compare]){
+    const hit=r.exact[m],box=el('div','pair'+(hit?'':' missbox'),'');
+    box.append(el('b',hit?'ok':'miss',labels[m]+'　'+(hit?'命中':r.exact.asr?'误改':'未命中')),el('p','',r.output[m]||'（空输出）'));
+    pair.append(box);
+  }
+  card.append(pair);$('list').append(card);
+ }
+}
+for(const key of ['text','voice','pairs'])$(key).onclick=()=>{suite=key;groups();for(const k of ['text','voice','pairs'])$(k).setAttribute('aria-pressed',k===key);render()};
+for(const key of ['group','other','show'])$(key).onchange=render;
+render();
+</script>
+</html>

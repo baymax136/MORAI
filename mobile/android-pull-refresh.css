@@ -1,0 +1,53 @@
+/* Only the header starts the gesture. The message list keeps native scrolling. */
+.topbar:has(#settings-trigger[aria-expanded=false]) { touch-action: none; user-select: none; }
+
+/* This row sits in the space revealed by the gesture. It has no idle footprint. */
+.android-pull-refresh {
+  position: absolute;
+  inset: 100% 0 auto;
+  height: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .5em;
+  pointer-events: none;
+  font-size: calc(clamp(13px, 13px * var(--text-scale, 1), 16px) / var(--page-scale, 1));
+  line-height: 1.4;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.android-pull-refresh[hidden] { display: none; }
+.android-pull-refresh[data-state=pull] { opacity: clamp(0, var(--progress) * 2 - .45, 1); }
+.android-pull-refresh[data-state=ready] { color: var(--ink); }
+.android-pull-refresh svg { width: 1.5em; height: 1.5em; }
+.android-pull-refresh :is(circle, path) { transform-origin: center; }
+.android-pull-refresh .refresh-progress {
+  transform: rotate(72deg);
+  stroke-dashoffset: calc(100 - 80 * var(--progress, 1));
+}
+.android-pull-refresh .refresh-tip { transform: rotate(calc(288deg * var(--progress, 1) - 198deg)); }
+.android-pull-refresh :is(.refresh-check, .refresh-error),
+.android-pull-refresh[data-state=busy] .refresh-tip,
+.android-pull-refresh:is([data-state=done], [data-state=failed]) :is(.refresh-tip, .refresh-progress) { display: none; }
+.android-pull-refresh[data-state=busy] .refresh-progress { stroke-dashoffset: 28; }
+.android-pull-refresh[data-state=done] .refresh-check { display: block; color: var(--good); }
+.android-pull-refresh[data-state=failed] .refresh-error { display: block; color: var(--danger); }
+
+@keyframes android-refresh-spin { to { transform: rotate(432deg); } }
+@keyframes android-refresh-check { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  :is(#viewport, .android-pull-refresh)[data-pull-motion=settle] {
+    transition: transform .32s cubic-bezier(.2,.9,.28,1.16), clip-path .32s cubic-bezier(.2,.9,.28,1.16),
+      height .32s cubic-bezier(.2,.9,.28,1.16);
+  }
+  :is(#viewport, .android-pull-refresh)[data-pull-motion=return] {
+    transition: transform .26s ease-out, clip-path .26s ease-out, height .26s ease-out, opacity .14s ease-out;
+  }
+  .android-pull-refresh[data-pull-motion=return] { opacity: 0; }
+  .android-pull-refresh[data-state=busy] .refresh-progress { animation: android-refresh-spin .8s linear infinite; }
+  .android-pull-refresh[data-state=done] .refresh-check {
+    stroke-dasharray: 1;
+    animation: android-refresh-check .22s ease-out;
+  }
+}

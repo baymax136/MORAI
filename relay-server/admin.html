@@ -1,0 +1,630 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" type="image/svg+xml" href="/morai-icon.svg">
+  <title>MORAI 公网中继 · 管理后台</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #050b16;
+      --panel: rgba(12, 26, 48, 0.94);
+      --line: rgba(80, 156, 226, 0.24);
+      --blue: #3b9cff;
+      --cyan: #46dcff;
+      --green: #3ee6b3;
+      --red: #ff7b7b;
+      --text: #e5f0ff;
+      --muted: #8ca7c7;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 24px 16px 48px; min-height: 100vh; font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; color: var(--text); background: var(--bg); }
+    main { max-width: 1080px; margin: 0 auto; }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 20px; flex-wrap: wrap; }
+    h1 { margin: 0; font-size: 22px; }
+    h2 { margin: 0 0 12px; font-size: 16px; color: #dceeff; }
+    .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; margin-bottom: 16px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+    .stat { padding: 12px; border-radius: 10px; border: 1px solid #28476488; background: #08182b; }
+    .stat small { display: block; color: var(--muted); font-size: 12px; }
+    .stat strong { display: block; margin-top: 4px; font-size: 20px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
+    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 5px; }
+    input, select, textarea {
+      padding: 9px 10px; border-radius: 8px; border: 1px solid #315577;
+      background: #07182a; color: var(--text); font: inherit;
+    }
+    textarea { width: 100%; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+    .btn {
+      padding: 8px 13px; border-radius: 8px; border: 1px solid #365775;
+      background: #10243a; color: #d5e8ff; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    .btn.primary { background: linear-gradient(135deg, #1976d2, #1252a4); border-color: #52baff66; color: #fff; }
+    .btn.danger { border-color: rgba(255, 123, 123, 0.45); color: #ffb3b3; }
+    .btn.sm { padding: 5px 9px; font-size: 12px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 9px 8px; border-bottom: 1px solid rgba(80, 156, 226, 0.16); text-align: left; vertical-align: middle; }
+    th { color: var(--muted); font-weight: 600; font-size: 12px; }
+    .table-wrap { overflow-x: auto; }
+    .msg { font-size: 13px; min-height: 18px; color: var(--cyan); margin: 8px 0 0; }
+    .msg.err { color: var(--red); }
+    .help, #shares-body small { color: var(--muted); font-size: 12px; line-height: 1.6; }
+    #shares-body small { display: block; }
+    #shares-body td { min-width: 100px; font-variant-numeric: tabular-nums; }
+    #shares-body td:first-child { min-width: 200px; max-width: 270px; overflow-wrap: anywhere; }
+    #shares-body td:last-child { min-width: 130px; }
+    #shares-body button + button { margin-left: 6px; }
+    #share-policy { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
+    #share-policy summary { font-size: 14px; cursor: pointer; }
+    .btn:disabled { opacity: .45; cursor: default; }
+    .access-card { max-width: 410px; margin: 9vh auto 0; padding: clamp(20px, 5vw, 32px); }
+    .access-card h2 { font-size: 21px; margin-bottom: 6px; }
+    .access-card form { display: grid; gap: 16px; margin-top: 22px; }
+    .access-card label { font-size: 14px; margin: 0; }
+    .access-card input { width: 100%; margin-top: 7px; font-size: 16px; padding: 11px; display: block; }
+    .access-card .btn { padding: 12px; font-size: 15px; }
+    .access-card input:focus { outline: 2px solid var(--blue); outline-offset: 2px; }
+    .access-card p { margin-bottom: 0; }
+    #credentials-card:not([hidden]) ~ #admin-main { display: none; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>MORAI 公网中继 · 订阅管理后台</h1>
+      <div class="row">
+        <button id="refresh-btn" class="btn" type="button" hidden>刷新数据</button>
+        <button id="account-btn" class="btn" type="button" hidden>账号与密码</button>
+        <button id="logout-btn" class="btn" type="button" hidden>退出后台</button>
+      </div>
+    </header>
+
+    <section id="login-card" class="card access-card" hidden>
+      <h2>管理员登录</h2>
+      <p class="help">主站和备用站使用同一个管理员账号。</p>
+      <form id="admin-login-form" method="post" autocomplete="on">
+        <label>管理员账号
+          <input id="admin-username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="48" required>
+        </label>
+        <label>密码
+          <input id="admin-password" type="password" name="password" autocomplete="current-password" maxlength="256" required>
+        </label>
+        <button class="btn primary" type="submit">进入管理后台</button>
+      </form>
+      <p id="login-msg" class="msg" role="status"></p>
+    </section>
+    <section id="credentials-card" class="card access-card" hidden>
+      <h2 id="credentials-title">账号与密码</h2>
+      <p class="help" id="credentials-hint"></p>
+      <form id="credentials-form" method="post">
+        <label>管理员账号
+          <input id="account-name" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="48" required>
+        </label>
+        <label id="current-label">当前密码
+          <input id="current-password" type="password" name="currentPassword" autocomplete="current-password" maxlength="256">
+        </label>
+        <label>新密码
+          <input id="new-password" type="password" name="newPassword" autocomplete="new-password" placeholder="至少 15 个字符，可使用长口令" minlength="15" maxlength="256" required>
+        </label>
+        <label>确认新密码
+          <input id="confirm-password" type="password" name="confirmPassword" autocomplete="new-password" minlength="15" maxlength="256" required>
+        </label>
+        <button id="save-account" class="btn primary" type="submit">保存设置</button>
+        <button id="cancel-account" class="btn" type="button">取消</button>
+      </form>
+      <p id="credentials-msg" class="msg" role="status"></p>
+    </section>
+
+    <section id="admin-main" hidden>
+      <div class="card">
+        <div class="grid">
+          <div class="stat"><small>当前节点 / 数据库</small><strong id="s-node">—</strong></div>
+          <div class="stat"><small>注册用户</small><strong id="s-users">0</strong></div>
+          <div class="stat"><small>在线电脑主机</small><strong id="s-hosts">0</strong></div>
+          <div class="stat"><small>活跃加密隧道</small><strong id="s-tunnels">0</strong></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <h2>公网中继使用与转化</h2>
+          <select id="signup-period" aria-label="统计注册时间">
+            <option value="7">近 7 天注册</option><option value="30">近 30 天注册</option>
+            <option value="90" selected>近 90 天注册</option>
+          </select>
+        </div>
+        <div class="grid" id="signup-results" aria-live="polite"></div>
+        <p>按 UTC 自然日统计功能启用后注册的账号。回访以注册后指定日期内本人接通中继为准，仅计已过完整观察期的账号。付费要求有正金额订单，重复购买只计一次。局域网直连、赠送套餐与访客连接不计入。</p>
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <h2>公网分享管理</h2>
+          <form id="shares-form" class="row">
+            <input id="shares-search" aria-label="搜索分享" type="search" placeholder="标题 / 邮箱 / 分享编号">
+            <select id="shares-state" aria-label="分享状态">
+              <option value="">全部状态</option><option value="active">有效</option><option value="disabled">已禁用</option>
+              <option value="terminated">已终止</option><option value="revoked">已撤销</option><option value="expired">已到期</option>
+            </select>
+            <button class="btn sm" type="submit">查询分享</button>
+          </form>
+        </div>
+        <p class="help">访客按每条链接的浏览器标识估算。打开次数按成功连接计算，重连会再次计数。带宽为近期上下行加密数据的合计速率，流量为累计值。每 5 秒刷新，仅包含公网中继分享。</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>分享标题 / 账号</th><th>状态 / 到期时间</th><th>访客 / 打开</th><th>在线 / 带宽</th><th>累计流量</th><th>管理</th></tr></thead>
+            <tbody id="shares-body"></tbody>
+          </table>
+        </div>
+        <div class="row" style="margin-top:12px;align-items:center">
+          <button id="shares-prev" class="btn sm" disabled>上一页</button>
+          <span id="shares-page" class="help"></span>
+          <button id="shares-next" class="btn sm" disabled>下一页</button>
+        </div>
+        <p class="msg" role="status" id="shares-msg"></p>
+        <details id="share-policy">
+          <summary>分享文字审核与敏感词</summary>
+          <p class="help">词表会下发至分享电脑。命中时拒绝创建，新增规则还会撤销已命中的会话或标题，网页文本按请求拦截。未覆盖图像、语音、视频、实时流和部分动态内容。发现违规可按分享编号禁用或终止。</p>
+          <form id="policy-form">
+            <label for="policy-words">每行一个词，最多 256 个，每个最多 64 个字符。忽略大小写、空格与标点。</label>
+            <textarea id="policy-words" rows="6" disabled></textarea>
+            <button class="btn primary sm" type="submit" id="policy-save" disabled>保存并同步词表</button>
+            <p id="policy-msg" class="msg" role="status"></p>
+          </form>
+        </details>
+      </div>
+      <div class="card">
+        <h2>批量生成订阅卡密（兑换码）</h2>
+        <form id="gen-form" class="row">
+          <div>
+            <label for="gen-plan">套餐</label>
+            <select id="gen-plan">
+              <option value="basic">标准版（2 台电脑）</option>
+              <option value="pro" selected>专业版（5 台电脑）</option>
+              <option value="team">团队版（15 台电脑）</option>
+            </select>
+          </div>
+          <div>
+            <label for="gen-days">有效天数</label>
+            <input id="gen-days" type="number" min="1" max="3650" value="30" style="width:100px;">
+          </div>
+          <div>
+            <label for="gen-count">生成数量</label>
+            <input id="gen-count" type="number" min="1" max="100" value="5" style="width:90px;">
+          </div>
+          <div style="flex:1;min-width:160px;">
+            <label for="gen-note">批次备注</label>
+            <input id="gen-note" type="text" placeholder="例如：12月月卡批次" style="width:100%;">
+          </div>
+          <button class="btn primary" type="submit">生成卡密</button>
+        </form>
+        <div id="gen-output-wrap" style="margin-top:12px;" hidden>
+          <textarea id="gen-output" rows="4" readonly></textarea>
+          <button id="copy-codes" class="btn sm" type="button" style="margin-top:6px;">一键复制新生成卡密</button>
+        </div>
+        <p id="gen-msg" class="msg"></p>
+      </div>
+
+      <div class="card">
+        <h2>公测批次</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>批次</th><th>已兑换 / 总量</th><th>状态</th><th>操作</th></tr></thead>
+            <tbody id="beta-body"></tbody>
+          </table>
+        </div>
+        <p id="beta-msg" class="msg"></p>
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+          <h2 style="margin:0;">用户订阅管理</h2>
+          <form id="search-form" class="row">
+            <input id="user-search" type="search" placeholder="搜索邮箱 / 昵称 / KeyID">
+            <button class="btn sm" type="submit">搜索</button>
+          </form>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>用户</th><th>套餐</th><th>状态 / 到期</th><th>主机配额</th><th>快捷操作</th></tr>
+            </thead>
+            <tbody id="users-body"></tbody>
+          </table>
+        </div>
+        <p id="users-msg" class="msg"></p>
+      </div>
+
+      <div class="card">
+        <h2>最近卡密记录</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>卡密</th><th>套餐 / 天数</th><th>状态</th><th>备注</th><th>创建时间</th></tr>
+            </thead>
+            <tbody id="codes-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    let setupTicket = /^#setup=([\w-]{43})$/.exec(location.hash)?.[1] || '';
+    if (location.hash) history.replaceState(null, '', location.pathname);
+    let adminName = '';
+    function showLogin() {
+      adminName = '';
+      $('login-card').hidden = false;
+      for (const id of ['admin-main', 'account-btn', 'refresh-btn', 'logout-btn', 'credentials-card']) $(id).hidden = true;
+      $('signup-results').replaceChildren();
+      $('credentials-form').reset();
+      $('admin-password').value = '';
+      $('policy-words').value = $('gen-output').value = '';
+      $('policy-words').disabled = $('policy-save').disabled = true;
+      $('share-policy').open = false;
+      $('gen-output-wrap').hidden = true;
+      for (const id of ['users-body','shares-body','codes-body','beta-body']) $(id).replaceChildren();
+    }
+    function showCredentials() {
+      const setup = Boolean(setupTicket);
+      $('login-card').hidden = true;
+      $('credentials-card').hidden = false;
+      $('credentials-title').textContent = setup ? '设置管理员账号和密码' : '账号与密码';
+      $('credentials-hint').textContent = setup ? '自行填写管理员账号和密码。保存后即可登录主站和备用站。' :
+        '保存后，其他设备和另一个站点都需要使用新密码登录。';
+      $('credentials-form').reset();
+      $('account-name').value = adminName || 'admin';
+      $('current-label').hidden = $('current-password').disabled = setup;
+      $('current-password').required = !setup;
+      $('save-account').textContent = setup ? '设置并登录' : '保存设置';
+      $('cancel-account').textContent = setup ? '返回登录' : '取消';
+      setMsg('credentials-msg', '');
+      $('account-name').focus();
+    }
+    const setMsg = (id, text, isErr = false) => {
+      const el = $(id);
+      el.textContent = text || '';
+      el.className = isErr ? 'msg err' : 'msg';
+    };
+
+    async function api(path, body) {
+      const res = await fetch(path, body === undefined ? { cache: 'no-store' } : {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401 && path !== '/api/admin/login') {
+        const hadSession = Boolean(adminName);
+        showLogin();
+        if (hadSession) setMsg('login-msg', '登录已失效，请重新登录。', true);
+      }
+      if (!res.ok) throw new Error(data.error || '请求失败');
+      return data;
+    }
+
+    const shareApi = '/api/admin/shares';
+    const shareStates = { active: '有效', disabled: '已禁用', terminated: '已终止', revoked: '已撤销', expired: '已到期' };
+    const shareKinds = { chat: '会话', html: '网页', site: '网站', audio: '音频', video: '视频' };
+    const localTime = ms => new Date(ms).toLocaleString('zh-CN', { hour12: false });
+    function units(n, rate = false) {
+      const base = rate ? 1000 : 1024;
+      const labels = rate ? ['bit/s', 'kbit/s', 'Mbit/s', 'Gbit/s'] : ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+      let i = 0;
+      while (i < labels.length - 1 && n >= base) { i++; n /= base; }
+      return n.toFixed(i ? 1 : 0) + ' ' + labels[i];
+    }
+    let sharePage = 1, shareSearch = '', shareState = '', shareRequest = 0;
+    async function changeShare(row, action) {
+      const operation = { enable: '恢复', disable: '禁用', terminate: '永久终止' }[action];
+      const warning = action === 'terminate' ? '原链接无法恢复，分享电脑联网后将删除本机记录。' :
+        action === 'disable' ? '将断开现有访客，到期前可以恢复。' : '原链接将重新开放。';
+      if (!confirm('确定' + operation + '「' + row.title + '」？' + warning)) return;
+      const reason = action === 'enable' ? '' : prompt('操作原因（选填，最多 200 个字符）', '');
+      if (reason == null) return;
+      try {
+        await api(shareApi + '/update', { id: row.id, action, reason });
+        setMsg('shares-msg', '已' + operation + '「' + row.title + '」。');
+      } catch (err) { setMsg('shares-msg', err.message, true); }
+      await loadShares();
+    }
+    function shareRow(row) {
+      const tr = document.createElement('tr');
+      function cell(label, ...details) {
+        const td = tr.insertCell();
+        td.textContent = label;
+        for (const text of details.filter(Boolean)) {
+          const line = document.createElement('small');
+          line.textContent = text;
+          td.append(line);
+        }
+        return td;
+      }
+      cell(row.title, shareKinds[row.kind] + ' · ' + (row.email || '独立密钥'), row.id, row.node);
+      cell(shareStates[row.state], localTime(row.expiresAt), row.reason).style.color = row.state === 'active' ? 'var(--green)' : 'var(--red)';
+      cell(row.visitors + ' / ' + row.opens, row.lastAt && '最近访问 ' + localTime(row.lastAt));
+      cell(row.online + ' 个连接', units(row.bps, true));
+      cell(units(row.upBytes + row.downBytes), '上行 ' + units(row.upBytes), '下行 ' + units(row.downBytes));
+      const ops = tr.insertCell();
+      if (['active','disabled'].includes(row.state)) {
+        for (const action of [row.state === 'active' ? 'disable' : 'enable', 'terminate']) {
+          const btn = document.createElement('button');
+          btn.className = 'btn sm' + (action === 'terminate' ? ' danger' : '');
+          btn.textContent = { disable: '禁用', enable: '恢复', terminate: '终止' }[action];
+          btn.onclick = () => void changeShare(row, action);
+          ops.append(btn);
+        }
+      } else ops.textContent = '已结束';
+      return tr;
+    }
+    async function loadShares() {
+      const request = ++shareRequest;
+      try {
+        const data = await api(shareApi + '?' + new URLSearchParams({ page: sharePage, search: shareSearch, state: shareState }));
+        if (request !== shareRequest || $('admin-main').hidden) return;
+        $('shares-body').replaceChildren(...data.shares.map(shareRow));
+        $('shares-page').textContent = data.shares.length ? '第 ' + sharePage + ' 页' : '暂无匹配的分享';
+        $('shares-prev').disabled = sharePage <= 1;
+        $('shares-next').disabled = !data.more;
+      } catch (err) { setMsg('shares-msg', err.message, true); }
+    }
+    $('shares-form').onsubmit = e => {
+      e.preventDefault();
+      shareSearch = $('shares-search').value.trim();
+      shareState = $('shares-state').value;
+      sharePage = 1;
+      void loadShares();
+    };
+    $('shares-state').onchange = () => $('shares-form').requestSubmit();
+    $('shares-prev').onclick = () => { sharePage--; void loadShares(); };
+    $('shares-next').onclick = () => { sharePage++; void loadShares(); };
+    setInterval(() => {
+      if (!document.hidden && !$('admin-main').hidden && $('credentials-card').hidden) void loadShares();
+    }, 5000);
+    $('share-policy').ontoggle = async () => {
+      if (!$('share-policy').open || !$('policy-words').disabled) return;
+      try {
+        const { words } = await api(shareApi + '/policy');
+        $('policy-words').value = words.join('\n');
+        $('policy-save').disabled = $('policy-words').disabled = false;
+      } catch (err) { setMsg('policy-msg', err.message, true); }
+    };
+    $('policy-form').onsubmit = async e => {
+      e.preventDefault();
+      const words = $('policy-words').value.split(/\r?\n/).map(w => w.trim()).filter(Boolean);
+      if (!confirm(words.length ? '同步词表并重新检查现有分享？命中的会话和标题将永久撤销。' : '清空全部敏感词并停止文字拦截？')) return;
+      try {
+        const result = await api(shareApi + '/policy', { words });
+        $('policy-words').value = result.words.join('\n');
+        setMsg('policy-msg', '已保存 ' + result.words.length + ' 个敏感词。');
+        await loadShares();
+      } catch (err) { setMsg('policy-msg', err.message, true); }
+    };
+    let reportVersion = 0;
+    async function loadMetrics() {
+      const version = ++reportVersion;
+      const box = $('signup-results');
+      try {
+        const data = await api('/api/admin/signup-metrics?days=' + $('signup-period').value);
+        if (version !== reportVersion || $('admin-main').hidden) return;
+        const ratio = (n, total) => total ? (n / total * 100).toFixed(1) + '%（' + n + '/' + total + '）' : '暂无完整样本';
+        const values = [
+          ['纳入统计的新注册', data.signups], ['已连接电脑', ratio(data.connected, data.signups)],
+          ['注册后付费', ratio(data.paid, data.signups)], ['试用后付费', ratio(data.converted, data.trials)],
+          ...[1, 7, 30].map(d => ['第 ' + d + ' 天回访', ratio(data['r' + d], data['n' + d])])
+        ];
+        box.replaceChildren(...values.map(([label, value]) => {
+          const stat = document.createElement('div');
+          stat.className = 'stat';
+          const title = document.createElement('small'), amount = document.createElement('strong');
+          title.textContent = label;
+          amount.textContent = value;
+          stat.append(title, amount);
+          return stat;
+        }));
+      } catch {
+        if (version === reportVersion) box.textContent = '暂时无法读取统计，请稍后刷新。';
+      }
+    }
+    $('signup-period').addEventListener('change', loadMetrics);
+    async function loadOverview() {
+      const q = $('user-search').value.trim();
+      try {
+        const data = await api('/api/admin/overview' + (q ? '?' + new URLSearchParams({ search: q }) : ''));
+        adminName = data.adminUsername || '';
+        $('account-btn').hidden = !adminName;
+        $('credentials-card').hidden = true;
+        $('login-card').hidden = true;
+        $('admin-main').hidden = false;
+        void loadShares();
+        void loadMetrics();
+        $('refresh-btn').hidden = false;
+        $('logout-btn').hidden = false;
+
+        $('s-node').textContent = `${data.nodeId} / ${data.dbBackend}`;
+        $('s-users').textContent = String(data.stats.totalUsers);
+        $('s-hosts').textContent = String(data.stats.onlineHosts);
+        $('s-tunnels').textContent = String(data.stats.activeTunnels);
+
+        const tbody = $('users-body');
+        tbody.replaceChildren(...data.users.map(u => {
+          const tr = document.createElement('tr');
+          const c1 = document.createElement('td');
+          c1.innerHTML = `<strong></strong><br><small style="color:#8ca7c7"></small>`;
+          c1.querySelector('strong').textContent = `${u.displayName || '—'} (${u.email})`;
+          c1.querySelector('small').textContent = u.keyPreview;
+
+          const c2 = document.createElement('td');
+          c2.textContent = u.planLabel || u.plan;
+
+          const c3 = document.createElement('td');
+          const expText = u.expiresAt ? new Date(u.expiresAt).toLocaleString('zh-CN') : '未激活';
+          c3.textContent = u.betaActive ? '公测期间有效' : `${u.subscriptionActive ? `有效 (${u.remainingDays}天)` : u.status === 'suspended' ? '已封禁' : '已到期'} · ${expText}`;
+
+          const c4 = document.createElement('td');
+          c4.textContent = `${u.onlineHosts || 0} / ${u.betaActive ? '不限' : u.maxHosts} 台`;
+
+          const c5 = document.createElement('td');
+          const ops = [
+            ['+30天(Pro)', { userId: u.id, plan: 'pro', addDays: 30 }],
+            ['+365天(Pro)', { userId: u.id, plan: 'pro', addDays: 365 }],
+            [u.status === 'suspended' ? '恢复' : '封禁', { userId: u.id, status: u.status === 'suspended' ? 'active' : 'suspended' }, u.status !== 'suspended']
+          ];
+          for (const [label, patch, isDanger] of ops) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'btn sm' + (isDanger ? ' danger' : '');
+            b.style.marginRight = '6px';
+            b.textContent = label;
+            b.addEventListener('click', async () => {
+              try {
+                await api('/api/admin/users/update', patch);
+                setMsg('users-msg', `已更新用户 ${u.email}。`);
+                await loadOverview();
+              } catch (err) {
+                setMsg('users-msg', err.message, true);
+              }
+            });
+            c5.append(b);
+          }
+          tr.append(c1, c2, c3, c4, c5);
+          return tr;
+        }));
+
+        $('beta-body').replaceChildren(...data.betaBatches.map(batch => {
+          const tr = document.createElement('tr');
+          const state = batch.closedAt ? `已结束 · ${new Date(batch.closedAt).toLocaleString('zh-CN')}` : '进行中';
+          for (const value of [batch.batchId, `${batch.used} / ${batch.count}`, state]) {
+            tr.insertCell().textContent = value;
+          }
+          const action = tr.insertCell();
+          if (!batch.closedAt) {
+            const button = document.createElement('button');
+            button.className = 'btn sm';
+            button.textContent = '结束公测';
+            button.addEventListener('click', async () => {
+              if (!confirm(`结束批次 ${batch.batchId}？未兑换的公测码将失效，已开通的公测权益将收回。`)) return;
+              button.disabled = true;
+              try {
+                await api('/api/admin/beta-codes/close', { batchId: batch.batchId });
+                setMsg('beta-msg', '公测批次已结束。');
+                await loadOverview();
+              } catch (err) {
+                setMsg('beta-msg', err.message, true);
+                button.disabled = false;
+              }
+            });
+            action.append(button);
+          }
+          return tr;
+        }));
+
+        const cbody = $('codes-body');
+        cbody.replaceChildren(...data.redeemCodes.map(c => {
+          const tr = document.createElement('tr');
+          const cells = [
+            c.code,
+            `${c.planLabel} · ${c.durationDays}天`,
+            c.status === 'unused' ? '未使用' : c.status === 'used' ? '已使用' : c.status,
+            c.batchNote || '—',
+            new Date(c.createdAt).toLocaleString('zh-CN')
+          ];
+          for (const text of cells) {
+            const td = document.createElement('td');
+            td.textContent = text;
+            tr.append(td);
+          }
+          return tr;
+        }));
+      } catch (err) {
+        showLogin();
+        if (err.message !== '请先登录管理后台。') setMsg('login-msg', err.message, true);
+      }
+    }
+
+    $('admin-login-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const button = e.currentTarget.querySelector('button');
+      button.disabled = true;
+      setMsg('login-msg', '正在验证…');
+      try {
+        await api('/api/admin/login', { username: $('admin-username').value, password: $('admin-password').value });
+        $('admin-password').value = '';
+        setMsg('login-msg', '');
+        await loadOverview();
+      } catch (err) {
+        setMsg('login-msg', err.message, true);
+      } finally { button.disabled = false; }
+    });
+
+    $('account-btn').onclick = showCredentials;
+    $('cancel-account').onclick = () => {
+      $('credentials-form').reset();
+      $('credentials-card').hidden = true;
+      if (setupTicket) { setupTicket = ''; void loadOverview(); }
+    };
+    $('credentials-form').onsubmit = async e => {
+      e.preventDefault();
+      const password = $('new-password').value;
+      if (password !== $('confirm-password').value) return setMsg('credentials-msg', '两次输入的新密码不一致。', true);
+      const body = { username: $('account-name').value, password };
+      if (setupTicket) body.ticket = setupTicket;
+      else body.currentPassword = $('current-password').value;
+      $('save-account').disabled = true;
+      $('cancel-account').disabled = true;
+      try {
+        await api(setupTicket ? '/api/admin/setup' : '/api/admin/credentials', body);
+        setupTicket = '';
+        $('admin-username').value = body.username;
+        $('credentials-form').reset();
+        setMsg('login-msg', '');
+        await loadOverview();
+      } catch (err) { setMsg('credentials-msg', err.message, true); }
+      finally { $('save-account').disabled = $('cancel-account').disabled = false; }
+    };
+    $('logout-btn').addEventListener('click', async () => {
+      try {
+        await api('/api/admin/logout', {});
+        location.replace('/admin');
+      } catch { alert('退出失败，请检查网络后重试。'); }
+    });
+    $('refresh-btn').addEventListener('click', () => void loadOverview());
+    $('search-form').addEventListener('submit', e => { e.preventDefault(); void loadOverview(); });
+
+    $('gen-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      setMsg('gen-msg', '正在生成…');
+      try {
+        const res = await api('/api/admin/codes/generate', {
+          plan: $('gen-plan').value,
+          durationDays: Number($('gen-days').value),
+          count: Number($('gen-count').value),
+          batchNote: $('gen-note').value
+        });
+        $('gen-output').value = res.codes.map(c => c.code).join('\n');
+        $('gen-output-wrap').hidden = false;
+        setMsg('gen-msg', `成功生成 ${res.codes.length} 张卡密。`);
+        await loadOverview();
+      } catch (err) {
+        setMsg('gen-msg', err.message, true);
+      }
+    });
+
+    $('copy-codes').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText($('gen-output').value);
+        setMsg('gen-msg', '已复制全部新生成卡密。');
+      } catch {
+        setMsg('gen-msg', '请手动复制文本框内容。');
+      }
+    });
+
+    if (setupTicket) showCredentials();
+    else void loadOverview();
+  </script>
+</body>
+</html>

@@ -1,0 +1,109 @@
+{
+  "rev": "bdba6aa3daeddb2996eaa31c44bbdf633a07a31f",
+  "sets": {
+    "10": {
+      "path": "SPEECHIO_ASR_ZH00010/test-00000-of-00001.parquet",
+      "hash": "23ebbe3a038801d7ec267f8f4d5ee17c625ab7e3d3a29dd68995fe93fa55f95c",
+      "size": 481965331
+    },
+    "16": {
+      "path": "SPEECHIO_ASR_ZH00016/test-00000-of-00001.parquet",
+      "hash": "eae61b100dd73d54d8233494cc33c8b8a141cf9f5e6cc045144ef30d73895afa",
+      "size": 116375852
+    },
+    "23": {
+      "path": "SPEECHIO_ASR_ZH00023/test-00000-of-00001.parquet",
+      "hash": "f8900461d0beab54eb0d288df8268791884b2d70066dc4c20b075c6d63d76bd5",
+      "size": 243676795
+    },
+    "00": {
+      "path": "SPEECHIO_ASR_ZH00000/test-00000-of-00001.parquet",
+      "hash": "f2d9838b7efb49cba921a03ca358372beb8a27b26c8c30612a62923457b7f102",
+      "size": 182820999
+    },
+    "02": {
+      "path": "SPEECHIO_ASR_ZH00002/test-00000-of-00001.parquet",
+      "hash": "0da7f86d9f67bb62ab6d89479bf38823aa5e70fd9c26d471e393016c938a2a74",
+      "size": 317421570
+    },
+    "07": {
+      "path": "SPEECHIO_ASR_ZH00007/test-00000-of-00001.parquet",
+      "hash": "e31705dfde58b127a5d5a22ca2c231f051f6cd6ced8f2c396a3ab7e667e6a49a",
+      "size": 112614529
+    },
+    "08": {
+      "path": "SPEECHIO_ASR_ZH00008/test-00000-of-00001.parquet",
+      "hash": "2aac98ec8c223aa3f28a341cfa98085ecde47cc0f1f6e09fdeef1d2bc0bd9aa7",
+      "size": 147828846
+    },
+    "09": {
+      "path": "SPEECHIO_ASR_ZH00009/test-00000-of-00001.parquet",
+      "hash": "47128fe033abc3cbc8ff26f3d459be9ccc48ff535526f3b54608d87e0c0f4467",
+      "size": 533470184
+    }
+  },
+  "exclude": [
+    "archive",
+    "array19",
+    "arraydev",
+    "arrayreserve19",
+    "brief19",
+    "brisk19",
+    "briskdev",
+    "chorus19",
+    "crowdreserve19",
+    "decisions19",
+    "dev19",
+    "dialoguefix19",
+    "everyday19",
+    "exchange19",
+    "fardev",
+    "fieldtalk19",
+    "finaloral19",
+    "floor19",
+    "fluency19",
+    "followshort19",
+    "followturn19",
+    "followvoice19",
+    "freshlive19",
+    "freshroom19",
+    "freshweb19",
+    "hall19",
+    "head19",
+    "headdev",
+    "hesitate19",
+    "hesitatedev",
+    "indoor19",
+    "intent19",
+    "inter19",
+    "interdev",
+    "lapel19",
+    "latestlive19",
+    "latestnet19",
+    "latestroom19",
+    "meeting19",
+    "mixcheck19",
+    "nearby19",
+    "nearbydev",
+    "net19",
+    "newsample19",
+    "newspeech19",
+    "overlap19",
+    "pause19",
+    "pausedev",
+    "read19",
+    "readcheck19",
+    "restart19",
+    "retake19",
+    "roomcheck19",
+    "speech19",
+    "switch19",
+    "switchback19",
+    "switchdev",
+    "turnreserve19",
+    "voicedev",
+    "voicetest",
+    "webcheck19"
+  ]
+}
+

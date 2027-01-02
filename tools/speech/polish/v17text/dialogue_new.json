@@ -1,0 +1,1432 @@
+[
+  {
+    "group": "revision",
+    "category": "ellipsis",
+    "input": "烤箱先预热十五分钟，诶不对，十分钟就够。",
+    "expected": "烤箱先预热十分钟就够。",
+    "patterns": [
+      "烤箱",
+      "预热",
+      "十分钟|10分钟"
+    ],
+    "obsolete": "十五分钟|15分钟"
+  },
+  {
+    "group": "revision",
+    "category": "ellipsis",
+    "input": "靠垫我要方的，啊不，圆的，布料别换。",
+    "expected": "靠垫我要圆的，布料别换。",
+    "patterns": [
+      "靠垫",
+      "圆的",
+      "布料",
+      "别换"
+    ],
+    "obsolete": "方的"
+  },
+  {
+    "group": "revision",
+    "category": "ellipsis",
+    "input": "把那张高脚凳搬到门外，哎算了，窗边吧，挡着路了。",
+    "expected": "把那张高脚凳搬到窗边吧，挡着路了。",
+    "patterns": [
+      "高脚凳",
+      "搬",
+      "窗边",
+      "挡着路"
+    ],
+    "obsolete": "门外"
+  },
+  {
+    "group": "revision",
+    "category": "ellipsis",
+    "input": "小朋友的泳帽拿黄色，哦说错了，紫色，大人的照旧。",
+    "expected": "小朋友的泳帽拿紫色，大人的照旧。",
+    "patterns": [
+      "小朋友",
+      "泳帽",
+      "紫色",
+      "大人",
+      "照旧"
+    ],
+    "obsolete": "黄色"
+  },
+  {
+    "group": "revision",
+    "category": "ellipsis",
+    "input": "米线加牛肉，等等，改成鱼丸，不加辣。",
+    "expected": "米线加鱼丸，不加辣。",
+    "patterns": [
+      "米线",
+      "鱼丸",
+      "不加辣"
+    ],
+    "obsolete": "牛肉"
+  },
+  {
+    "group": "revision",
+    "category": "ellipsis",
+    "input": "他们住二楼，唉记岔了，四楼，电梯口那户。",
+    "expected": "他们住四楼，电梯口那户。",
+    "patterns": [
+      "他们",
+      "住",
+      "四楼|4楼",
+      "电梯口"
+    ],
+    "obsolete": "二楼|2楼"
+  },
+  {
+    "group": "revision",
+    "category": "ellipsis",
+    "input": "给花瓶打个木架吧，啊不，纸箱就行，路不远。",
+    "expected": "给花瓶用纸箱就行，路不远。",
+    "patterns": [
+      "花瓶",
+      "纸箱",
+      "路不远"
+    ],
+    "obsolete": "木架"
+  },
+  {
+    "group": "revision",
+    "category": "ellipsis",
+    "input": "开头那段念快点，等会儿，慢点儿才对，后面一样。",
+    "expected": "开头那段念慢点儿，后面一样。",
+    "patterns": [
+      "开头",
+      "念",
+      "慢点",
+      "后面一样"
+    ],
+    "obsolete": "快点"
+  },
+  {
+    "group": "revision",
+    "category": "schedule",
+    "input": "咱们七点一刻在渡口碰头，啊我说错了，七点三刻，船票带好。",
+    "expected": "咱们七点三刻在渡口碰头，船票带好。",
+    "patterns": [
+      "七点三刻|7点3刻|7点三刻|7:45",
+      "渡口",
+      "碰头",
+      "船票"
+    ],
+    "obsolete": "七点一刻|7点1刻|7点一刻|7:15"
+  },
+  {
+    "group": "revision",
+    "category": "schedule",
+    "input": "茶馆是腊月初八歇业，哦不对，初九歇业，初八还有场书。",
+    "expected": "茶馆是腊月初九歇业，初八还有场书。",
+    "patterns": [
+      "茶馆",
+      "腊月",
+      "初九|初9",
+      "歇业",
+      "初八|初8",
+      "场书"
+    ],
+    "obsolete": "初八歇业|初8歇业"
+  },
+  {
+    "group": "revision",
+    "category": "schedule",
+    "input": "你明早来取布样，嗯不是，后天早上来取，记得先打电话。",
+    "expected": "你后天早上来取布样，记得先打电话。",
+    "patterns": [
+      "后天早上",
+      "取",
+      "布样",
+      "先打电话"
+    ],
+    "obsolete": "明早|明天早上"
+  },
+  {
+    "group": "revision",
+    "category": "schedule",
+    "input": "放学以后去操场，哎不，午休以后去操场，集合点不变。",
+    "expected": "午休以后去操场，集合点不变。",
+    "patterns": [
+      "午休",
+      "操场",
+      "集合点",
+      "不变"
+    ],
+    "obsolete": "放学"
+  },
+  {
+    "group": "revision",
+    "category": "schedule",
+    "input": "把闹钟定在六点五十，我刚才讲错了，应该是五点六分。",
+    "expected": "把闹钟定在五点六分。",
+    "patterns": [
+      "闹钟",
+      "五点六分|5点6分|5:06"
+    ],
+    "obsolete": "六点五十|6点50|6:50"
+  },
+  {
+    "group": "revision",
+    "category": "schedule",
+    "input": "检查定在九月二号，等一下我翻翻，是九月十二号，别跑空。",
+    "expected": "检查定在九月十二号，别跑空。",
+    "patterns": [
+      "检查",
+      "九月十二|9月12",
+      "别跑空"
+    ],
+    "obsolete": "九月二号|9月2[日号]"
+  },
+  {
+    "group": "revision",
+    "category": "schedule",
+    "input": "值日从周一开始，啊不，从周六开始，为期三天。",
+    "expected": "值日从周六开始，为期三天。",
+    "patterns": [
+      "值日",
+      "周六|星期六",
+      "开始",
+      "三天|3天"
+    ],
+    "obsolete": "周一|星期一"
+  },
+  {
+    "group": "revision",
+    "category": "schedule",
+    "input": "小剧场下午开门，对不起说反了，上午开门，下午闭馆。",
+    "expected": "小剧场上午开门，下午闭馆。",
+    "patterns": [
+      "小剧场",
+      "上午开门",
+      "下午闭馆"
+    ],
+    "obsolete": "下午开门"
+  },
+  {
+    "group": "revision",
+    "category": "condition",
+    "input": "雨要是还不停就坐大巴，哦不，坐地铁，放晴就骑车。",
+    "expected": "雨要是还不停就坐地铁，放晴就骑车。",
+    "patterns": [
+      "雨",
+      "不停",
+      "地铁",
+      "放晴",
+      "骑车"
+    ],
+    "obsolete": "大巴"
+  },
+  {
+    "group": "revision",
+    "category": "condition",
+    "input": "只要还有余票就留两张，不对，留三张，没票别排队。",
+    "expected": "只要还有余票就留三张，没票别排队。",
+    "patterns": [
+      "还有余票",
+      "留三张|留3张",
+      "没票",
+      "别排队"
+    ],
+    "obsolete": "两张|2张"
+  },
+  {
+    "group": "revision",
+    "category": "condition",
+    "input": "如果阿杰没到，你就找教练，说错了，找队医，别自己处理。",
+    "expected": "如果阿杰没到，你就找队医，别自己处理。",
+    "patterns": [
+      "阿杰没到",
+      "找队医",
+      "别自己处理"
+    ],
+    "obsolete": "教练"
+  },
+  {
+    "group": "revision",
+    "category": "condition",
+    "input": "水凉了才下锅，唉我说颠倒了，水开了才下锅，别加盐。",
+    "expected": "水开了才下锅，别加盐。",
+    "patterns": [
+      "水开了",
+      "才下锅",
+      "别加盐"
+    ],
+    "obsolete": "水凉"
+  },
+  {
+    "group": "revision",
+    "category": "condition",
+    "input": "要是问起价格，就报原价，等等，报会员价，别提赠品。",
+    "expected": "要是问起价格，就报会员价，别提赠品。",
+    "patterns": [
+      "问起价格",
+      "报会员价",
+      "别提赠品"
+    ],
+    "obsolete": "原价"
+  },
+  {
+    "group": "revision",
+    "category": "condition",
+    "input": "客人都走了再锁前门，啊不对，再锁后门，前门有人看着。",
+    "expected": "客人都走了再锁后门，前门有人看着。",
+    "patterns": [
+      "客人",
+      "都走了",
+      "锁后门",
+      "前门",
+      "有人看着"
+    ],
+    "obsolete": "锁前门"
+  },
+  {
+    "group": "revision",
+    "category": "condition",
+    "input": "如果冷了就拿薄毯，哦应该说厚毯，窗户暂时别关。",
+    "expected": "如果冷了就拿厚毯，窗户暂时别关。",
+    "patterns": [
+      "如果冷了",
+      "拿",
+      "厚毯",
+      "别关"
+    ],
+    "obsolete": "薄毯"
+  },
+  {
+    "group": "revision",
+    "category": "condition",
+    "input": "文件没签字之前先放我这儿，不，我改口，先放班长那儿。",
+    "expected": "文件没签字之前先放班长那儿。",
+    "patterns": [
+      "文件",
+      "没签字之前",
+      "放班长"
+    ],
+    "obsolete": "放我"
+  },
+  {
+    "group": "revision",
+    "category": "people",
+    "input": "接力最后一棒让魏鹏跑，啊不，换林晓跑，其他三棒不动。",
+    "expected": "接力最后一棒让林晓跑，其他三棒不动。",
+    "patterns": [
+      "接力",
+      "最后一棒|最后1棒",
+      "林晓",
+      "跑",
+      "三棒不动|3棒不动"
+    ],
+    "obsolete": "魏鹏"
+  },
+  {
+    "group": "revision",
+    "category": "people",
+    "input": "替我跟马叔打声招呼，哎错了，是跟马婶，马叔我碰见了。",
+    "expected": "替我跟马婶打声招呼，马叔我碰见了。",
+    "patterns": [
+      "马婶",
+      "招呼",
+      "马叔",
+      "碰见"
+    ],
+    "obsolete": "跟马叔"
+  },
+  {
+    "group": "revision",
+    "category": "people",
+    "input": "把话筒递给邹老师，啊不是，是周老师，周末的周。",
+    "expected": "把话筒递给周老师，周末的周。",
+    "patterns": [
+      "话筒",
+      "递给",
+      "周老师",
+      "周末的周"
+    ],
+    "obsolete": "邹老师"
+  },
+  {
+    "group": "revision",
+    "category": "people",
+    "input": "他叫陆川，我刚把姓念错了，姓顾，顾川。",
+    "expected": "他叫顾川。",
+    "patterns": [
+      "他叫",
+      "顾川"
+    ],
+    "obsolete": "陆川"
+  },
+  {
+    "group": "revision",
+    "category": "people",
+    "input": "让编导去接舞美，唉主语弄反了，让舞美去接编导。",
+    "expected": "让舞美去接编导。",
+    "patterns": [
+      "舞美去接编导"
+    ],
+    "obsolete": "编导去接舞美"
+  },
+  {
+    "group": "revision",
+    "category": "people",
+    "input": "把收据交给店长吧，不对，交给会计，店长要留底。",
+    "expected": "把收据交给会计，店长要留底。",
+    "patterns": [
+      "收据",
+      "交给会计",
+      "店长",
+      "留底"
+    ],
+    "obsolete": "交给店长"
+  },
+  {
+    "group": "revision",
+    "category": "people",
+    "input": "这回刘姐带新人，哎我记混了，带新人的是苏姐，刘姐值晚班。",
+    "expected": "这回苏姐带新人，刘姐值晚班。",
+    "patterns": [
+      "苏姐",
+      "带新人",
+      "刘姐值晚班"
+    ],
+    "obsolete": "刘姐带新人"
+  },
+  {
+    "group": "revision",
+    "category": "people",
+    "input": "借给大宝的那把琴，哦不对，是借给二宝的，周末才还。",
+    "expected": "借给二宝的那把琴，周末才还。",
+    "patterns": [
+      "借给二宝",
+      "琴",
+      "周末",
+      "才还"
+    ],
+    "obsolete": "大宝"
+  },
+  {
+    "group": "revision",
+    "category": "quantity",
+    "input": "称四两桂花，等下，是四钱桂花，别称多。",
+    "expected": "称四钱桂花，别称多。",
+    "patterns": [
+      "称",
+      "四钱|4钱",
+      "桂花",
+      "别称多"
+    ],
+    "obsolete": "四两|4两"
+  },
+  {
+    "group": "revision",
+    "category": "quantity",
+    "input": "跑道一圈五百米，哎我说错了，一圈四百米，两圈八百米。",
+    "expected": "跑道一圈四百米，两圈八百米。",
+    "patterns": [
+      "跑道",
+      "一圈四百米|1圈400米",
+      "两圈八百米|2圈800米"
+    ],
+    "obsolete": "五百米|500米"
+  },
+  {
+    "group": "revision",
+    "category": "quantity",
+    "input": "窗帘做两米三，啊不，做两米三五，地上要留缝。",
+    "expected": "窗帘做两米三五，地上要留缝。",
+    "patterns": [
+      "窗帘",
+      "两米三五|2米35|2[.]35米",
+      "留缝"
+    ],
+    "obsolete": "两米三(?!五)|2米3(?!5)|2\\.3(?!5)"
+  },
+  {
+    "group": "revision",
+    "category": "quantity",
+    "input": "手工课剪十六片叶子，呃不好意思，剪六十片才够。",
+    "expected": "手工课剪六十片叶子才够。",
+    "patterns": [
+      "手工课",
+      "剪",
+      "六十片|60片",
+      "叶子",
+      "才够"
+    ],
+    "obsolete": "十六片|16片"
+  },
+  {
+    "group": "revision",
+    "category": "quantity",
+    "input": "门牌号写八零六，我报错了，是八零九，末尾是九。",
+    "expected": "门牌号写八零九，末尾是九。",
+    "patterns": [
+      "门牌号",
+      "八零九|809",
+      "末尾是九|末尾是9"
+    ],
+    "obsolete": "八零六|806"
+  },
+  {
+    "group": "revision",
+    "category": "quantity",
+    "input": "这瓶果汁一升半，哦不，是半升，给俩人分。",
+    "expected": "这瓶果汁半升，给俩人分。",
+    "patterns": [
+      "果汁",
+      "半升|0[.]5升",
+      "俩人|两人|2人",
+      "分"
+    ],
+    "obsolete": "一升半|1升半|1[.]5升"
+  },
+  {
+    "group": "revision",
+    "category": "quantity",
+    "input": "校车上还剩十二个座，算错了，剩十一个，司机没算进去。",
+    "expected": "校车上还剩十一个座，司机没算进去。",
+    "patterns": [
+      "校车",
+      "十一个|11个",
+      "座",
+      "司机没算进去"
+    ],
+    "obsolete": "十二个|12个"
+  },
+  {
+    "group": "revision",
+    "category": "quantity",
+    "input": "折扣我报的八五折，不对，是九五折，只限今天。",
+    "expected": "折扣我报的是九五折，只限今天。",
+    "patterns": [
+      "折扣",
+      "九五折|95折|9[.]5折",
+      "只限今天"
+    ],
+    "obsolete": "八五折|85折|8[.]5折"
+  },
+  {
+    "group": "revision",
+    "category": "sequence",
+    "input": "给我橙汁，哎不，苹果汁，算了，还是要温水吧。",
+    "expected": "给我温水吧。",
+    "patterns": [
+      "给我",
+      "温水"
+    ],
+    "obsolete": "橙汁|苹果汁"
+  },
+  {
+    "group": "revision",
+    "category": "sequence",
+    "input": "节目排在第三个，啊不对，第四个，等等，节目单上是第五个。",
+    "expected": "节目排在第五个。",
+    "patterns": [
+      "节目",
+      "第五个|第5个"
+    ],
+    "obsolete": "第三个|第四个|第[34]个"
+  },
+  {
+    "group": "revision",
+    "category": "sequence",
+    "input": "我从东口进，哦不，从西口进，欸还是南口进方便，你别动。",
+    "expected": "我从南口进，你别动。",
+    "patterns": [
+      "我",
+      "南口进",
+      "你别动"
+    ],
+    "obsolete": "东口|西口"
+  },
+  {
+    "group": "revision",
+    "category": "sequence",
+    "input": "把单车借给小陈，换一下，借给小杜，哎小杜也没空，借给小詹吧。",
+    "expected": "把单车借给小詹吧。",
+    "patterns": [
+      "单车",
+      "借给小詹"
+    ],
+    "obsolete": "借给小陈|借给小杜"
+  },
+  {
+    "group": "revision",
+    "category": "sequence",
+    "input": "晚饭烧茄子，算了，烧豆腐，不，最后定了，烧鱼，米饭照煮。",
+    "expected": "晚饭烧鱼，米饭照煮。",
+    "patterns": [
+      "晚饭",
+      "烧鱼",
+      "米饭照煮"
+    ],
+    "obsolete": "茄子|豆腐"
+  },
+  {
+    "group": "revision",
+    "category": "sequence",
+    "input": "咱约十号，不对，十一号，也不对，是十三号，十一号我还在外地。",
+    "expected": "咱约十三号，十一号我还在外地。",
+    "patterns": [
+      "约",
+      "十三号|13号",
+      "十一号|11号",
+      "外地"
+    ],
+    "obsolete": "约十号|约十一号|约1[01]号"
+  },
+  {
+    "group": "revision",
+    "category": "sequence",
+    "input": "先印红字，哎改成黑字，等等，最终用蓝字，纸张用白色。",
+    "expected": "先印蓝字，纸张用白色。",
+    "patterns": [
+      "印",
+      "蓝字",
+      "纸张",
+      "白色"
+    ],
+    "obsolete": "红字|黑字"
+  },
+  {
+    "group": "revision",
+    "category": "sequence",
+    "input": "这次报单人组，啊不，双人组，抱歉再更正一次，报团体组。",
+    "expected": "这次报团体组。",
+    "patterns": [
+      "报",
+      "团体组"
+    ],
+    "obsolete": "单人组|双人组"
+  },
+  {
+    "group": "revision",
+    "category": "hesitation",
+    "input": "嗯，给我挑个大的，呃不，挑个小的，好装包。",
+    "expected": "给我挑个小的，好装包。",
+    "patterns": [
+      "给我",
+      "挑个小的",
+      "好装包"
+    ],
+    "obsolete": "挑个大的"
+  },
+  {
+    "group": "revision",
+    "category": "hesitation",
+    "input": "我我报的是木工课，哎不是，报的陶艺课，已经交钱了。",
+    "expected": "我报的是陶艺课，已经交钱了。",
+    "patterns": [
+      "我",
+      "报",
+      "陶艺课",
+      "已经交钱"
+    ],
+    "obsolete": "木工课"
+  },
+  {
+    "group": "revision",
+    "category": "hesitation",
+    "input": "麻烦你把底稿，那个，寄回老家，哦不，寄到学校。",
+    "expected": "麻烦你把底稿寄到学校。",
+    "patterns": [
+      "麻烦",
+      "底稿",
+      "寄到学校"
+    ],
+    "obsolete": "老家"
+  },
+  {
+    "group": "revision",
+    "category": "hesitation",
+    "input": "片头留一句旁白，嗯让我想想，改成两句旁白吧，片尾不要。",
+    "expected": "片头留两句旁白吧，片尾不要。",
+    "patterns": [
+      "片头",
+      "两句旁白|2句旁白",
+      "片尾不要"
+    ],
+    "obsolete": "一句旁白|1句旁白"
+  },
+  {
+    "group": "revision",
+    "category": "hesitation",
+    "input": "我先说一下啊，车停在树下，诶不，停桥下，那边凉快。",
+    "expected": "我先说一下啊，车停桥下，那边凉快。",
+    "patterns": [
+      "我先说一下",
+      "车",
+      "停",
+      "桥下",
+      "凉快"
+    ],
+    "obsolete": "树下"
+  },
+  {
+    "group": "revision",
+    "category": "hesitation",
+    "input": "你听清啊，是先拌再蒸，呃这个顺序说反了，先蒸再拌。",
+    "expected": "你听清啊，是先蒸再拌。",
+    "patterns": [
+      "听清",
+      "先蒸再拌"
+    ],
+    "obsolete": "先拌再蒸"
+  },
+  {
+    "group": "revision",
+    "category": "hesitation",
+    "input": "帮我把那袋，唔，玉米粉拿下来，哎拿错了，拿红薯粉。",
+    "expected": "帮我把那袋红薯粉拿下来。",
+    "patterns": [
+      "帮我",
+      "那袋",
+      "红薯粉",
+      "拿下来"
+    ],
+    "obsolete": "玉米粉"
+  },
+  {
+    "group": "revision",
+    "category": "hesitation",
+    "input": "这部戏我看过三回，啊我想起来了，是四回，有一回站着看的。",
+    "expected": "这部戏我看过四回，有一回站着看的。",
+    "patterns": [
+      "这部戏",
+      "我看过",
+      "四回|4回",
+      "站着看"
+    ],
+    "obsolete": "三回|3回"
+  },
+  {
+    "group": "preserve",
+    "category": "ellipsis",
+    "input": "床单买素的，被套呢，带花的，两样各一件。",
+    "expected": "床单买素的，被套呢，带花的，两样各一件。",
+    "patterns": [
+      "床单",
+      "素的",
+      "被套",
+      "带花",
+      "各一件|各1件"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "ellipsis",
+    "input": "他挑小号，我挑大号，剩下的，中号给你。",
+    "expected": "他挑小号，我挑大号，剩下的，中号给你。",
+    "patterns": [
+      "他挑小号",
+      "我挑大号",
+      "中号给你"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "ellipsis",
+    "input": "菜单上先勾牛肉面，等一下再勾鱼丸汤，分两桌送。",
+    "expected": "菜单上先勾牛肉面，等一下再勾鱼丸汤，分两桌送。",
+    "patterns": [
+      "先勾牛肉面",
+      "再勾鱼丸汤",
+      "分两桌"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "ellipsis",
+    "input": "外套放里面，帽子不，帽子挂外面，方便拿。",
+    "expected": "外套放里面，帽子不，帽子挂外面，方便拿。",
+    "patterns": [
+      "外套",
+      "放里面",
+      "帽子",
+      "挂外面"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "ellipsis",
+    "input": "我这份去冰，她的，嗯，常温，小孩的热一点。",
+    "expected": "我这份去冰，她的，嗯，常温，小孩的热一点。",
+    "patterns": [
+      "我这份去冰",
+      "她的",
+      "常温",
+      "小孩",
+      "热一点"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "ellipsis",
+    "input": "剧场前排给学生，后排呢，给老师，站票先别发。",
+    "expected": "剧场前排给学生，后排呢，给老师，站票先别发。",
+    "patterns": [
+      "前排",
+      "学生",
+      "后排",
+      "老师",
+      "站票",
+      "先别发"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "ellipsis",
+    "input": "左脚疼，右脚倒不疼，右边鞋底厚一点。",
+    "expected": "左脚疼，右脚倒不疼，右边鞋底厚一点。",
+    "patterns": [
+      "左脚疼",
+      "右脚",
+      "倒不疼",
+      "鞋底厚一点"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "ellipsis",
+    "input": "那个盘子不用，换个大的装菜，小的装点心。",
+    "expected": "那个盘子不用，换个大的装菜，小的装点心。",
+    "patterns": [
+      "盘子不用",
+      "大的装菜",
+      "小的装点心"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "schedule",
+    "input": "七点一刻开场，七点三刻才轮到我，别来太早。",
+    "expected": "七点一刻开场，七点三刻才轮到我，别来太早。",
+    "patterns": [
+      "七点一刻|7:15",
+      "开场",
+      "七点三刻|7:45",
+      "轮到我",
+      "别来太早"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "schedule",
+    "input": "你把原来订的八月三号改成八月五号，订单备注里留着原日期。",
+    "expected": "你把原来订的八月三号改成八月五号，订单备注里留着原日期。",
+    "patterns": [
+      "八月三号|8月3号",
+      "改成",
+      "八月五号|8月5号",
+      "留着原日期"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "schedule",
+    "input": "昨晚六点的末班车没赶上，今早六点才搭上第一班。",
+    "expected": "昨晚六点的末班车没赶上，今早六点才搭上第一班。",
+    "patterns": [
+      "昨晚",
+      "末班车",
+      "没赶上",
+      "今早",
+      "第一班|第1班"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "schedule",
+    "input": "我说的不是开门时间，是闭馆时间，两个都写在票根上。",
+    "expected": "我说的不是开门时间，是闭馆时间，两个都写在票根上。",
+    "patterns": [
+      "不是开门时间",
+      "是闭馆时间",
+      "两个都写|2个都写"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "schedule",
+    "input": "他问今天还是明天，我说今天排练，明天才演。",
+    "expected": "他问今天还是明天，我说今天排练，明天才演。",
+    "patterns": [
+      "今天还是明天",
+      "今天排练",
+      "明天才演"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "schedule",
+    "input": "前天说下周一动工，昨天又说下周三，谁也没拍板。",
+    "expected": "前天说下周一动工，昨天又说下周三，谁也没拍板。",
+    "patterns": [
+      "前天",
+      "下周一|下星期一",
+      "昨天",
+      "下周三|下星期三",
+      "没拍板"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "schedule",
+    "input": "别把凌晨的两点和下午的两点混在一起，两个时段都有人。",
+    "expected": "别把凌晨的两点和下午的两点混在一起，两个时段都有人。",
+    "patterns": [
+      "凌晨",
+      "下午",
+      "两个时段|2个时段",
+      "都有人"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "schedule",
+    "input": "腊月二十八卖完就歇，正月初六再开，过年不接单。",
+    "expected": "腊月二十八卖完就歇，正月初六再开，过年不接单。",
+    "patterns": [
+      "腊月二十八|腊月28",
+      "初六|初6",
+      "再开",
+      "不接单"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "condition",
+    "input": "要是大巴赶不上，就换成地铁，赶得上还是坐大巴。",
+    "expected": "要是大巴赶不上，就换成地铁，赶得上还是坐大巴。",
+    "patterns": [
+      "大巴赶不上",
+      "地铁",
+      "赶得上",
+      "还是坐大巴"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "condition",
+    "input": "有票就订两张，不够的话一张也行，千万别拆成两趟。",
+    "expected": "有票就订两张，不够的话一张也行，千万别拆成两趟。",
+    "patterns": [
+      "有票",
+      "两张|2张",
+      "不够",
+      "一张|1张",
+      "别拆"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "condition",
+    "input": "水开先下面，等一下水凉了再洗锅，别用错池子。",
+    "expected": "水开先下面，等一下水凉了再洗锅，别用错池子。",
+    "patterns": [
+      "水开先下面",
+      "水凉",
+      "再洗锅",
+      "别用错"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "condition",
+    "input": "如果小夏跟你说不对，你先问清是哪道题错了。",
+    "expected": "如果小夏跟你说不对，你先问清是哪道题错了。",
+    "patterns": [
+      "如果",
+      "小夏",
+      "说不对",
+      "问清",
+      "哪道题"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "condition",
+    "input": "衣服要是薄了就加件背心，不，别把薄的扔了。",
+    "expected": "衣服要是薄了就加件背心，不，别把薄的扔了。",
+    "patterns": [
+      "薄了",
+      "加件背心",
+      "别把薄的扔了"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "condition",
+    "input": "除非班长亲自来取，否则别把钥匙交出去，连副班长也不行。",
+    "expected": "除非班长亲自来取，否则别把钥匙交出去，连副班长也不行。",
+    "patterns": [
+      "除非班长",
+      "亲自来取",
+      "别把钥匙交出去",
+      "副班长也不行"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "condition",
+    "input": "报价没定以前可以改，定了再改就得双方签字了。",
+    "expected": "报价没定以前可以改，定了再改就得双方签字了。",
+    "patterns": [
+      "没定以前",
+      "可以改",
+      "定了再改",
+      "双方签字"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "condition",
+    "input": "票面上要是写错了，就去窗口更正，网上改不了。",
+    "expected": "票面上要是写错了，就去窗口更正，网上改不了。",
+    "patterns": [
+      "票面",
+      "写错",
+      "窗口",
+      "更正",
+      "网上改不了"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "people",
+    "input": "吴师傅去取料，伍师傅负责验货，两个姓读音不一样。",
+    "expected": "吴师傅去取料，伍师傅负责验货，两个姓读音不一样。",
+    "patterns": [
+      "吴师傅",
+      "取料",
+      "伍师傅",
+      "验货",
+      "两个姓|2个姓"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "people",
+    "input": "班长叫韩非，隔壁班那个叫韩飞，飞翔的飞。",
+    "expected": "班长叫韩非，隔壁班那个叫韩飞，飞翔的飞。",
+    "patterns": [
+      "韩非",
+      "韩飞",
+      "飞翔的飞"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "people",
+    "input": "不是张叔不肯来，是张婶儿还没下班，得等她。",
+    "expected": "不是张叔不肯来，是张婶儿还没下班，得等她。",
+    "patterns": [
+      "不是张叔",
+      "不肯来",
+      "张婶",
+      "没下班",
+      "得等她"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "people",
+    "input": "陈编导去接灯光师，灯光师去接演员，车够用。",
+    "expected": "陈编导去接灯光师，灯光师去接演员，车够用。",
+    "patterns": [
+      "陈编导去接灯光师",
+      "灯光师去接演员",
+      "车够用"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "people",
+    "input": "我让小刘提醒小廖，不是让小廖替小刘值班。",
+    "expected": "我让小刘提醒小廖，不是让小廖替小刘值班。",
+    "patterns": [
+      "小刘提醒小廖",
+      "不是让小廖替小刘值班"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "people",
+    "input": "二姨说她记错了，三姨说她没记错，俩人又争起来了。",
+    "expected": "二姨说她记错了，三姨说她没记错，俩人又争起来了。",
+    "patterns": [
+      "二姨",
+      "记错了",
+      "三姨",
+      "没记错",
+      "又争"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "people",
+    "input": "这次让阿杜带队，换成阿秦也行，我没有特别的偏好。",
+    "expected": "这次让阿杜带队，换成阿秦也行，我没有特别的偏好。",
+    "patterns": [
+      "阿杜带队",
+      "换成阿秦也行",
+      "没有特别的偏好"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "people",
+    "input": "叫董老师的时候别喊成懂老师，姓董的董。",
+    "expected": "叫董老师的时候别喊成懂老师，姓董的董。",
+    "patterns": [
+      "董老师",
+      "别喊成懂老师",
+      "姓董的董"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "quantity",
+    "input": "柜子宽一米二，高两米四，别把宽高颠倒了。",
+    "expected": "柜子宽一米二，高两米四，别把宽高颠倒了。",
+    "patterns": [
+      "宽一米二|宽1米2",
+      "高两米四|高2米4",
+      "别把宽高颠倒"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "quantity",
+    "input": "起步十五块，超过三公里每公里两块，等候另算。",
+    "expected": "起步十五块，超过三公里每公里两块，等候另算。",
+    "patterns": [
+      "起步十五块|起步15块",
+      "超过三公里|超过3公里",
+      "每公里两块|每公里2块",
+      "等候另算"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "quantity",
+    "input": "上次是八折，现在改成九折，老会员还按八折算。",
+    "expected": "上次是八折，现在改成九折，老会员还按八折算。",
+    "patterns": [
+      "上次",
+      "八折|8折",
+      "九折|9折",
+      "老会员",
+      "还按八折|还按8折"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "quantity",
+    "input": "门牌从二零一编到二零九，中间跳过了二零四。",
+    "expected": "门牌从二零一编到二零九，中间跳过了二零四。",
+    "patterns": [
+      "二零一|201",
+      "二零九|209",
+      "跳过",
+      "二零四|204"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "quantity",
+    "input": "我没算错，六个一组，三组就是十八个，桌上才十七个。",
+    "expected": "我没算错，六个一组，三组就是十八个，桌上才十七个。",
+    "patterns": [
+      "没算错",
+      "六个|6个",
+      "三组|3组",
+      "十八个|18个",
+      "十七个|17个"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "quantity",
+    "input": "号码末尾是七七，不是一个七，我重复一遍，七七。",
+    "expected": "号码末尾是七七，不是一个七，我重复一遍，七七。",
+    "patterns": [
+      "七七|77",
+      "不是一个七|不是1个7",
+      "重复一遍|重复1遍"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "quantity",
+    "input": "上坡要四十分钟，下坡二十分钟都不到，别按平均算。",
+    "expected": "上坡要四十分钟，下坡二十分钟都不到，别按平均算。",
+    "patterns": [
+      "上坡",
+      "四十分钟|40分钟",
+      "下坡",
+      "二十分钟|20分钟",
+      "不到",
+      "别按平均算"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "quantity",
+    "input": "称出来是八斤半，去掉篮子还剩七斤，篮子一斤半。",
+    "expected": "称出来是八斤半，去掉篮子还剩七斤，篮子一斤半。",
+    "patterns": [
+      "八斤半|8斤半",
+      "七斤|7斤",
+      "篮子一斤半|篮子1斤半"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "sequence",
+    "input": "开始说走北线，后来改走南线，最后又封路，全程都得写进日志。",
+    "expected": "开始说走北线，后来改走南线，最后又封路，全程都得写进日志。",
+    "patterns": [
+      "北线",
+      "南线",
+      "封路",
+      "全程",
+      "日志"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "sequence",
+    "input": "别说“算了，不去了”，还没问大家愿不愿意呢。",
+    "expected": "别说“算了，不去了”，还没问大家愿不愿意呢。",
+    "patterns": [
+      "别说",
+      "算了",
+      "不去了",
+      "还没问"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "sequence",
+    "input": "她先说不要冰，接着说少冰，最后又要多冰，店员都听懵了。",
+    "expected": "她先说不要冰，接着说少冰，最后又要多冰，店员都听懵了。",
+    "patterns": [
+      "不要冰",
+      "少冰",
+      "多冰",
+      "店员",
+      "听懵"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "sequence",
+    "input": "把表演里那句“啊不，换一个”再说一次，声音放轻。",
+    "expected": "把表演里那句“啊不，换一个”再说一次，声音放轻。",
+    "patterns": [
+      "表演",
+      "啊不",
+      "换一个|换1个",
+      "再说一次|再说1次",
+      "声音放轻"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "sequence",
+    "input": "前一版写了甲方，第二版改成乙方，定稿上两家都得签。",
+    "expected": "前一版写了甲方，第二版改成乙方，定稿上两家都得签。",
+    "patterns": [
+      "前一版|前1版",
+      "甲方",
+      "乙方",
+      "两家都得签|2家都得签"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "sequence",
+    "input": "教练先喊向左转，又喊向右转，这两个动作是一组。",
+    "expected": "教练先喊向左转，又喊向右转，这两个动作是一组。",
+    "patterns": [
+      "先喊向左转",
+      "又喊向右转",
+      "两个动作|2个动作",
+      "一组|1组"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "sequence",
+    "input": "他每次想换歌都先说“哎不对”，唱错了也这么说。",
+    "expected": "他每次想换歌都先说“哎不对”，唱错了也这么说。",
+    "patterns": [
+      "想换歌",
+      "哎不对",
+      "唱错",
+      "也这么说"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "sequence",
+    "input": "买的时候说包邮，退的时候说不包邮，得把两次对话都翻出来。",
+    "expected": "买的时候说包邮，退的时候说不包邮，得把两次对话都翻出来。",
+    "patterns": [
+      "买的时候",
+      "包邮",
+      "退的时候",
+      "不包邮",
+      "两次对话|2次对话"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "hesitation",
+    "input": "我，嗯，我还没决定坐船还是坐车，你先订自己的。",
+    "expected": "我，嗯，我还没决定坐船还是坐车，你先订自己的。",
+    "patterns": [
+      "没决定",
+      "坐船还是坐车",
+      "先订自己的"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "hesitation",
+    "input": "这道题我看不对，那个解法倒是挺巧，得再算算。",
+    "expected": "这道题我看不对，那个解法倒是挺巧，得再算算。",
+    "patterns": [
+      "看不对",
+      "解法",
+      "挺巧",
+      "再算算"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "hesitation",
+    "input": "先别走，等等，等我把门锁好再走。",
+    "expected": "先别走，等等，等我把门锁好再走。",
+    "patterns": [
+      "先别走",
+      "等我",
+      "把门锁好",
+      "再走"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "hesitation",
+    "input": "我怕一紧张就说错了，要不先对一遍台词。",
+    "expected": "我怕一紧张就说错了，要不先对一遍台词。",
+    "patterns": [
+      "怕",
+      "一紧张",
+      "说错了",
+      "对一遍台词|对1遍台词"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "hesitation",
+    "input": "啊，不用了，刚才借来的剪刀已经够使了。",
+    "expected": "啊，不用了，刚才借来的剪刀已经够使了。",
+    "patterns": [
+      "不用了",
+      "借来的剪刀",
+      "够使"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "hesitation",
+    "input": "先唱一遍，呃，慢一点再唱一遍，我们好比较。",
+    "expected": "先唱一遍，呃，慢一点再唱一遍，我们好比较。",
+    "patterns": [
+      "先唱一遍|先唱1遍",
+      "慢一点|慢1点",
+      "再唱一遍|再唱1遍",
+      "好比较"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "hesitation",
+    "input": "我，那个，不是没来，是来了又回去了。",
+    "expected": "我，那个，不是没来，是来了又回去了。",
+    "patterns": [
+      "不是没来",
+      "是来了",
+      "又回去"
+    ],
+    "obsolete": null
+  },
+  {
+    "group": "preserve",
+    "category": "hesitation",
+    "input": "就这么算了也行，换我上场也行，都看你怎么安排。",
+    "expected": "就这么算了也行，换我上场也行，都看你怎么安排。",
+    "patterns": [
+      "算了也行",
+      "换我上场也行",
+      "怎么安排"
+    ],
+    "obsolete": null
+  }
+]

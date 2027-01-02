@@ -1,0 +1,44 @@
+MORAI-Polish 0.9 · Chinese dictation editing
+Copyright 2026 MORAI contributors
+
+The generative editor is a modified derivative of Google mT5-small.
+The mT5-based weights are distributed under Apache-2.0. The encoder is
+initialized from MORAI-Polish 0.6. Eight pretrained mT5 decoder layers
+with causal self-attention and cross-attention are adapted to generate
+edit spans and replacement characters. The mT5 output vocabulary is
+replaced by a compact vocabulary and dynamic input pointers. Pauses,
+punctuation and repeated-token features condition the encoder.
+The two existing fast-path ONNX models are preserved without changes.
+The original description below applies to these earlier fast models.
+
+Based on Google Research mT5 (Xue et al., 2021)
+https://github.com/google-research/multilingual-t5
+https://huggingface.co/google/mt5-small/tree/73fb5dbe4756edadc8fbe8c769b0a109493acf7a
+https://aclanthology.org/2021.naacl-main.41/
+
+FLEURS Mandarin (Google, Conneau et al., 2022), CC BY 4.0, supplied public
+transcripts and speech for derived examples. Partial takes were attenuated,
+resampled, spliced and transcribed. Train/dev/test splits were kept separate.
+Only aligned training examples and original synthetic text were used to
+update weights. Neither personal recordings nor SayIt outputs were used
+as training data. The model bundle contains no recordings or ASR engines.
+Original code in this distribution is under the MIT license.
+https://huggingface.co/datasets/google/fleurs/tree/70bb2e84b976b7e960aa89f1c648e09c59f894dd
+https://creativecommons.org/licenses/by/4.0/
+
+MORAI-Polish 0.8 continues the MORAI-Polish 0.7 generator with additional
+disfluency and multi-turn repair data. Window-based re-decoding is optional.
+The ASR and SayIt models are separate, not included in this distribution.
+
+Version 0.9 continues the 0.8 checkpoint with additional simulated restarts,
+speech repairs and aligned ASR examples. A new optional acoustic comparison
+uses existing PCM and ASR results without additional learned weights.
+
+The evaluation recipes natural8.py and talk.py reference ASCEND (Lovenia et al.).
+The annotation offsets therein are distributed under CC BY-SA 4.0.
+Selected clips were converted to PCM for evaluation only. Edited references
+mark limited disfluencies and are not official benchmark answers.
+https://huggingface.co/datasets/CAiRE/ASCEND/tree/737e9800ae31be9932ba8464c80366559bd28424
+https://creativecommons.org/licenses/by-sa/4.0/
+
+Earlier model notice follows.

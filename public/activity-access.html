@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MORAI · 授权查看会话动态</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/activity-access.js" type="module"></script>
+</head>
+<body>
+  <main style="max-width: 420px; margin: 8vh auto; padding: 20px; line-height: 1.6; overflow-wrap: anywhere">
+    <h2>允许查看会话动态？</h2>
+    <p>仅当你信任以下地址时才允许。</p>
+    <strong id="origin"></strong>
+    <p>该地址将在 24 小时内看到本机各客户端的会话标题、工作区名称和处理状态。授权不包含消息正文或操作权限。重启服务或更换配对码后授权失效。</p>
+    <button id="allow" class="action-button primary" disabled>允许查看</button>
+    <button id="cancel" class="action-button">取消</button>
+    <p id="status" role="status"></p>
+  </main>
+</body>
+</html>

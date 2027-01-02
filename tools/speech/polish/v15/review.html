@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline'">
+<title>MORAI-Polish 1.5 · 本机对照</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f7;color:#183244;font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif}main,header>div{width:min(1040px,93%);margin:auto}header{background:#102d36;color:#fff;padding:33px 0}h1,h2,p{margin:0}h1{font-size:clamp(27px,5vw,44px);margin:6px 0;letter-spacing:-1px}header p{color:#cfe4e8}header small{color:#87e4d5;font-weight:700;letter-spacing:2px}
+main{padding:3px 0 40px}section{margin:20px 0;padding:23px;background:white;border:1px solid #dbe4eb;border-radius:13px}h2{font-size:21px;margin-bottom:8px}p{color:#506771}table{width:100%;margin:14px 0;border-spacing:0;font-variant-numeric:tabular-nums;text-align:right}td,th{padding:9px 8px;border-bottom:1px solid #e5ecef}td:first-child,th:first-child{text-align:left}tr>:nth-child(4){color:#056354;font-weight:700;background:#eefaf6}th{font-size:13px;color:#596c7c}nav{display:flex;flex-wrap:wrap;gap:12px;margin:16px 0}label{display:flex;align-items:center;gap:6px;flex-wrap:wrap}input,select{padding:9px;background:white;border:1px solid #adbec9;border-radius:7px;color:inherit;font:inherit;max-width:100%}summary{cursor:pointer;color:#155c69}b{font-weight:650}
+article{border-top:1px solid #dbe4eb;padding:16px 0;overflow-wrap:anywhere}article b{display:block;margin-bottom:8px;font-size:14px;color:#476175}.line{display:grid;grid-template-columns:112px 1fr;padding:6px 9px;border-radius:6px;margin:3px 0;align-items:baseline}.good{background:#ebf8f4}.miss{background:#fff3e9}.miss small{color:#9d471b}.good small{color:#056354}#count{color:#056354;margin:10px 0}
+@media(max-width:610px){section{padding:14px}td,th{font-size:12px;padding:8px 3px}table{table-layout:fixed}th:first-child{width:33%}tbody tr>*{overflow-wrap:anywhere}nav,label,select,input{width:100%}.line{display:block}.line small{display:block}nav{gap:6px}}
+</style>
+<header><div><small>MORAI · 本机语音评测 · 2026.12.18</small><h1>Polish 1.5 对照评测</h1>
+<p>同一份初稿，比较 1.4、1.5 和说吧 4B。页面可离线使用，未嵌入个人录音和私人转写。</p></div></header>
+<main>
+<section><h2>陌生词纠错</h2>
+<p>新抽样使用公开语料构造 51 对同音替换与正常原句，修复整词判断后首次评测。新编题、上轮题与合成朗读的最终成绩属于开发复测。</p>
+<table id="word"></table><p>整句命中按归一化文本计算。只看纠错时，分母仅包含有错的句子。正常原句一行显示保留数量。</p></section>
+<section><h2>真实录音</h2><p>新样本 160 段，另用上轮公开的 128 段回测。每段分别用两种 ASR 转写，不能把两套初稿的得分相加。</p>
+<nav><label>样本<select id="batch"><option value="new">本轮 · 每组 80 段</option><option value="legacy">上轮 · 每组 64 段</option></select></label><label>指标<select id="metric"><option value="exact">整句命中</option><option value="cer">字符错误率，越低越好</option><option value="damage">正确原句被误改</option></select></label></nav>
+<table id="speech"></table><details><summary>选择性复听与耗时</summary><div id="more"></div></details>
+</section>
+<section><h2>历史朗读 · 仅回测文字</h2>
+<p>使用聊天中粘贴的识别稿。上次的个人音频留样本轮不可用。以下为相对朗读范本的字符匹配率。</p><table id="personal"></table></section>
+<section><h2>逐句核对</h2>
+<nav><label>样本<select id="bank"><option value="text">新编上下文</option><option value="spoken">合成朗读</option><option value="prior">上轮上下文</option></select></label>
+<label>对照<select id="other"><option value="4B">说吧 4B</option><option value="1.4">1.4</option><option value="open">仅新语义模型</option></select></label>
+<label>筛选<select id="filter"><option value="all">全部</option><option value="win">仅 1.5 命中</option><option value="loss">仅对照命中</option><option value="miss">1.5 有差异</option><option value="bad">1.5 误改</option><option value="fix">1.5 修对</option></select></label>
+<label>查找<input type="search" id="search" placeholder="输入词语或句子"></label></nav>
+<p id="count" aria-live="polite"></p><div id="cases"></div></section></main>
+<script>
+const data=/*DATA*/;
+const $=id=>document.getElementById(id), make=(tag,t)=>{const el=document.createElement(tag);if(t!==undefined)el.textContent=t;return el};
+const keys=['asr','1.4','1.5','4B'];
+function table(id,rows){
+ const t=$(id); t.replaceChildren();
+ for(const [i,line] of [['组别','初稿','1.4','1.5','说吧 4B'],...rows].entries()){
+ const r=make('tr');for(const v of line)r.append(make(i?'td':'th',v));t.append(r)}
+}
+const word=(s,f)=>[s,...keys.map(f)],summary=data.sets.text.summary.all;
+table('word',[
+word('新抽样 · 纠错',k=>data.reserve.scores[k].fixed+'/51'),
+word('新抽样 · 正常原句',k=>(51-data.reserve.scores[k].damage)+'/51'),
+word('新编题 · 首测',k=>data.initial[k].exact+'/96'),
+word('新编题 · 复测',k=>summary[k].exact+'/96'),
+word('上轮词义库外 · 纠错',k=>data.sets.prior.summary['词义库外'][k].fixes+'/16'),
+word('合成朗读',k=>data.sets.spoken.summary.all[k].exact+'/80')]);
+const labels=['对话 0.6B','对话 1.7B','朗读 0.6B','朗读 1.7B'];
+function speech(){const m=$('metric').value;table('speech',data.live.map((u,i)=>word(labels[i],k=>{
+ const d=$('batch').value==='new'?u.summary.all[k]:data.legacy[u.suite].summary[k];return m==='cer'?d.cer.toFixed(2)+'%':d[m]+'/'+d.n})))}
+$('batch').onchange=speech;$('metric').onchange=speech;speech();
+for(const [i,u] of data.live.entries()){const a=u.selective;$('more').append(make('p',labels[i]+' · 复听完成 '+a.completed+'/'+a.attempted+'，改变 '+a.changed+' 句。相同音频的复听只执行一次。'))}
+for(const [k,v] of Object.entries(data.time))$('more').append(make('p',k+' · 文字处理中位数 '+v.medianMs+' 毫秒，P95 为 '+v.p95Ms+' 毫秒。'));
+table('personal',[word('历史文字',k=>data.history.find(r=>r.model===k).match.toFixed(2)+'%')]);
+function draw(){const bank=data.sets[$('bank').value],other=$('other').value,f=$('filter').value,q=$('search').value.toLowerCase().trim(),list=$('cases');list.replaceChildren();
+ for(const r of bank.rows){
+ const a=r.exact['1.5'],b=r.exact[other],fresh=r.exact.asr;
+ if((q&&!JSON.stringify([r.input,r.expected,...Object.values(r.output)]).toLowerCase().includes(q))||f==='win'&&(!a||b)||f==='loss'&&(a||!b)||f==='miss'&&a||f==='bad'&&(!fresh||a)||f==='fix'&&(fresh||!a))continue;
+ const art=make('article');art.append(make('b',String(r.id).padStart(2,'0')+' · '+($('bank').value==='spoken'?'合成朗读':r.group)+(r.pair?' · 第 '+r.pair+' 对':'')+(fresh?' · 保留':' · 纠错')));
+ for(const [label,v,ok] of [['原稿',r.input],['目标',r.expected],['1.5',r.output['1.5'],a],[other==='open'?'仅新模型':other,r.output[other],b]]){
+ const div=make('div');div.className='line '+(ok==null?'':ok?'good':'miss');div.append(make('small',label+(ok==null?'':ok?' · 命中':' · 有差异')),make('span',v||'（空）'));art.append(div)}
+ list.append(art)}
+ $('count').textContent='显示 '+list.children.length+' / '+bank.rows.length+' 条'}
+for(const k of ['filter','other','bank','search'])$(k).oninput=draw;draw();
+</script></html>

@@ -1,0 +1,821 @@
+{
+  "version": "1.9",
+  "lock": "4e2a846705ed2fe510b327c3534ee46cddcf5c5756889cbbea3e99f85b9fd1e4",
+  "order": "93f49507ea460a2a6fea2ef9318abed61698e2577d2189e724536293b28aafe0",
+  "n": 116,
+  "source": "e478f4a909d7b054d99efcb5a15da4f2e59db5aebfa43986067fc4d359ab28ce",
+  "flags": [
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": false,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": false,
+      "adjacent": false,
+      "unique": false,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": false,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": false,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": false,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": false,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": false,
+      "adjacent": false,
+      "unique": false,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": false,
+      "adjacent": false,
+      "unique": false,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": false,
+      "unique": false,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": true,
+      "placed": false,
+      "adjacent": false,
+      "unique": false,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": false,
+      "adjacent": false,
+      "unique": false,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": false,
+      "adjacent": false,
+      "unique": false,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": false,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": false,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": false,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": false,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": false,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": false,
+      "placed": false,
+      "adjacent": false,
+      "unique": true,
+      "strict": false
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    },
+    {
+      "literal": true,
+      "placed": true,
+      "adjacent": true,
+      "unique": true,
+      "strict": true
+    }
+  ]
+}

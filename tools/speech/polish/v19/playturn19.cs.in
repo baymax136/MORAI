@@ -1,0 +1,80 @@
+    // Move between an actual ASR turn and its recording. Wraps in the
+    // RichTextBox are visual and must never count as audio boundaries.
+    int[][] audioLines;
+
+    static int[][] SourceLines(string text,Reply reply) {
+        if(reply.times==null || reply.times.Length==0 || !String.IsNullOrEmpty(reply.loss) ||
+            reply.draft==null || text!=reply.draft.Replace("\r\n","\n").Replace('\r','\n')) return null;
+        string[] turns=text.Split('\n');
+        if(turns.Length!=reply.times.Length) return null;
+        int pos=0;
+        int[][] map=new int[turns.Length][];
+        for(int i=0;i<turns.Length;i++) {
+            if(turns[i].Length==0) return null;
+            map[i]=new[]{pos,turns[i].Length};
+            pos+=turns[i].Length+1;
+        }
+        return map;
+    }
+
+    bool FromCaret() {
+        if(audioLines==null || !points.Enabled || verified==null) return false;
+        int pos=input.SelectionStart;
+        for(int i=0;i<audioLines.Length;i++) {
+            if(pos>audioLines[i][0]+audioLines[i][1]) continue;
+            foreach(object value in points.Items) {
+                var point=value as PointOfInterest;
+                if(point==null || point.segment!=i+1 || point.kind!="source") continue;
+                points.SelectedItem=value;
+                return true;
+            }
+            break;
+        }
+        return false;
+    }
+
+    int[] FocusTurn(PointOfInterest point) {
+        if(audioLines==null || point.segment<1 || point.segment>audioLines.Length) return null;
+        int[] selected=audioLines[point.segment-1];
+        if(selected[0]+selected[1]>input.TextLength) return null;
+        int[] before={input.SelectionStart,input.SelectionLength,selected[0],selected[1]};
+        input.Select(selected[0],selected[1]);
+        input.ScrollToCaret();
+        return before;
+    }
+
+    void EndFocus(int[] before) {
+        // Release the highlight before editing. A deliberate new selection wins.
+        if(before!=null && input.SelectionStart==before[2] && input.SelectionLength==before[3])
+            input.Select(before[0],before[1]);
+    }
+
+    void CheckTurns() {
+        var reply=new Reply { draft="第一段🙂\r\n第二段",verified="示例",
+            times=new[]{new[]{0,1500},new[]{1500,3050}},
+            markers=new[]{new PointOfInterest{startMs=1800,endMs=2400,segment=2,kind="gap"}} };
+        input.Text=reply.draft;
+        LoadPoints(reply);
+        Sync();
+        int start=input.Text.IndexOf("第二段",StringComparison.Ordinal);
+        if(audioLines==null || audioLines.Length!=2 || audioLines[1][0]!=start)
+            throw new Exception("Wrong wrapped transcript offsets");
+        input.Select(start+1,0);
+        if(!FromCaret() || points.SelectedIndex!=2) throw new Exception("Wrong recording segment");
+        var state=FocusTurn((PointOfInterest)points.Items[0]);
+        if(input.SelectedText!="第二段") throw new Exception("Wrong playback highlight");
+        EndFocus(state);
+        if(input.SelectionStart!=start+1 || input.SelectionLength!=0)
+            throw new Exception("Caret moved after preview");
+        input.Select(start-1,0);
+        if(!FromCaret() || points.SelectedIndex!=1) throw new Exception("Boundary caret");
+        reply.loss="redo";
+        if(SourceLines(input.Text,reply)!=null) throw new Exception("Guessed supplied-draft alignment");
+        reply.loss="";
+        if(SourceLines(input.Text+"啊",reply)!=null) throw new Exception("Stale turn");
+        input.AppendText("变更");
+        if(audioLines!=null || FromCaret()) throw new Exception("Unbound playback");
+        input.Clear();
+        Sync();
+    }
+

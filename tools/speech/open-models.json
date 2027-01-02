@@ -1,0 +1,66 @@
+{
+  "apertus": {
+    "source": "unsloth/Apertus-8B-Instruct-2509-GGUF",
+    "revision": "61c32783830424ac7a6d0fd80d4166e29dbaee06",
+    "files": {
+      "Apertus-8B-Instruct-2509-Q4_K_M.gguf": "87e7f0eb5a1d33e1a8ea4e7fdd2363764e0465061dd92962e0073aec31a7944d"
+    }
+  },
+  "stream": {
+    "source": "k2-fsa/icefall-asr-zipformer-wenetspeech-streaming-large",
+    "revision": "1fceb9230a3d8e25103a7952db4cdb0b3eb7f988",
+    "files": {
+      "data/lang_char/tokens.txt": "8c50422d89670967ef2f910db94aa13fef8cf29b",
+      "exp/decoder-epoch-12-avg-2-chunk-16-left-256.onnx": "42cd6ca00529e2e5318e041274b91e38ecc3d8a6c1dd047eae81dce20aabf027",
+      "exp/encoder-epoch-12-avg-2-chunk-16-left-256.onnx": "b21b53026eb95fba5bfa0bfa5815bdcf756671e6e757373669993f10769c9dc1",
+      "exp/joiner-epoch-12-avg-2-chunk-16-left-256.onnx": "7620a0246c310677f8701d2ff57c0bac88a019c29321c7befee5d8688d4235cc"
+    }
+  },
+  "olmo": {
+    "source": "lmstudio-community/Olmo-3-7B-Instruct-GGUF",
+    "revision": "893e8b40befaf8a27cadd1349c0a9cbbe529cffd",
+    "files": {
+      "Olmo-3-7B-Instruct-Q4_K_M.gguf": "a87e10578f328b087f888ac7bd1018555e26028a1130980f20312b4de3a10d70"
+    }
+  },
+  "ctc": {
+    "source": "espnet/owsm_ctc_v4_1B",
+    "revision": "6075bf3d42e6037d1ef7abd7c5558ade886e6eaa",
+    "files": {
+      "data/token_list/bpe_unigram50000/bpe.model": "71278ea470760e4a9c903242cabda668a846307761c8b947976113970a394795",
+      "exp/s2t_stats_raw_bpe50000/train/feats_stats.npz": "00c22dba27594df8f1d8f74a491b20c6e6e8c17e92159f81dfd634f98c098654",
+      "exp/s2t_train_owsmctc_ebf27_conv2d8_size1024_mel128_bs320_raw_bpe50000/config.yaml": "687d9f6379c25b3fae44ce30d7136d0836c6b584",
+      "exp/s2t_train_owsmctc_ebf27_conv2d8_size1024_mel128_bs320_raw_bpe50000/valid.total_count.ave_5best.till70epoch.pth": "10f28cd40ee38582f68131f6502f306762183bf0e85fdc238ea401bd0e863ae4"
+    }
+  },
+  "ow": {
+    "source": "espnet/owsm_v4_small_370M",
+    "revision": "d018aec50c88814c8ced4d515b1796f89781c46e",
+    "files": {
+      "data/token_list/bpe_unigram50000/bpe.model": "7ddb01f03dab493c18ab69391e98744c090f897890d8b529b30cae52a8d9eef4",
+      "exp/s2t_stats_raw_bpe50000/train/feats_stats.npz": "00c22dba27594df8f1d8f74a491b20c6e6e8c17e92159f81dfd634f98c098654",
+      "exp/s2t_train_conv2d8_size768_e9_d9_mel128_raw_bpe50000/config.yaml": "e38beb031703761c28ea1092bcf84de6d87dd0bd",
+      "exp/s2t_train_conv2d8_size768_e9_d9_mel128_raw_bpe50000/valid.total_count.ave_5best.pth": "ae83197c66c2d8f5fbd45ec7fa845fbee3e62a708c5f3612f2b5e42dc719c564"
+    }
+  },
+  "small": {
+    "source": "k2-fsa/icefall-asr-zipformer-wenetspeech-small",
+    "revision": "fce700ecd587c46c5609bd77638f11dca2dcd16f",
+    "files": {
+      "data/lang_char/tokens.txt": "8c50422d89670967ef2f910db94aa13fef8cf29b",
+      "exp/decoder-epoch-12-avg-2.onnx": "2b196974f82e1f419ed4f1084610e8bf314e640b83422668931e4a7e507c6ec5",
+      "exp/encoder-epoch-12-avg-2.onnx": "8e9fd4ff50a3ab4b0fcf87e3ad72259c07953e69b44ead47cf0ef108206669db",
+      "exp/joiner-epoch-12-avg-2.onnx": "93c13c49d84aeffd65f69d124376ff60bb6304bada36375ef379fd075f8c7a13"
+    }
+  },
+  "large": {
+    "source": "k2-fsa/icefall-asr-zipformer-wenetspeech-large",
+    "revision": "380fa15329158ea81e78554405adfa962987bb1b",
+    "files": {
+      "data/lang_char/tokens.txt": "8c50422d89670967ef2f910db94aa13fef8cf29b",
+      "exp/decoder-epoch-14-avg-2.onnx": "a6078f720af887ff114ac009e8556f9e13a631ed8a5bd7d8e6df5f40ca1b52a2",
+      "exp/encoder-epoch-14-avg-2.onnx": "abb0dabd498f01fcfa6103ec0b27501ae7553ad19801ed3b81b9d48ba64bb42c",
+      "exp/joiner-epoch-14-avg-2.onnx": "e9507eb60ca9eb98bb7cdc69ed9ecbd1fd39454c88ed9c5a85a47bb8814f54ea"
+    }
+  }
+}

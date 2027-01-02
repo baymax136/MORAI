@@ -1,0 +1,18 @@
+{
+  "name": "morai-android",
+  "private": true,
+  "license": "(GPL-3.0-only OR LicenseRef-MORAI-Commercial)",
+  "version": "0.1.78",
+  "scripts": {
+    "sync": "node build-web.mjs && cap sync android",
+    "debug": "npm run sync && node build-debug.mjs"
+  },
+  "dependencies": {
+    "@capacitor/android": "8.7.1",
+    "@capacitor/barcode-scanner": "3.1.5",
+    "@capacitor/core": "8.7.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.7.1"
+  }
+}

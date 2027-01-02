@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <title>MORAI</title>
+  <defs>
+    <!-- 深空底色 -->
+    <linearGradient id="bg" x1="64" y1="16" x2="448" y2="496" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#151B3B"/>
+      <stop offset="0.55" stop-color="#0B1024"/>
+      <stop offset="1" stop-color="#05070F"/>
+    </linearGradient>
+    <!-- 极光：紫 / 青 -->
+    <radialGradient id="auroraA" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(120 70) rotate(40) scale(330 260)">
+      <stop offset="0" stop-color="#8B5CF6" stop-opacity="0.55"/>
+      <stop offset="0.5" stop-color="#6366F1" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#6366F1" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="auroraB" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(430 450) rotate(-140) scale(300 240)">
+      <stop offset="0" stop-color="#06B6D4" stop-opacity="0.42"/>
+      <stop offset="0.55" stop-color="#14B8A6" stop-opacity="0.10"/>
+      <stop offset="1" stop-color="#14B8A6" stop-opacity="0"/>
+    </radialGradient>
+    <!-- 玻璃描边 -->
+    <linearGradient id="rim" x1="96" y1="16" x2="416" y2="496" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.38"/>
+      <stop offset="0.4" stop-color="#A5B4FC" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.04"/>
+    </linearGradient>
+    <!-- M 主体渐变：紫 → 蓝 → 青绿 -->
+    <linearGradient id="mStroke" x1="124" y1="176" x2="388" y2="356" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#C4B5FD"/>
+      <stop offset="0.35" stop-color="#818CF8"/>
+      <stop offset="0.7" stop-color="#38BDF8"/>
+      <stop offset="1" stop-color="#2DD4BF"/>
+    </linearGradient>
+    <!-- M 顶部高光 -->
+    <linearGradient id="mGloss" x1="0" y1="150" x2="0" y2="330" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.55"/>
+      <stop offset="0.45" stop-color="#FFFFFF" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <!-- 信号波 -->
+    <linearGradient id="wave" x1="180" y1="0" x2="332" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#A78BFA"/>
+      <stop offset="0.5" stop-color="#67E8F9"/>
+      <stop offset="1" stop-color="#5EEAD4"/>
+    </linearGradient>
+    <radialGradient id="core" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(251 196) scale(26)">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="0.45" stop-color="#CCFBF1"/>
+      <stop offset="1" stop-color="#2DD4BF"/>
+    </radialGradient>
+    <filter id="mShadow" x="80" y="120" width="352" height="300" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="16" stdDeviation="16" flood-color="#020410" flood-opacity="0.7"/>
+    </filter>
+    <filter id="glow" x="190" y="136" width="132" height="132" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="9" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <clipPath id="tile">
+      <path d="M256 16C444 16 496 68 496 256C496 444 444 496 256 496C68 496 16 444 16 256C16 68 68 16 256 16Z"/>
+    </clipPath>
+  </defs>
+
+  <!-- 超椭圆底板 -->
+  <g clip-path="url(#tile)">
+    <rect width="512" height="512" fill="url(#bg)"/>
+    <rect width="512" height="512" fill="url(#auroraA)"/>
+    <rect width="512" height="512" fill="url(#auroraB)"/>
+    <!-- 轨道细线 -->
+    <circle cx="256" cy="268" r="200" stroke="#A5B4FC" stroke-opacity="0.07" stroke-width="1.5"/>
+    <circle cx="256" cy="268" r="150" stroke="#67E8F9" stroke-opacity="0.05" stroke-width="1.5"/>
+  </g>
+  <path d="M256 17.5C443 17.5 494.5 69 494.5 256C494.5 443 443 494.5 256 494.5C69 494.5 17.5 443 17.5 256C17.5 69 69 17.5 256 17.5Z" stroke="url(#rim)" stroke-width="3"/>
+
+  <!-- 连续笔画的 M：左桌面、右手机，中间交汇 -->
+  <g filter="url(#mShadow)">
+    <path d="M150 352V180L256 304L362 180V352" stroke="url(#mStroke)" stroke-width="52" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M150 352V180L256 304L362 180V352" stroke="url(#mGloss)" stroke-width="52" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- 远程信号波 -->
+  <path d="M216.4 162.4A56 56 0 0 1 295.6 162.4" stroke="url(#wave)" stroke-width="11" stroke-linecap="round" stroke-opacity="0.95"/>
+  <path d="M191 137A92 92 0 0 1 321 137" stroke="url(#wave)" stroke-width="10" stroke-linecap="round" stroke-opacity="0.55"/>
+
+  <!-- 端到端加密核心 -->
+  <g filter="url(#glow)">
+    <circle cx="256" cy="202" r="20" fill="url(#core)"/>
+  </g>
+  <circle cx="250" cy="196" r="6" fill="#FFFFFF" fill-opacity="0.85"/>
+</svg>

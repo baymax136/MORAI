@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>MORAI-Polish 1.8 · 逐句对照</title>
+<style>
+:root{--ink:#172f33;--sub:#53696b;--brand:#00695e;--line:#d7e2de;--muted:#edf3f1;--light:#eaf5f0;--warn:#98421e;--hot:#fff0e6}
+*{box-sizing:border-box}body{margin:0;background:#f5f7f5;color:var(--ink);font:14px/1.6 system-ui,"Microsoft YaHei UI","PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1210px;margin:auto;padding:0 36px 42px}a{color:var(--brand);text-underline-offset:4px}h1,h2,p{margin:0}small,p,footer{font-size:13px;color:var(--sub)}button,select,input{color:inherit;font:inherit;border-radius:8px;min-width:0;cursor:pointer}button{background:none;border:0;padding:6px 12px}button:hover:not(:disabled){background:var(--light);color:var(--brand)}button:disabled{opacity:.4;cursor:default}button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #5bab9b;outline-offset:2px}
+.row,.brand,.switch,.pager{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.top{padding:17px 0;border-bottom:1px solid var(--line)}.brand{color:var(--brand);font-size:13px;font-weight:800;letter-spacing:.08em;gap:8px}header{padding:22px 0 18px}h1{font-size:clamp(26px,3vw,37px);line-height:1.35;letter-spacing:-.035em}h1 span{color:var(--brand)}header p{margin-top:4px}h2{font-size:17px;line-height:1.4}
+.switch{padding:4px;background:#e4ebe8;border-radius:11px;gap:2px;flex-wrap:nowrap}.switch button{color:#425658;font-weight:600}.switch [aria-pressed=true]{background:white;box-shadow:0 1px 3px #18352a21;color:var(--brand)}
+.tabs{display:flex;gap:23px;align-items:center;flex-wrap:wrap}.tabs button{color:var(--sub);font-size:16px;font-weight:700;padding:8px 0;border-radius:0;border-bottom:3px solid transparent}.tabs [aria-pressed=true]{color:var(--brand);border-color:var(--brand)}.tabs span{font-size:13px;margin-left:5px;font-weight:500}.scope{border-bottom:1px solid var(--line)}
+select,input[type=search]{padding:8px 11px;min-height:40px;background:white;border:1px solid #c6d5ce;width:100%}input[type=search]{cursor:text}.pick{width:auto;max-width:100%;min-height:34px;padding:4px 8px;margin-bottom:6px}.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0}
+.stats button{padding:12px 16px;border:1px solid var(--line);background:white;text-align:left;border-radius:11px;position:relative}.stats button[aria-pressed=true]{border-color:var(--brand);background:var(--light)}.stats b{font-size:24px;line-height:1.3;display:inline-block;margin-right:6px;font-weight:720}.stats strong{display:block;font-size:14px;font-weight:550}.stats small{font-size:12px}
+.panel{background:white;border:1px solid var(--line);border-radius:13px}.table{padding:11px 17px}.numbers{display:grid;grid-template-columns:1.15fr 2.45fr repeat(5,1fr);align-items:center;gap:10px;padding:4px 0;text-align:right}.numbers>:first-child{text-align:left}.numbers b{font-weight:650}.numbers.best{color:var(--brand);font-weight:650}.heading{font-size:12px;color:var(--sub);padding-top:0}.track{display:grid;grid-template-columns:minmax(30px,1fr) 76px;gap:8px;align-items:center}.track i{height:7px;background:#eef2ef;border-radius:6px;overflow:hidden}.track em{display:block;height:100%;border-radius:6px;background:#9eb9b2}.best .track em{background:#007567}.numbers+.numbers{border-top:1px solid #eef2ef}
+details{margin:10px 0 15px;color:var(--sub);font-size:13px}summary{cursor:pointer;width:fit-content}details p{max-width:940px;padding:6px 0}
+.tools{display:grid;grid-template-columns:1fr 1.15fr 1.6fr auto;gap:9px;margin:10px 0}.reset,.pager button{border:1px solid var(--line);background:white}.pager{gap:6px}.pager button{padding:4px 10px}.pager small{min-width:60px;text-align:center}
+.explorer{display:grid;grid-template-columns:29% 1fr;align-items:start;gap:13px}.queue{overflow:hidden}.item{display:block;text-align:left;width:100%;border-radius:0;padding:10px 13px;border-left:3px solid transparent}.item[aria-current=true]{background:var(--light);border-left-color:var(--brand)}.item+.item{border-top:1px solid #edf1ef}.item span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.item small{display:flex;align-items:center;justify-content:space-between;gap:7px;font-size:12px}.item b{font-weight:500}.detail{padding:15px 19px}.detailTitle{margin-bottom:9px;font-weight:650}.detail label{display:inline-flex;align-items:center;font-size:13px;font-weight:400;color:var(--sub);gap:5px}input[type=checkbox]{accent-color:var(--brand)}
+.line{display:grid;grid-template-columns:82px 1fr 64px;gap:9px;padding:12px 4px;align-items:start}.line+.line{border-top:1px solid #e8eeeb}.line.focus{background:var(--light);padding:12px 10px;margin:0 -6px;border-radius:8px}.line div{font-size:16px;line-height:1.75;overflow-wrap:anywhere}.line>b{font-size:13px;line-height:2.1}.line aside{text-align:right;font-size:12px;line-height:2}.line aside span{display:block}.good{color:var(--brand)}.bad{color:var(--warn)}mark,del{background:#d7efe3;color:#075e48;border-radius:3px;padding:0 1px}del{background:#ffe8dc;color:#843918}.legend{padding-top:10px;font-size:12px}.empty{text-align:center;padding:25px}.bottom{margin-top:13px}footer{margin-top:22px;border-top:1px solid var(--line);padding:14px 0}[hidden]{display:none!important}
+@media(max-width:800px){main{padding:0 17px 28px}.stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.stats button{padding:9px 11px}.stats b{font-size:21px}.tools{grid-template-columns:1fr 1fr}.tools input{grid-column:1}.numbers{grid-template-columns:1.2fr 1fr repeat(4,1fr);gap:5px;font-size:12px}.track{display:block}.track i,.numbers>:nth-child(4){display:none}.table{padding:10px}.explorer{grid-template-columns:1fr}.queue{display:grid;grid-auto-columns:45%;grid-auto-flow:column;overflow-x:auto}.item{border-left:0;border-bottom:3px solid transparent}.item[aria-current=true]{border-bottom-color:var(--brand)}.detail{padding:12px}.line{grid-template-columns:1fr auto;gap:2px 8px;padding:9px 2px}.line div{grid-area:2/1/3/3;font-size:15px}.line aside span{display:inline;margin-left:8px}.tabs button{font-size:14px}.tabs{gap:16px}.brand{font-size:11px}.scope{gap:7px}header{padding:15px 0}.line.focus{padding:9px 8px}}
+@media(max-width:480px){.numbers{grid-template-columns:1.15fr 1fr repeat(3,1fr)}.numbers>:nth-child(5){display:none}.stats small{font-size:11px}.top a{font-size:12px}.top{padding:12px 0}.tools{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr)}.tools select{font-size:13px}.item{padding:8px}.line div{line-height:1.65}}
+</style>
+</head>
+<body>
+<main>
+<div class="top row"><div class="brand"><svg viewBox="0 0 32 26" width="30" height="24" aria-hidden="true"><path d="M2 10v6M8 5v16M14 2v22M20 8v10M26 5v16M31 11v4" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>MORAI · 纯文字评测</div><a href="report.md">录音与复听报告 ↗</a></div>
+<header class="row"><div><h1>MORAI-Polish <span>1.8</span></h1><p id="intro"></p></div>
+<div class="switch" role="group" aria-label="处理模式"><button id="faithful">默认保真</button><button id="revision">主动改口</button></div></header>
+<div class="row scope"><div class="tabs" role="group" aria-label="题库"><button id="fresh">本轮盲测<span></span></button><button id="old">历史回放<span></span></button></div><select class="pick" id="panel" aria-label="回放题库" hidden></select><small id="explain">每组显示 1.8 整句正确数，可点击切换</small></div>
+<div class="stats" id="stats"></div>
+<div id="scores" class="panel table" role="table" aria-label="分组成绩"></div>
+<details><summary>评分口径与限制</summary><p>所有系统只收到同一段文字初稿。整句和字错率按统一字符形式计分，忽略空格、标点与大小写。字错率是总编辑距离除以参考字数。改善和变差按编辑距离相对初稿的变化统计。原样保留要求每个字符完全一致，包含标点。要点命中按预设关键词检查，并要求去除被否定的旧值，无法判断语句是否自然。保真模式会保留说话人的自我更正，主动改口模式才试图消除旧值。说吧 4B 在两种视图中使用同一份输出。下方过滤器只筛选例句，表格保持所选分组的全部成绩。</p></details>
+<div class="row"><h2>逐句对照 <small id="total" aria-live="polite"></small></h2><div class="pager"><button id="prev">上一条</button><small id="position"></small><button id="next">下一条</button></div></div>
+<div class="tools"><select id="group" aria-label="选择分组"></select><select id="filter" aria-label="筛选对比结果"></select><input type="search" id="query" placeholder="搜索原稿、参考或模型输出" aria-label="搜索题目与输出"><button class="reset" id="clear">重置筛选</button></div>
+<section class="explorer" id="view"><div id="queue" class="panel queue" aria-label="题目列表"></div><article id="sample" class="panel detail"></article></section>
+<div class="panel empty" id="empty" hidden>没有匹配的题目。请换个关键词或重置筛选。</div>
+<footer>同一份初稿 · 单次独立推理 · 页面可离线使用。自编题衡量特定现象，真实录音结果见 <a href="report.md">完整报告</a>。</footer>
+</main>
+<script id="data" type="application/json">__ROWS__</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), all=JSON.parse($('data').textContent);
+const names={blind18:'1.8 全新盲测',challenge17:'1.7 综合挑战',challenge16:'1.6 综合挑战',intent17:'语义与意图',corrections17:'改口初测',confirmation17:'改口复验',blind:'1.7 Text 第一轮',confirm:'1.7 Text 独立确认',dialogue:'对话与迟疑',transfer:'改口迁移',echo:'同轮术语复现'};
+const labels={all:'当前题库全部',dictation:'保真口述',revision:'明确改口',preserve:'保留反例',gaps:'连续漏字',context:'语境纠错',intact:'完整原句',contrast:'近似词反例',homophone:'同音错字',semantic:'语义错词',clean:'完整原句',protected:'保护对照',negative:'否定表达',roles:'人物关系',repair:'错词修复',literal:'原话引用',other:'其他',long:'漏 4–8 字',echo:'跨句漏字'};
+const category={schedule:'时间安排',person:'人物与对象',condition:'条件',quantity:'数量',cascade:'多次改口',spoken:'口语迟疑'};
+const presenters=['初稿','1.7 Text','1.7 Text','说吧 4B','1.8','1.8'];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const keys=[...new Set(all.map(r=>r.p))], uniq=a=>[...new Set(a)], count=(a,fn)=>a.filter(fn).length;
+const label=k=>labels[k]||category[k]||(/^gap[1-8]$/.test(k)?'漏 '+k.slice(3)+' 字':k);
+const by=k=>all.filter(r=>r.p===k), active=(id,v)=>$(id).setAttribute('aria-pressed',String(v));
+let panel='blind18',rev=false,model=4,prior=1,idx=0,groups={},rows=[],hits=[],paint=true;
+const chips=()=>panel==='blind18'?(rev?['revision','preserve','intact','contrast']:['dictation','gaps','context','contrast']):
+ ['all',...(rev?['revision','preserve']:['gaps','context','intact']),...Object.keys(groups)].filter((k,i,a)=>groups[k]&&a.indexOf(k)===i).slice(0,4);
+const option=(k,t)=>'<option value="'+esc(k)+'">'+esc(t)+'</option>';
+const numbering=r=>'#'+String(r.i).padStart(3,'0');
+const diff=(r,k)=>r.e[k]===0?'正确':r.e[k]+' 字错';
+function init(){
+ $('fresh').querySelector('span').textContent=by('blind18').length;
+ $('old').querySelector('span').textContent=all.length-by('blind18').length;
+ $('panel').innerHTML=keys.filter(k=>k!=='blind18').map(k=>option(k,names[k]+' · '+by(k).length+' 题')).join('');
+ $('fresh').onclick=()=>choose('blind18');
+ $('old').onclick=()=>choose($('panel').value);
+ $('panel').onchange=e=>choose(e.target.value);
+ $('faithful').onclick=()=>{rev=false;choose(panel)};
+ $('revision').onclick=()=>{rev=true;choose(panel)};
+ $('group').onchange=()=>select($('group').value);
+ $('query').oninput=$('filter').onchange=search;
+ $('clear').onclick=()=>{$('query').value='';$('filter').value='all';search()};
+ $('prev').onclick=()=>{if(idx>0){idx--;show()}};
+ $('next').onclick=()=>{if(idx+1<hits.length){idx++;show()}};
+ choose('blind18');
+}
+function choose(k){
+ panel=k;model=rev?5:4;prior=rev?2:1;
+ const fresh=k==='blind18',pool=by(k);
+ active('faithful',!rev);active('revision',rev);active('fresh',fresh);active('old',!fresh);
+ $('intro').textContent=rev?'按最终意图整理明确改口，同时检查是否误删原话。':'整段文字单独输入，检查补字、错词和对原话的保留。';
+ $('panel').hidden=fresh;$('explain').hidden=!fresh;
+ groups={all:pool};
+ const add=(name,fn)=>{const sub=pool.filter(fn);if(sub.length)groups[name]=sub};
+ if(fresh)add('dictation',r=>r.g!=='revision');
+ add('gaps',r=>/^gap[2-8]$/.test(r.g));add('long',r=>/^gap[4-8]$/.test(r.g));
+ add('context',r=>['homophone','semantic'].includes(r.g));
+ for(const group of uniq(pool.map(r=>r.g)).sort())add(group,r=>r.g===group);
+ if(fresh)for(const group of ['revision','preserve'])for(const c of Object.keys(category)){
+  const name=group+'-'+c;labels[name]=label(group)+' · '+label(c);add(name,r=>r.g===group&&r.c===c)
+ }
+ $('group').innerHTML=Object.keys(groups).map(g=>option(g,label(g)+' · '+groups[g].length)).join('');
+ const cards=chips().filter(k=>groups[k]);
+ $('stats').innerHTML=cards.map(k=>'<button data-group="'+k+'"><strong>'+esc(fresh&&k==='gaps'?'跨句漏字':label(k))+'</strong><b>'+count(groups[k],r=>!r.e[model])+'</b><small>/ '+groups[k].length+' 句正确</small></button>').join('');
+ for(const btn of $('stats').children)btn.onclick=()=>select(btn.dataset.group);
+ select(fresh?(rev?'revision':'dictation'):(rev&&groups.revision?'revision':'all'));
+}
+const predicates={
+ all:['全部结果',()=>true],
+ worse:['1.8 改得更差',r=>r.e[model]>r.e[0]],
+ damage:['1.8 改坏正确句',r=>!r.e[0]&&r.e[model]>0],
+ behind:['4B 优于 1.8',r=>r.e[3]<r.e[model]],
+ ahead:['1.8 优于 4B',r=>r.e[3]>r.e[model]],
+ lost:['1.8 不及 1.7',r=>r.e[prior]<r.e[model]],
+ gain:['1.8 优于 1.7',r=>r.e[prior]>r.e[model]],
+ fixed:['1.8 完全修复',r=>r.e[0]>0&&!r.e[model]],
+ miss:['1.8 未完全修复',r=>r.e[0]>0&&r.e[model]>0],
+ unhandled:['改口未消除旧值或漏要点',r=>r.g==='revision'&&r.ok&&!r.ok[model]],
+ rule:['命中要点但整句有差异',r=>r.ok&&r.ok[model]&&r.e[model]>0],
+ same:['1.8 原样保留',r=>r.x[model]===r.x[0]],
+ changed:['1.8 改动过原稿',r=>r.x[model]!==r.x[0]]
+};
+function select(k){
+ rows=groups[k];$('group').value=k;$('query').value='';
+ for(const btn of $('stats').children)btn.setAttribute('aria-pressed',String(btn.dataset.group===k));
+ let html='<div role="row" class="numbers heading">'+['系统','整句正确','字错率','改善','变差','原样保留','命中要点'].map(t=>'<span role="columnheader">'+t+'</span>').join('')+'</div>';
+ const total=rows.reduce((sum,r)=>sum+r.n,0),n=rows.length,probes=rows.filter(r=>r.ok);
+ for(const v of [model,prior,3,0]){
+  const ok=count(rows,r=>r.e[v]===0),cer=rows.reduce((s,r)=>s+r.e[v],0)*100/total;
+  const cells=[presenters[v],'<div class="track"><i><em style="width:'+100*ok/n+'%"></em></i><b>'+ok+' / '+n+'</b></div>',cer.toFixed(2)+'%',count(rows,r=>r.e[v]<r.e[0]),count(rows,r=>r.e[v]>r.e[0]),count(rows,r=>r.x[v]===r.x[0]),probes.length?count(probes,r=>r.ok[v])+' / '+probes.length:'—'];
+  html+='<div role="row" class="numbers '+(v===model?'best':'')+'">'+cells.map(c=>'<div role="cell">'+c+'</div>').join('')+'</div>';
+ }
+ $('scores').innerHTML=html;
+ $('filter').innerHTML=Object.entries(predicates).map(([p,[t,fn]])=>option(p,t+' · '+count(rows,fn))).join('');
+ search()
+}
+function search(){
+ const q=$('query').value.trim().toLowerCase(), pass=predicates[$('filter').value][1];
+ hits=rows.filter(r=>pass(r)&&(!q||[r.y,numbering(r),label(r.g),label(r.c),...[0,model,prior,3].map(k=>r.x[k])].join(' ').toLowerCase().includes(q)));
+ idx=0;show()
+}
+function marked(a,b){
+ if(!paint||a===b)return esc(b);
+ const x=Array.from(a),y=Array.from(b),m=x.length,n=y.length;
+ const d=Array.from({length:m+1},()=>new Uint16Array(n+1));
+ for(let i=1;i<=m;i++)for(let j=1;j<=n;j++)d[i][j]=x[i-1]===y[j-1]?d[i-1][j-1]+1:Math.max(d[i][j-1],d[i-1][j]);
+ const res=[];let i=m,j=n;
+ while(i||j){
+  if(i&&j&&x[i-1]===y[j-1]){res.push(esc(x[--i]));j--}
+  else if(j&&(!i||d[i][j-1]>=d[i-1][j]))res.push('<mark>'+esc(y[--j])+'</mark>');
+  else res.push('<del>'+esc(x[--i])+'</del>')
+ }
+ return res.reverse().join('').replaceAll('</mark><mark>','').replaceAll('</del><del>','')
+}
+function show(){
+ const n=hits.length;
+ $('total').textContent=n+' / '+rows.length+' 题';$('position').textContent=(n?idx+1:0)+' / '+n;
+ $('prev').disabled=idx<=0;$('next').disabled=idx>=n-1;$('empty').hidden=n>0;$('view').hidden=!n;if(!n)return;
+ const start=Math.floor(idx/6)*6;
+ $('queue').innerHTML=hits.slice(start,start+6).map((r,i)=>'<button class="item" aria-current="'+(start+i===idx)+'"><small>'+numbering(r)+' · '+esc(label(r.g))+'<b class="'+(r.e[model]?'bad':'good')+'">'+diff(r,model)+'</b></small><span>'+esc(r.x[0])+'</span></button>').join('');
+ [...$('queue').children].forEach((btn,i)=>{btn.onclick=()=>{idx=start+i;show()}});
+ const current=$('queue').querySelector('[aria-current=true]');
+ if($('queue').scrollWidth>$('queue').clientWidth)$('queue').scrollLeft=current.offsetLeft-$('queue').firstChild.offsetLeft;
+ sample()
+}
+function sample(){
+ const r=hits[idx];let html='<div class="row detailTitle"><span>'+numbering(r)+'　'+esc(label(r.g))+(r.c?' · '+esc(label(r.c)):'')+'</span><label><input type="checkbox" id="diff" '+(paint?'checked':'')+'>标出改动</label></div>';
+ for(const k of [0,-1,model,prior,3]){
+  const ref=k===-1,t=ref?r.y:r.x[k],name=ref?'参考':presenters[k],note=ref?'':diff(r,k);
+  const rule=!ref&&r.ok&&k!==0?'<span class="'+(r.ok[k]?'good':'bad')+'">'+(r.ok[k]?'要点命中':'要点未过')+'</span>':'';
+  html+='<div class="line '+(k===model?'focus':'')+'"><b>'+name+'</b><div>'+marked(r.x[0],t)+'</div><aside class="'+(!ref&&r.e[k]?'bad':'good')+'">'+note+rule+'</aside></div>'
+ }
+ if(paint)html+='<p class="legend">相对初稿显示　<mark>新增内容</mark>　<del>删除内容</del>　关闭标记可查看原始输出。</p>';
+ $('sample').innerHTML=html;$('diff').onchange=e=>{paint=e.target.checked;sample();$('diff').focus({preventScroll:true})};
+}
+init();
+</script>
+</body>
+</html>
+

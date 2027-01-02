@@ -1,0 +1,4 @@
+/node_modules/
+/www/
+/android/app/google-services.json
+/android/app/src/main/res/drawable-nodpi/morai_android_icon.png

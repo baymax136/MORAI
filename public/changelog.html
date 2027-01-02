@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b1024">
+  <meta name="description" content="查看 MORAI 网页、Windows、macOS 和 Android 的版本变化、功能用法与已知限制。">
+  <link rel="icon" type="image/svg+xml" href="/morai-icon.svg">
+  <link rel="stylesheet" href="/landing.css">
+  <title>MORAI 更新日志</title>
+</head>
+<body class="site-guide site-history">
+  <header class="site-header">
+    <a class="site-brand" href="/?view=home" aria-label="MORAI 首页"><img src="/morai-icon.svg" width="36" height="36" alt=""><span>MORAI</span></a>
+    <nav class="site-nav" aria-label="网站导航">
+      <a href="/download.html">下载</a>
+      <a href="/guide.html">使用文档</a>
+      <a href="/community.html">交流与反馈</a>
+      <a href="https://github.com/baymax136/MORAI/releases">GitHub ↗</a>
+    </nav>
+  </header>
+  <main>
+    <h1>更新日志</h1>
+    <p class="site-lead">按发布批次查看各端变化。更新时，请对照你所用平台的版本号。</p>
+    <section id="v0-1-70" aria-labelledby="latest-release">
+      <p class="history-date"><time datetime="2027-01-02">2027 年 1 月 2 日</time> · 最新发布 · MORAI 0.1.71 · 网页 0.1.70 · Windows 和 macOS 0.1.44</p>
+      <h2 id="latest-release">点画面再显示画质和播放信息</h2>
+      <p>电脑和手机打开视频时，清晰度菜单和「ⓘ」默认隐藏。点一下画面显示约 3 秒，展开信息后保留约 8 秒。再次点画面、点空白处或选好画质即可收起。文件预览、分享链接和支持的网页内嵌视频都可以这样操作。<a href="/guide.html#video">查看播放说明</a></p>
+      <p>桌面端启动时刷新配对二维码、保存网络设置和更换配对码时，只读取网络和配对信息，减少 Mac 上不必要的文件夹授权提示。打开网页版配置中心的项目列表时再读取工作区配置。</p>
+    </section>
+    <section id="v0-1-69">
+      <p class="history-date"><time datetime="2027-01-02">2027 年 1 月 2 日</time> · MORAI 0.1.70 · 网页 0.1.69 · Windows 和 macOS 0.1.43</p>
+      <h2>电脑自动补齐转码组件，手机播放时收起浮动按钮</h2>
+      <p>电脑网页和手机使用相同的客户端切换栏。左侧栏上方先选电脑，再选客户端。搜索、新建和电脑操作按手机上的顺序排列。「进程管理」统一放在右上角的设置菜单中。</p>
+      <p>Windows 和 Mac 启动时会用短片检查转码能力。电脑缺少可用组件时，MORAI 会自动下载、校验并安装。首次准备时可先看原画，组件就绪后会自动补齐清晰度选项。</p>
+      <p>手机文件预览、视频分享链接和支持的网页内嵌视频默认隐藏清晰度菜单和播放信息按钮。轻触画面可叫出按钮，选择画质、点空白处或等几秒即可收起。<a href="/guide.html#video">查看播放说明</a></p>
+    </section>
+    <section id="v0-1-68">
+      <p class="history-date"><time datetime="2027-01-02">2027 年 1 月 2 日</time> · MORAI 0.1.69 · 网页 0.1.68 · Windows 和 macOS 0.1.42</p>
+      <h2>手机看视频时，画质随网速调整</h2>
+      <p>文件预览、视频分享链接和网页内常见的同源视频支持按需播放。公网带宽下降时自动调低画质，网络恢复后再提高。局域网优先原画。下载和保存仍使用原文件。</p>
+      <p>请先更新分享电脑并确保 FFmpeg 和 FFprobe 可用。安卓 0.1.78 会自动接收新版页面。点播放器上的「ⓘ」可查看缓冲、画质和卡顿次数。<a href="/guide.html#video">查看播放说明</a></p>
+    </section>
+    <section id="v0-1-67">
+      <p class="history-date"><time datetime="2027-01-01">2027 年 1 月 1 日</time> · MORAI 0.1.68 · 网页 0.1.67 · Windows 和 macOS 0.1.41 · 安卓 0.1.78</p>
+      <h2>带着草稿切换会话，在对话页处理桌面弹窗</h2>
+      <p>更新电脑端后，即使有草稿，也可以切换 Codex、Work 和 Instant。打开目标会话时，输入框会显示该会话的电脑文本草稿。如果手机上已经有输入，会优先保留手机内容。</p>
+      <p>桌面弹窗挡住操作时，获得授权的用户可以直接在对话页查看和处理。系统权限、文件选择和密码输入仍需在电脑上完成。消息中心也会合并 Codex 和 Work 对同一次任务的重复完成提醒。</p>
+      <p>「进程管理」新增「全部强制重启」。确认一次后，所选电脑的所有 Codex、Work 和 Instant 窗口会立即断开并重启 Codex。运行中的任务会中断，未保存的内容可能丢失。<a href="/guide.html#parallel">查看窗口和弹窗说明</a></p>
+    </section>
+    <section id="v0-1-66">
+      <p class="history-date"><time datetime="2027-01-01">2027 年 1 月 1 日</time> · 网页 0.1.66</p>
+      <h2>按电脑和客户端切换会话</h2>
+      <p>点会话标题，依次选择电脑、客户端和会话。顶栏显示电脑头像和客户端图标。客户端较多时，左右滑动第二排即可切换。</p>
+      <p>电脑头像默认显示电脑名首字。连接支持头像的新版电脑端后，可点左上角头像更换图片或背景色。安卓自动同步页面，无需重装。</p>
+    </section>
+    <section id="v0-1-65">
+      <p class="history-date"><time datetime="2027-01-01">2027 年 1 月 1 日</time> · 网页 0.1.65</p>
+      <h2>手机默认紧凑布局，新进展移到底部工具栏</h2>
+      <p>在「使用偏好 → 缩放与显示」中，选择「宽松」只增加间距。要放大或缩小按钮，请调整「页面缩放」百分比。已手动选择的布局和比例会保留。</p>
+      <p>回到会话时，点输入框上方与 MCP 同排的「新进展」，可查看离开期间的答复和任务记录。安卓会自动同步页面，无需重装。</p>
+    </section>
+    <section id="v0-1-64">
+      <p class="history-date"><time datetime="2027-01-01">2027 年 1 月 1 日</time> · 网页 0.1.64</p>
+      <h2>同一台设备切换三种模式时可共用一个窗口</h2>
+      <p>连接支持单窗口的新版电脑端后，每个浏览器标签页或安卓 App 都能在同一个窗口里切换 Codex、Work 和 Instant。提交任务后可以先处理其他会话，再切回来查看进度。<a href="/guide.html#parallel">查看窗口说明</a></p>
+      <p>优化官网首次加载和手机切换电脑时的响应。遇到消息发送失败，可在当前会话中重试，在「对话日志」查看异常，或从「配置中心」打开「全局日志」。安卓用户可在「版本与页面更新」中同步新版页面。</p>
+    </section>
+    <section id="v0-1-63">
+      <p class="history-date"><time datetime="2026-12-31">2026 年 12 月 31 日</time> · 网页 0.1.63 · 安卓 0.1.68</p>
+      <h2>会话列表可上下拖动，聚合换号更好找</h2>
+      <p>拖动会话列表顶部的短横线即可调整高度。当前浏览器或安卓 App 会记住高度比例，重新打开和旋转屏幕后也会保留。聚合会话输入框上方新增带文字的「切换账号」按钮。<a href="/guide.html#pool-accounts">查看换号方法</a></p>
+      <p>修复 Codex 多题回答、带格式长文和折叠预览在会话底部重复显示的问题。安卓 0.1.68 已内置本次页面更新。</p>
+    </section>
+    <section id="v0-1-62">
+      <p class="history-date"><time datetime="2026-12-31">2026 年 12 月 31 日</time> · 网页 0.1.62 · 安卓 0.1.67</p>
+      <h2>每种任务提示音都能单独调音量</h2>
+      <p>在「自定义提示音」分别调整任务完成、需要审批或回答、执行出错的音量。调到 0% 只静音该项，原铃声和通知横幅会保留。安卓请安装 0.1.67，聊天和悬浮桌宠共用设置。<a href="/guide.html#task-sounds">查看设置方法</a></p>
+    </section>
+    <section id="v0-1-61">
+      <p class="history-date"><time datetime="2026-12-31">2026 年 12 月 31 日</time> · 网页 0.1.61</p>
+      <h2>重启 Codex 时自动刷新窗口列表</h2>
+      <p>在「进程管理」点「关闭全部窗口并重启」，可查看各模式的窗口数。更新电脑后台后，确认即可一起关闭空闲的 Codex、Work 和 Instant 窗口，重启后只保留一个 Codex 窗口。遇到任务、草稿或待处理的弹窗，页面会显示拦截原因并继续刷新。安卓 0.1.66 可自动同步页面。<a href="/guide.html#parallel">查看重启说明</a></p>
+    </section>
+    <section id="v0-1-60">
+      <p class="history-date"><time datetime="2026-12-31">2026 年 12 月 31 日</time> · 网页 0.1.60</p>
+      <h2>直接在会话列表顶部切换电脑</h2>
+      <p>打开 Codex、Work 或 Instant 的会话列表，点顶部电脑名即可切换。手机面板加高，「新建会话」和「新建工作区」并排显示。聚合会话的换号入口收为输入框上方左侧的人像双箭头图标。安卓 0.1.66 可自动同步。<a href="/guide.html#parallel">查看切换说明</a></p>
+    </section>
+    <section id="v0-1-59">
+      <p class="history-date"><time datetime="2026-12-31">2026 年 12 月 31 日</time> · 网页 0.1.59</p>
+      <h2>安卓重新打开 Codex 会话时沿用原连接</h2>
+      <p>同一部手机退出应用、重启或更新页面后，再次打开原会话时，可直接恢复之前的窗口。电脑会忽略旧页面迟到的连接请求。草稿和其他设备的窗口仍受保护。安卓 0.1.66 可自动同步。<a href="/guide.html#parallel">查看说明</a></p>
+    </section>
+    <section id="v0-1-58">
+      <p class="history-date"><time datetime="2026-12-31">2026 年 12 月 31 日</time> · 网页 0.1.58</p>
+      <h2>电脑窗口忙碌时自动重试连接</h2>
+      <p>Codex 窗口暂时无法连接时，输入框会显示原因和「重试连接」按钮。自动重试只跟随当前会话，不会新建窗口。仅查看历史消息时不再占用电脑窗口。安卓 0.1.66 可自动同步。<a href="/guide.html#parallel">查看说明</a></p>
+    </section>
+    <section id="v0-1-57">
+      <p class="history-date"><time datetime="2026-12-31">2026 年 12 月 31 日</time> · 网页 0.1.57</p>
+      <h2>点选会话即可连接桌面</h2>
+      <p>Codex、Work 和 Instant 默认自动连接，仍可手动固定窗口或仅为本次打开指定窗口。切换 Codex 会话时优先使用已经打开目标会话的窗口，连续点选时合并重复请求。遇到草稿或其他设备占用时可以先查看历史消息。安卓 0.1.66 可自动同步。<a href="/guide.html#parallel">查看说明</a></p>
+    </section>
+    <section id="v0-1-56">
+      <p class="history-date"><time datetime="2026-12-31">2026 年 12 月 31 日</time> · 网页 0.1.56</p>
+      <h2>在更新组里自动核对安卓页面</h2>
+      <p>组内安卓手机连接电脑后，会自动报告当前页面版本、待启用版本和检查状态。电脑和网页的设备列表会分开显示安装包与页面版本，并注明最近上报时间。安卓 0.1.66 可直接同步本次页面更新。<a href="/guide.html#android-pages">查看说明</a></p>
+    </section>
+    <section id="v0-1-55">
+      <p class="history-date"><time datetime="2026-12-31">2026 年 12 月 31 日</time> · 网页 0.1.55</p>
+      <h2>为 Codex、Work 和 Instant 分别选择桌面窗口</h2>
+      <p>配合新版电脑后台，在「客户端与设置」点客户端旁的显示器图标，绑定已有窗口、创建专属窗口或使用自动分配。也可以勾选每次进入都询问。窗口列表会显示草稿和占用状态，点「定位」可在电脑上找到对应窗口。</p>
+      <p>在会话的「⋯」菜单中选择「指定本次打开窗口」，即可临时使用其他窗口并保留固定绑定。发送前会核对目标。安卓 0.1.66 可自动同步本次页面更新。<a href="/guide.html#parallel">查看操作指南</a></p>
+    </section>
+    <section id="v0-1-54">
+      <p class="history-date"><time datetime="2026-12-31">2026 年 12 月 31 日</time> · 网页 0.1.54 · Android 0.1.66</p>
+      <h2>公网和直连页面空闲时自动更新</h2>
+      <p>升级到 Android 0.1.66 后，应用会自动检查并验证页面更新。公网和直连都可以留在当前入口，空闲后自动启用。草稿、附件、审批和进行中的操作会延后刷新。<a href="/guide.html#android-pages">了解自动更新</a></p>
+      <p>删除当前对话后会自动打开同一客户端中的默认会话。会话列表中的连接能力、同步电脑当前会话、远程画面和处理桌面弹窗默认收进「电脑操作」。</p>
+      <p>配合新版电脑后台，切换 Codex 会话时会激活目标窗口。Instant 和 Work 可以在多个旧窗口隐藏时重新连接，并等待新窗口的模型加载完成。</p>
+    </section>
+    <section id="v0-1-53">
+      <p class="history-date"><time datetime="2026-12-31">2026 年 12 月 31 日</time> · 网页 0.1.53</p>
+      <h2>在客户端列表里单独管理 Instant 和 Work</h2>
+      <p>点右上角「客户端与设置」→「管理客户端」，分别勾选 Instant、Work 或 Codex 并保存。原来的顶部快捷栏已移除。Instant 和 Work 首次各自进入新对话，之后分别记住上次对话，切换时保留各自的草稿和附件。<a href="/guide.html#conversation-modes">查看切换说明</a></p>
+      <p>配合更新后的电脑后台，点选 Codex 会话时会跟随到对应窗口，避免误连 Work。桌面自动补全建议不再被判为草稿。真实输入、附件、审批和进行中的任务仍会受到保护。</p>
+      <p>Android 0.1.65 自动同步页面，公网和局域网直连使用同一套客户端列表，无需重装。</p>
+    </section>
+    <section id="v0-1-52">
+      <p class="history-date"><time datetime="2026-12-31">2026 年 12 月 31 日</time> · 网页 0.1.52</p>
+      <h2>在聚合会话里直接点选账号</h2>
+      <p>回复结束后，点输入框上方的「切换账号」，再点目标账号旁的「切换」。系统自动将它移到首位并保存。草稿保留，下一条消息优先使用该账号。此操作影响这台电脑上该聚合的所有会话。<a href="/guide.html#pool-accounts">查看换号和排序说明</a></p>
+      <p>Android 0.1.65 自动同步页面，公网和局域网直连均可使用。</p>
+    </section>
+    <section id="v0-1-51">
+      <p class="history-date"><time datetime="2026-12-31">2026 年 12 月 31 日</time> · 网页 0.1.51</p>
+      <h2>调整账号顺序后，在原对话里换号继续</h2>
+      <p>等本轮回复结束，点输入框上方的账号名调整顺序并保存。连接支持换号续聊的电脑后，Kimi Code 和 Antigravity 聚合也会从下一条消息起使用新顺序。列表区分上次调用和下次优先的账号。<a href="/guide.html#pool-accounts">查看换号时会交接哪些内容</a></p>
+      <p>保留上一版的 Instant、Work 和 Codex 切换。Android 0.1.65 会自动同步页面，安装包保持不变。</p>
+    </section>
+    <section id="v0-1-50">
+      <p class="history-date"><time datetime="2026-12-31">2026 年 12 月 31 日</time> · 网页 0.1.50</p>
+      <h2>直接切换 Instant、Work 和 Codex</h2>
+      <p>连接支持三模式的电脑后，可以从手机顶部或电脑网页侧栏切换。切换时保留草稿，不会自动发送。向本机 Work 会话发送前，会提示核对电脑、项目和模型。<a href="/guide.html#conversation-modes">了解三种模式</a></p>
+      <p>Android 0.1.65 的公网和直连入口会自动同步本次页面更新，无需重装。电脑后台尚未支持三模式时，页面保留原来的会话入口。</p>
+    </section>
+    <section id="v0-1-49">
+      <p class="history-date"><time datetime="2026-12-31">2026 年 12 月 31 日</time> · 网页 0.1.49 · Android 0.1.65</p>
+      <h2>安卓应用自动同步页面，公网和直连使用相同的功能菜单</h2>
+      <p>请先安装一次 Android 0.1.65。以后应用会自动检查并验证官方页面更新，常规页面改动无需重装。可以在「配置中心 → 快速开始 → 版本与页面更新」查看版本或手动检查。<a href="/guide.html#android-pages">了解更新时机</a></p>
+      <p>两个入口均支持工作区外文件授权、主副机 MCP 自由组合和聚合账号列表。直连页面也可以使用手机听写，首次使用请核对连接地址并授权。需要对应能力的电脑后台和访问权限。</p>
+    </section>
+    <section id="v0-1-48">
+      <p class="history-date"><time datetime="2026-12-31">2026 年 12 月 31 日</time> · 网页 0.1.48</p>
+      <h2>手机上拖动聚合账号后，可以立即点保存</h2>
+      <p>修复快速拖动账号后，第一次点「保存顺序」偶尔没有响应的问题。网页刷新后即可使用，手机安装包没有变化。</p>
+    </section>
+    <section id="v0-1-47">
+      <p class="history-date"><time datetime="2026-12-31">2026 年 12 月 31 日</time> · 网页 0.1.47</p>
+      <h2>在聚合会话里看当前账号、调整优先顺序</h2>
+      <p>点输入框上方的账号名或顶部额度提示，即可查看账号列表。拖动手柄或点上下箭头调整顺序，保存后无需重启。列表分别标出当前会话账号和首选顺序。<a href="/guide.html#pool-accounts">查看生效时机</a></p>
+      <p>在聊天页保存顺序需要支持此功能的电脑端和管理权限。本次官网更新保留现有安装包。</p>
+    </section>
+    <section id="v0-1-46">
+      <p class="history-date"><time datetime="2026-12-31">2026 年 12 月 31 日</time> · 网页 0.1.46</p>
+      <h2>主力机和副机的 MCP 可以同时使用</h2>
+      <p>副机直接调用主力机 MCP 时，可在「主力机共享」中切换到「自由组合」，按客户端分别选择两台电脑的服务。同名服务可以同时勾选。副机的「MCP 工具」支持管理和同步本地配置。<a href="/guide.html#mcp-sources">查看设置方法</a></p>
+      <p>需要支持自由组合的副机后台。本次官网更新保留现有 Windows、macOS 和 Android 安装包。</p>
+    </section>
+    <section id="v0-1-45">
+      <p class="history-date"><time datetime="2026-12-31">2026 年 12 月 31 日</time> · 网页 0.1.45</p>
+      <h2>点击工作区外的文件链接，可授权后直接打开</h2>
+      <p>连接支持文件授权的桌面助手后，点击 AI 回复中的本地文件链接，可以核对完整路径并授权读取。默认只授权单个文件，也可以选择所在文件夹和子文件夹。已授权的路径可跨会话使用，在「浏览文件 → 文件授权」中可随时撤销。<a href="/guide.html#file-access">查看授权范围</a></p>
+      <p>本次仅更新网页，现有 Windows、macOS 和 Android 安装包版本不变。旧版电脑端需等待支持该功能的更新。</p>
+    </section>
+    <section id="v0-1-44">
+      <p class="history-date"><time datetime="2026-12-31">2026 年 12 月 31 日</time> · 网页 0.1.44</p>
+      <h2>手机搜索避开系统栏，工作区终端支持多标签</h2>
+      <ul>
+        <li>全局搜索和会话内搜索会为状态栏、屏幕挖孔和底部手势区留出空间。横屏或键盘弹出时，可上下滚动查看筛选项和结果。</li>
+        <li>工作区终端支持切换标签、全屏查看和自定义快捷键。连接旧版桌面助手时，仍可通过命令输入框操作。</li>
+        <li>连接支持窗口管理的新版桌面助手后，可在「进程管理」中核对每个 Codex 窗口的连接设备、端口和在线状态。<a href="/guide.html#parallel">查看操作说明</a></li>
+      </ul>
+      <p>本次仅更新网页，官网提供的 Windows、macOS 和 Android 安装包版本不变。</p>
+    </section>
+    <section id="v0-1-43">
+      <p class="history-date"><time datetime="2026-12-29">2026 年 12 月 29 日</time> · 0.1.43</p>
+      <h2>两个项目同时做，切换会话也能继续发消息</h2>
+      <ul class="history-builds" aria-label="本次发布版本">
+        <li>网页 0.1.43</li><li>Windows / macOS 0.1.39</li><li>Android 0.1.61</li>
+      </ul>
+      <h3>同时用两台设备连接 Codex</h3>
+      <p>手机留在项目 A，平板从 B 切到 C，A 的草稿和发送入口会保留。两个终端连接同一台电脑的 Codex 桌面端时，MORAI 会为不同会话寻找独立窗口。无法确认目标时会暂停发送并提示重试。</p>
+      <p>回到电脑切换会话，手机可以跟过去，也可以留在原会话。可在「连接能力」开启自动跟随，有草稿时会等你选择。</p>
+      <p>遇到遮挡会话的弹窗，可从 MORAI 查看并处理。可选的自动关闭仅适用于已识别的普通提示。<a href="/guide.html#parallel">设置窗口与弹窗</a></p>
+      <h3>接入五款命令行客户端</h3>
+      <p>新增 Codex CLI、Antigravity CLI、Claude Code、DeepSeek Harness 和 OpenCode。通过命令行的结构化输出读取进度，用会话标识继续追问。<a href="/guide.html#clients">安装与接入</a></p>
+      <h3>在电脑和网页上管理版本</h3>
+      <p>查看已装版本、检查更新、确认后安装或升级。客户端版本变化或接口检查失败时，桌面端和网页配置中心会提醒你。</p>
+      <p>电脑端内置「功能自检」。可查看每项结果、单独复测、补充手动验证并导出报告。真实账号测试需要另行确认，可能消耗额度。<a href="/guide.html#diagnostics">开始自检</a></p>
+      <h3>其他改进</h3>
+      <ul>
+        <li>改进工作区文件浏览、网页预览、会话搜索和 Android 后台下载。</li>
+        <li>扩展主力机共享和 MCP 配置管理，改进翻译与输入框伙伴体验。</li>
+        <li>修复部分 Windows 桌面启动时重复拼接目录、找不到主程序的问题。</li>
+      </ul>
+      <p class="history-links"><a href="/download.html">下载新版本 →</a></p>
+    </section>
+    <section id="v0-1-42">
+      <p class="history-date"><time datetime="2026-12-24">2026 年 12 月 24 日</time> · 0.1.42</p>
+      <h2>通知配置来源更清楚</h2>
+      <p>修复副机使用主力机共享推送时的测试问题。Android 和网页端现在会显示通知使用的是哪台电脑的配置。</p>
+    </section>
+    <section id="v0-1-41">
+      <p class="history-date"><time datetime="2026-12-24">2026 年 12 月 24 日</time> · 0.1.41</p>
+      <h2>多台电脑共享主力机配置</h2>
+      <p>各端加入主力机共享与同步状态管理，改进移动端会话和文件传输。</p>
+    </section>
+    <section id="v0-1-40">
+      <p class="history-date"><time datetime="2026-12-24">2026 年 12 月 24 日</time> · 网页 0.1.40</p>
+      <h2>修复文件引用与预览</h2>
+      <p>修复 Codex 文件引用显示和 HTML 预览问题。</p>
+    </section>
+  </main>
+  <footer class="site-footer">
+    <a href="https://github.com/baymax136/MORAI/blob/main/LICENSING.md">MORAI · GPLv3 开源或商业授权</a>
+    <nav aria-label="项目资源"><a href="/?view=home">返回首页</a><a href="https://github.com/baymax136/MORAI">GitHub 源码 ↗</a></nav>
+  </footer>
+</body>
+</html>

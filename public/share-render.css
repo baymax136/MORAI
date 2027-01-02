@@ -1,0 +1,36 @@
+.share-card-preview > a { display: block; }
+.share-render-stage { position: fixed; top: 0; left: -1200px; pointer-events: none; }
+.share-render-card {
+  width: 880px; padding: 40px; border-top: 6px solid var(--blue); background: var(--page); color: var(--ink);
+  --page: #fff; --surface: #f7f9fc; --subtle: #edf2f8; --ink: #172137; --muted: #526277;
+  --soft: #68768a; --line: #dbe3ee; --thin-line: #e5ebf3; --blue: #2563eb;
+  --blue-text: #1d4ed8; --blue-soft: #eef4ff; --text-scale: 1.18;
+  font-size: 18px; line-height: 1.62; overflow-wrap: anywhere;
+}
+.share-render-card[data-theme=dark] {
+  color-scheme: dark;
+  --page: #171d29; --surface: #202938; --subtle: #293449; --ink: #ecf2fa; --muted: #aebbce;
+  --soft: #98a9c2; --line: #3d4c66; --thin-line: #303f56; --blue: #70a8ff;
+  --blue-text: #9dc1ff; --blue-soft: #202f4c;
+}
+.share-render-header { padding: 2px 2px 22px; border-bottom: 1px solid var(--line); margin-bottom: 18px; }
+.share-render-header > p { margin: 0 0 5px; color: var(--blue-text); font-size: 15px; font-weight: 650; }
+.share-render-header > h1 { margin: 0; font-size: 30px; line-height: 1.25; }
+.share-render-message { min-width: 0; padding: 17px 20px; border-bottom: 1px solid var(--thin-line); }
+.share-render-message[data-user=true] { border: 1px solid var(--line); border-radius: 12px; background: var(--blue-soft); margin-top: 12px; }
+.share-render-message > h2 { margin: 0 0 9px; color: var(--muted); font-size: 14px; font-weight: 650; }
+.share-render-message[data-user=true] > h2 { color: var(--blue-text); }
+.share-render-user-text { white-space: pre-wrap; }
+.share-render-card .table-wrap { margin-inline: 0; }
+.share-render-card .markdown table { table-layout: fixed; }
+.share-render-card .markdown :is(th, td) { min-width: 0; padding: 7px 9px; white-space: normal; overflow-wrap: anywhere; }
+.share-render-card .markdown .code-actions { display: none; }
+.share-render-card .markdown pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.share-render-card .markdown figure { margin: 12px 0; }
+.share-render-card .markdown :is(.markdown-image-link, .markdown-image) { max-width: 100%; }
+.share-render-card .markdown .markdown-image { max-height: 660px; }
+.share-render-attachments { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 9px; }
+.share-render-photo { border: 1px solid var(--line); border-radius: 10px; max-width: 100%; overflow: hidden; }
+.share-render-photo > img { display: block; width: auto; height: auto; max-width: 100%; max-height: 660px; }
+.share-render-file, .share-render-image-placeholder { padding: 5px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--muted); font-size: 14px; }
+.share-render-card > footer { margin-top: 22px; padding: 0 2px; color: var(--muted); font-size: 13px; }

@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline';img-src data:;base-uri 'none';form-action 'none'">
+<title>MORAI-Polish 1.9 · 本地语音实测</title>
+<style>
+:root{color-scheme:light;--ink:#162933;--dim:#52636a;--muted:#687b82;--line:#d8e0e0;--bg:#f4f6f4;--surface:#fff;--teal:#07685b;--soft:#e4f0ea;--rust:#a14b25;--ink2:#294d66;--gray:#778990}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.72 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+button,select{font:inherit;color:inherit;cursor:pointer}
+header,main,footer{max-width:1190px;margin:auto;padding:0 34px}
+.top{display:flex;align-items:center;justify-content:space-between;padding:24px 0 19px;border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:12px;font-size:17px;font-weight:700;letter-spacing:.02em}
+.brand svg{color:var(--teal)}
+.model{font-size:13px;color:var(--dim);letter-spacing:.025em}
+.hero{display:flex;justify-content:space-between;align-items:flex-end;padding:32px 0 27px;gap:24px}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(29px,4vw,43px);font-weight:660;letter-spacing:-.04em;line-height:1.26}
+h2{font-size:21px;font-weight:650;line-height:1.45;letter-spacing:-.02em}
+h3{font-size:16px;line-height:1.5;font-weight:650}
+.hero p,.lead{color:var(--dim);margin-top:7px}
+.hero p{max-width:690px}
+.tag{color:var(--teal);font-weight:650;letter-spacing:.09em;font-size:12px;display:block;margin-bottom:8px}
+#print{background:var(--surface);border:1px solid #c8d4d5;padding:7px 16px;flex:none;border-radius:7px;color:var(--ink2)}
+#print:hover,select:hover{border-color:var(--teal)}
+nav{display:flex;column-gap:32px;border-bottom:1px solid #c5d1cf}
+nav button{flex:none;white-space:nowrap;border:none;background:none;font-weight:530;padding:10px 1px 13px;color:var(--dim);border-bottom:3px solid transparent}
+nav button:hover{color:var(--teal)}
+nav button[aria-selected=true]{color:var(--teal);border-color:var(--teal);font-weight:700}
+:focus-visible{outline:3px solid #1c7cb1;outline-offset:3px}
+.heading{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:24px 0 17px}
+.heading .lead{max-width:780px}
+select{background:var(--surface);border:1px solid #bdcccc;padding:9px 12px;min-width:204px;max-width:100%;border-radius:7px}
+.picker{display:flex;flex-direction:column;font-size:13px;gap:5px;color:var(--dim)}
+.picker select{font-size:15px;color:var(--ink)}
+.band{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:21px 0}
+.stat{padding:0 25px;min-width:0}
+.stat+.stat{border-left:1px solid var(--line)}
+.num{font-weight:640;letter-spacing:-.045em;font-size:clamp(24px,3.2vw,36px);line-height:1.4;margin:3px 0}
+.stat:first-child .num{color:var(--teal)}
+.small,.dim,.stat small{font-size:13px;color:var(--dim)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:stretch}
+.card,.detail{margin-top:16px;padding:22px 24px;border:1px solid var(--line);border-radius:12px;background:var(--surface);min-width:0}
+.card p+p{margin-top:9px}
+.card h3:not(:first-child){margin-top:18px}
+.hint{border-left:3px solid var(--teal);font-size:14px;padding:11px 15px;background:var(--soft);margin-top:16px}
+.rail{margin:23px 0}
+.row{display:grid;grid-template-columns:110px minmax(6px,1fr) 80px;align-items:center;gap:10px;font-size:14px}
+.row+.row{margin-top:16px}
+.row b{font-weight:600;text-align:right}
+.track{height:13px;border-radius:3px;background:#eef1f0;display:block;position:relative;overflow:hidden}
+.track span{position:absolute;inset:0 auto 0 0;border-radius:3px;width:var(--w);background:var(--bar)}
+.row.own{font-weight:700;color:var(--teal)}
+.scroll{overflow-x:auto;margin:11px 0 7px}
+table{border-collapse:collapse;width:100%;font-size:14px}
+td,th{white-space:nowrap;padding:11px 14px;border-bottom:1px solid #e5eaea;text-align:right}
+th{color:var(--dim);font-size:13px;font-weight:570}
+td:first-child,th:first-child{text-align:left;padding-left:8px}
+tr.own td{background:var(--soft);font-weight:650;color:#10564c}
+td:last-child,th:last-child{padding-right:8px}
+tr:last-child td{border-bottom:none}
+.detail summary{cursor:pointer;font-weight:630}
+.detail[open] summary{margin-bottom:11px}
+.terms{display:grid;grid-template-columns:150px 1fr;gap:11px 23px;font-size:14px}
+dt{color:var(--ink);font-weight:620}
+dd{margin:0;color:var(--dim)}
+.sha{font:12px/1.7 Consolas,monospace;overflow-wrap:anywhere}
+footer{margin:28px auto 0;padding-bottom:30px;color:var(--dim);font-size:13px}
+footer p{border-top:1px solid var(--line);padding-top:15px}
+.sr{position:absolute;height:1px;width:1px;overflow:hidden;clip-path:inset(100%)}
+#failure{padding:20px 0;color:#8d3f19}
+@media(max-width:840px){
+header,main,footer{padding-inline:20px}
+.heading{align-items:flex-start;flex-direction:column}
+.picker{flex-direction:row;align-items:center;flex-wrap:wrap;gap:10px}
+.grid{grid-template-columns:1fr;gap:0}
+nav{gap:0 18px;flex-wrap:wrap}
+.stat{padding-inline:17px}
+}
+@media(max-width:600px){
+body{font-size:14px}
+header,main,footer{padding-inline:14px}
+.top{flex-wrap:wrap;gap:5px 15px;padding:16px 0 13px}
+.brand{font-size:16px}
+.hero{padding:21px 0 14px}
+#print{display:none}
+nav{gap:0 15px}
+nav button{font-size:14px;padding:9px 0}
+.heading{padding:17px 0 13px}
+h2{font-size:18px}
+.band{grid-template-columns:1fr;padding:0 17px}
+.stat{padding:14px 0;display:grid;grid-template-columns:1fr auto;gap:3px 12px;align-items:center}
+.stat small{grid-column:1/-1}
+.stat+.stat{border-top:1px solid var(--line);border-left:none}
+.num{font-size:25px;margin:0}
+.card,.detail{padding:17px 15px;margin-top:12px}
+.row{grid-template-columns:92px minmax(5px,1fr) 69px;gap:7px;font-size:13px}
+.terms{grid-template-columns:1fr;gap:2px}
+dt{margin-top:9px}
+td,th{padding:9px 11px}
+td:first-child,th:first-child{position:sticky;left:0;background:var(--surface)}
+.scroll{mask-image:linear-gradient(to left,transparent,#000 10px)}
+}
+@media print{
+@page{size:A4 landscape;margin:12mm}
+html,body{background:white;font-size:11pt;print-color-adjust:exact}
+header,main,footer{max-width:none;padding:0}
+nav,#print,.picker{display:none}
+.card,.band,.detail,table{break-inside:avoid}
+.hero{padding:10px 0}.top{padding:0 0 8px}
+h1{font-size:25px}.heading{padding:10px 0}
+.num{font-size:26px}.card,.detail{padding:14px 17px}
+.grid{grid-template-columns:1fr 1fr}
+.scroll{overflow:visible}td,th{padding:7px}
+}
+</style>
+</head>
+<body>
+<header>
+<div class="top">
+<div class="brand"><svg width="34" height="30" viewBox="0 0 34 30" aria-hidden="true"><path d="M2 12v6m5-11v16m5-20v24m5-17v10m5-15v20m5-17v14m5-10v6" fill="none" stroke="currentColor" stroke-width="2.9" stroke-linecap="round"/></svg><span>MORAI-Polish 1.9</span></div>
+<div class="model">Qwen3-ASR 1.7B　/　RTX 4080</div>
+</div>
+<div class="hero">
+<div><span class="tag">本机对照实验</span><h1>真实语音与文字纠错实测</h1>
+<p>同一份识别初稿，分别交给各版本处理。转写看字错和误改，改口看最后的意思和保留的信息。</p></div>
+<button type="button" id="print">打印当前页</button></div>
+<nav id="tabs" role="tablist" aria-label="对照实验"></nav>
+</header>
+<main id="panel" role="tabpanel" tabindex="0"><p id="failure">正在读取本地结果。如果长时间没有显示，请在支持 JavaScript 的浏览器中打开此文件，或查看同目录的 report.md。</p></main>
+<div id="announcer" class="sr" role="status"></div>
+<footer><p>所有指标随本文件保存，可离线查看。说吧 4B 指本机 2.2.1 的文字后处理器。新录音与开发回归分列，回听标注由助手独立完成，尚未经过外部人工复核。</p></footer>
+<script type="application/json" id="payload">__DATA__</script>
+<script>
+__RENDER__
+</script>
+</body>
+</html>

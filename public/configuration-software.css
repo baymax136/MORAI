@@ -1,0 +1,38 @@
+.software-center { min-width: 0; container: software / inline-size; font-size: 13px; }
+.software-center :is(.software-bar,.software-controls,.software-name,.software-watch) {
+  display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+}
+.software-center .software-button {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 33px; height: auto;
+  padding: 6px 12px; border: 1px solid var(--line-strong, var(--line)); background: transparent;
+  color: inherit; border-radius: 8px; font: inherit; font-weight: 550; cursor: pointer; white-space: nowrap;
+}
+.software-center .software-button.is-primary { background: #315fc9; border-color: #315fc9; color: white; }
+.software-center .software-button:disabled { opacity: .52; cursor: default; }
+.software-center .software-button:hover:enabled { border-color: #7699f6; }
+.software-center .software-watch { margin: 14px 0 6px; flex-wrap: nowrap; cursor: pointer; }
+.software-center .software-watch input { width: 15px; height: 15px; flex: none; margin: 0; }
+.software-center :is(p,.software-meta) { margin: 4px 0; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.software-center :is(.software-help,.software-meta,.software-name span) { color: var(--muted); }
+.software-center .software-status { margin-top: 14px; font-variant-numeric: tabular-nums; }
+.software-center .software-notices:not(:empty) {
+  margin-top: 12px; padding: 12px; border-radius: 9px; background: #628cfa14; max-height: 158px; overflow: auto;
+}
+.software-center summary { font-weight: 600; cursor: pointer; }
+.software-center .software-list h4 { margin: 17px 0 4px; font-size: 14px; }
+.software-center .software-item {
+  display: flex; align-items: center; gap: 12px; justify-content: space-between;
+  padding: 13px 0; border-bottom: 1px solid var(--line);
+}
+.software-center .software-info { min-width: 0; }
+.software-center .software-name strong { font-size: 14px; overflow-wrap: anywhere; }
+.software-center .software-name span { font-size: 11px; padding: 1px 6px; border-radius: 5px; background: #8798aa18; }
+.software-center .software-name .allowed,.software-center [data-result="pass"] { color: var(--emerald, #218361); }
+.software-center [data-result="fail"],.software-center .is-error { color: var(--rose, #c53742); }
+.software-center .has-update strong { color: var(--accent, #315fc9); }
+.software-center .software-controls { flex: none; }
+@container software (max-width: 480px) {
+  .software-center .software-item { display: grid; gap: 5px; }
+  .software-center .software-controls { justify-content: end; }
+  .software-center .software-bar { display: grid; grid-template-columns: 1fr 1fr; }
+}

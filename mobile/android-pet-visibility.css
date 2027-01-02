@@ -1,0 +1,3 @@
+html[data-morai-native-pet] :is(.morai-pet, .morai-pet-menu, .morai-pet-menu-backdrop) {
+  display: none !important;
+}

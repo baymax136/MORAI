@@ -1,0 +1,10 @@
+# Runtime
+numpy==1.26.4
+onnxruntime==1.23.2
+# Training, conversion and verification
+torch==2.7.1
+sentencepiece==0.2.3
+safetensors==0.6.2
+onnx==1.18.0
+protobuf==5.29.5
+requests==2.34.2

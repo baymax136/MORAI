@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" type="image/svg+xml" href="/morai-icon.svg">
+  <title>MORAI 公网安全中继 · 用户中心</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #050b16;
+      --panel: rgba(12, 26, 48, 0.92);
+      --line: rgba(80, 156, 226, 0.24);
+      --blue: #3b9cff;
+      --cyan: #46dcff;
+      --green: #3ee6b3;
+      --amber: #f5b95b;
+      --red: #ff7b7b;
+      --text: #e5f0ff;
+      --muted: #8ca7c7;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(circle at 85% -10%, #123d70 0, transparent 38%),
+        radial-gradient(circle at -10% 85%, #0a3157 0, transparent 36%),
+        var(--bg);
+      padding: 28px 16px 48px;
+    }
+    main { max-width: 760px; margin: 0 auto; }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 22px; flex-wrap: wrap; }
+    h1 { margin: 0; font-size: 24px; letter-spacing: 1px; }
+    .sub { color: var(--muted); font-size: 13px; margin: 4px 0 0; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 20px;
+      margin-bottom: 16px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+    }
+    h2 { margin: 0 0 12px; font-size: 16px; color: #dceeff; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+    .tabs button {
+      flex: 1; padding: 10px; border-radius: 9px; border: 1px solid var(--line);
+      background: #0a192c; color: var(--muted); font-weight: 600; cursor: pointer;
+    }
+    .tabs button[aria-selected="true"] { background: #14365e; color: #fff; border-color: var(--blue); }
+    label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+    input {
+      width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid #315577;
+      background: #07182a; color: var(--text); font: inherit; margin-bottom: 12px;
+    }
+    :focus-visible { outline: 2px solid #82dcff; outline-offset: 3px; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      min-height: 44px; padding: 10px 16px; border-radius: 8px; border: 1px solid #365775;
+      background: #10243a; color: #d5e8ff; font: inherit; font-weight: 600; cursor: pointer;
+      text-decoration: none;
+    }
+    .btn.primary { background: linear-gradient(135deg, #1976d2, #1252a4); border-color: #52baff66; color: #fff; }
+    .btn.danger { border-color: rgba(255, 123, 123, 0.45); color: #ffb3b3; }
+    .btn:disabled { opacity: 0.5; cursor: default; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-bottom: 12px; }
+    .metric { padding: 12px; border-radius: 10px; border: 1px solid #28476488; background: #08182b; }
+    .metric small { display: block; color: var(--muted); font-size: 12px; }
+    .metric strong { display: block; margin-top: 4px; font-size: 16px; }
+    .pill {
+      display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 999px;
+      font-size: 12px; font-weight: 600; border: 1px solid var(--line);
+    }
+    .pill.ok { color: var(--green); border-color: rgba(62, 230, 179, 0.4); background: rgba(11, 59, 58, 0.7); }
+    .pill.warn { color: var(--amber); border-color: rgba(245, 185, 91, 0.4); background: rgba(71, 47, 15, 0.7); }
+    .pill.err { color: var(--red); border-color: rgba(255, 123, 123, 0.45); background: rgba(71, 26, 42, 0.7); }
+    .key-box {
+      padding: 14px; border-radius: 10px; border: 1px solid rgba(70, 220, 255, 0.45);
+      background: #061526; margin: 12px 0;
+    }
+    .key-box code {
+      display: block; font-family: ui-monospace, Consolas, monospace; font-size: 13px;
+      color: #8cddff; word-break: break-all; margin: 6px 0 10px; user-select: all;
+    }
+    .msg { font-size: 13px; min-height: 20px; margin: 8px 0 0; color: var(--cyan); }
+    .msg.err { color: var(--red); }
+    ol { margin: 8px 0 0; padding-left: 20px; color: var(--muted); line-height: 1.75; font-size: 13px; }
+    [hidden] { display: none !important; }
+    @media (max-width: 520px) {
+      body { padding: 20px 12px 32px; }
+      h1 { font-size: 21px; }
+      .card { padding: 16px; }
+      .tabs button { min-height: 44px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <h1>MORAI 公网安全中继 · 用户中心</h1>
+        <p class="sub">端到端加密（E2EE）· 双机主备高可用 · P2P / TURN 智能加速</p>
+      </div>
+      <div class="row">
+        <a class="btn" href="/">打开 MORAI 网页端</a>
+        <a class="btn" href="/guide.html">使用文档</a>
+        <a class="btn" href="/community.html">交流与反馈</a>
+        <a class="btn" href="https://github.com/baymax136/MORAI">GitHub ↗</a>
+        <button id="logout-btn" class="btn" type="button" hidden>退出登录</button>
+      </div>
+    </header>
+
+    <section id="auth-card" class="card">
+      <div class="tabs" role="tablist">
+        <button id="tab-register" type="button" aria-selected="true">注册账号（赠体验订阅）</button>
+        <button id="tab-login" type="button" aria-selected="false">已有账号登录</button>
+      </div>
+      <form id="register-form">
+        <label for="reg-email">邮箱</label>
+        <input id="reg-email" type="email" required placeholder="you@example.com" autocomplete="email">
+        <label for="reg-name">昵称（可选）</label>
+        <input id="reg-name" type="text" maxlength="48" placeholder="用于标识您的账号">
+        <label for="reg-password">登录密码（至少 8 位）</label>
+        <input id="reg-password" type="password" required minlength="8" maxlength="128" autocomplete="new-password">
+        <button class="btn primary" type="submit">注册并自动生成专属中继密钥</button>
+      </form>
+      <form id="login-form" hidden>
+        <label for="login-email">邮箱</label>
+        <input id="login-email" type="email" required placeholder="you@example.com" autocomplete="email">
+        <label for="login-password">密码</label>
+        <input id="login-password" type="password" required autocomplete="current-password">
+        <button class="btn primary" type="submit">登录用户中心</button>
+      </form>
+      <p id="auth-msg" class="msg"></p>
+    </section>
+
+    <section id="dash-section" hidden>
+      <div class="card">
+        <div class="row" style="justify-content: space-between; margin-bottom: 12px;">
+          <div>
+            <h2 id="user-heading" style="margin:0;">账号概况</h2>
+            <p id="user-email" class="sub"></p>
+          </div>
+          <span id="sub-pill" class="pill ok">订阅有效</span>
+        </div>
+        <div class="grid">
+          <div class="metric"><small>当前套餐</small><strong id="m-plan">—</strong></div>
+          <div class="metric"><small>到期时间</small><strong id="m-expires">—</strong></div>
+          <div class="metric"><small>在线电脑额度</small><strong id="m-hosts">—</strong></div>
+          <div class="metric"><small>TURN 加速穿透</small><strong id="m-turn">—</strong></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>我的专属公网中继密钥</h2>
+        <p class="sub">该密钥仅用于验证您的订阅与主机归属；对话与代码数据全程在手机与电脑之间端到端加密，服务器无法读取。</p>
+        <div class="row" style="margin-top: 12px; justify-content: space-between;">
+          <div>
+            <span class="sub">当前密钥摘要：</span>
+            <code id="key-preview" style="color:#8cddff;font-size:13px;">—</code>
+          </div>
+          <div class="row">
+            <button id="toggle-key-btn" class="btn" type="button" aria-controls="relay-key-box" aria-expanded="false">查看密钥</button>
+            <button id="rotate-key-btn" class="btn danger" type="button">重置并生成新密钥</button>
+          </div>
+        </div>
+        <div id="relay-key-box" class="key-box" hidden>
+          <code id="relay-key-value"></code>
+          <button id="copy-relay-key" class="btn primary" type="button">一键复制密钥</button>
+        </div>
+        <p id="key-msg" class="msg" role="status"></p>
+      </div>
+
+      <div class="card">
+        <h2>卡密兑换 / 续费订阅</h2>
+        <p class="sub">在有效期内兑换将在当前到期时间基础上顺延累加，不会损失剩余天数。</p>
+        <form id="redeem-form" class="row" style="margin-top: 12px;">
+          <input id="redeem-code" type="text" placeholder="输入公测码或订阅卡密" style="flex:1;min-width:220px;margin:0;" required>
+          <button class="btn primary" type="submit">立即兑换</button>
+        </form>
+        <p id="redeem-msg" class="msg"></p>
+      </div>
+
+      <div class="card">
+        <h2>电脑端 MORAI 接入步骤</h2>
+        <ol>
+          <li>点击「查看密钥」，复制 <strong>专属中继密钥</strong>（以 <code>mrk_</code> 开头）。</li>
+          <li>打开电脑端 MORAI → <strong>设置 → 公网安全中继</strong>，勾选「启用公网安全中继」，粘贴密钥并保存（内置主备双节点自动切换，无需手填地址）。</li>
+          <li>手机扫描电脑端生成的「公网 E2EE 配对二维码」即可在任意外网安全连接。</li>
+        </ol>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    let dashboardUserId = '';
+    let keyLookup = null;
+    const setMsg = (id, text, isErr = false) => {
+      const el = $(id);
+      el.textContent = text || '';
+      el.className = isErr ? 'msg err' : 'msg';
+    };
+
+    async function api(path, body) {
+      const res = await fetch(path, body === undefined ? { cache: 'no-store' } : {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || '请求失败');
+      return data;
+    }
+
+    function showRelayKey(key = '') {
+      $('relay-key-value').textContent = key;
+      $('relay-key-box').hidden = !key;
+      $('toggle-key-btn').textContent = key ? '隐藏密钥' : '查看密钥';
+      $('toggle-key-btn').setAttribute('aria-expanded', String(Boolean(key)));
+    }
+
+    function hideRelayKey() {
+      if (keyLookup) $('toggle-key-btn').disabled = false;
+      keyLookup = null;
+      showRelayKey();
+      setMsg('key-msg', '');
+    }
+
+    function renderUser(data) {
+      const u = data.user;
+      const openingDashboard = $('dash-section').hidden;
+      const keyPreview = u.keyPreview || '—';
+      if (dashboardUserId !== u.id || $('key-preview').textContent !== keyPreview || u.status === 'suspended') hideRelayKey();
+      dashboardUserId = u.id;
+      $('auth-card').hidden = true;
+      $('dash-section').hidden = false;
+      $('logout-btn').hidden = false;
+      $('user-heading').textContent = u.displayName || 'MORAI 用户';
+      $('user-email').textContent = u.email;
+      const pill = $('sub-pill');
+      if (u.subscriptionActive) {
+        pill.className = 'pill ok';
+        pill.textContent = u.betaActive ? '公测资格有效' : `有效 · 剩余 ${u.remainingDays} 天`;
+      } else if (u.subscriptionState === 'ACCOUNT_SUSPENDED') {
+        pill.className = 'pill err';
+        pill.textContent = '已暂停';
+      } else {
+        pill.className = 'pill warn';
+        pill.textContent = '已到期 · 请续费';
+      }
+      $('m-plan').textContent = u.planLabel || u.plan;
+      $('m-expires').textContent = u.betaActive ? '公测结束时失效' : (u.expiresAt ? new Date(u.expiresAt).toLocaleString('zh-CN') : '未激活');
+      $('m-hosts').textContent = u.betaActive ? `${data.onlineHosts ?? 0} 台（不限）` : `${data.onlineHosts ?? 0} / ${u.maxHosts} 台`;
+      $('m-turn').textContent = u.allowTurn ? '已开通' : '未开通';
+      $('key-preview').textContent = keyPreview;
+      $('rotate-key-btn').disabled = u.status === 'suspended';
+      $('toggle-key-btn').disabled = u.status === 'suspended' || Boolean(keyLookup);
+      if (openingDashboard && location.hash === '#redeem-form') $('redeem-form').scrollIntoView();
+    }
+
+    async function loadMe() {
+      try {
+        const data = await api('/api/account/me');
+        renderUser(data);
+      } catch {
+        dashboardUserId = '';
+        hideRelayKey();
+        $('auth-card').hidden = false;
+        $('dash-section').hidden = true;
+        $('logout-btn').hidden = true;
+      }
+    }
+
+    $('tab-register').addEventListener('click', () => {
+      $('tab-register').setAttribute('aria-selected', 'true');
+      $('tab-login').setAttribute('aria-selected', 'false');
+      $('register-form').hidden = false;
+      $('login-form').hidden = true;
+      setMsg('auth-msg', '');
+    });
+    $('tab-login').addEventListener('click', () => {
+      $('tab-login').setAttribute('aria-selected', 'true');
+      $('tab-register').setAttribute('aria-selected', 'false');
+      $('login-form').hidden = false;
+      $('register-form').hidden = true;
+      setMsg('auth-msg', '');
+    });
+
+    $('register-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      setMsg('auth-msg', '正在创建账号并生成专属密钥…');
+      try {
+        const res = await api('/api/account/register', {
+          email: $('reg-email').value,
+          displayName: $('reg-name').value,
+          password: $('reg-password').value
+        });
+        setMsg('auth-msg', '');
+        renderUser({ user: res.user, onlineHosts: 0 });
+        showRelayKey(res.relayKey);
+        setMsg('key-msg', res.trialDays > 0 ? `注册成功！已赠送 ${res.trialDays} 天体验订阅。` : '注册成功！请兑换卡密激活订阅。');
+      } catch (err) {
+        setMsg('auth-msg', err.message, true);
+      }
+    });
+
+    $('login-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      setMsg('auth-msg', '正在登录…');
+      try {
+        await api('/api/account/login', {
+          email: $('login-email').value,
+          password: $('login-password').value
+        });
+        setMsg('auth-msg', '');
+        await loadMe();
+      } catch (err) {
+        setMsg('auth-msg', err.message, true);
+      }
+    });
+
+    $('logout-btn').addEventListener('click', async () => {
+      dashboardUserId = '';
+      hideRelayKey();
+      $('dash-section').hidden = true;
+      await api('/api/account/logout', {}).catch(() => {});
+      await loadMe();
+    });
+
+    $('toggle-key-btn').addEventListener('click', async () => {
+      if (!$('relay-key-box').hidden) {
+        hideRelayKey();
+        return;
+      }
+      $('toggle-key-btn').disabled = true;
+      setMsg('key-msg', '正在读取密钥…');
+      const lookup = api('/api/account/relay-key');
+      keyLookup = lookup;
+      try {
+        const { relayKey } = await lookup;
+        if (keyLookup !== lookup) return;
+        if (relayKey) {
+          showRelayKey(relayKey);
+          setMsg('key-msg', '');
+        } else {
+          setMsg('key-msg', '此密钥生成于旧版本，仍可继续使用。如需查看完整密钥，请重置一次，并在电脑端更新新密钥。');
+        }
+      } catch (err) {
+        if (keyLookup === lookup) setMsg('key-msg', err.message, true);
+      } finally {
+        if (keyLookup === lookup) {
+          keyLookup = null;
+          $('toggle-key-btn').disabled = false;
+        }
+      }
+    });
+
+    $('copy-relay-key').addEventListener('click', async () => {
+      const val = $('relay-key-value').textContent.trim();
+      if (!val) return;
+      try {
+        await navigator.clipboard.writeText(val);
+        setMsg('key-msg', '已复制专属中继密钥，可直接粘贴到电脑端 MORAI 设置。');
+      } catch {
+        setMsg('key-msg', '请手动全选上方密钥复制。');
+      }
+    });
+
+    $('rotate-key-btn').addEventListener('click', async () => {
+      if (!confirm('重置密钥后，旧密钥将立即失效，已连接的电脑和手机会断开并需更新新密钥。确认继续？')) return;
+      const userId = dashboardUserId;
+      hideRelayKey();
+      $('toggle-key-btn').disabled = true;
+      $('rotate-key-btn').disabled = true;
+      setMsg('key-msg', '正在重置密钥…');
+      try {
+        const res = await api('/api/account/rotate-key', {});
+        if (dashboardUserId !== userId) return;
+        renderUser({ user: res.user, onlineHosts: 0 });
+        showRelayKey(res.relayKey);
+        setMsg('key-msg', '新密钥已生成，请立即复制并更新到电脑端 MORAI。');
+      } catch (err) {
+        if (dashboardUserId !== userId) return;
+        $('toggle-key-btn').disabled = false;
+        $('rotate-key-btn').disabled = false;
+        setMsg('key-msg', err.message, true);
+      }
+    });
+
+    $('redeem-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      setMsg('redeem-msg', '正在兑换…');
+      try {
+        const res = await api('/api/account/redeem', { code: $('redeem-code').value });
+        $('redeem-code').value = '';
+        await loadMe();
+        setMsg('redeem-msg', res.redeemed.plan === 'beta'
+          ? '兑换成功！公测期间已开通全部功能，公测结束时失效。'
+          : `兑换成功！${res.user.betaActive ? '订阅' : res.user.planLabel}已续期 ${res.redeemed.durationDays} 天。`);
+      } catch (err) {
+        setMsg('redeem-msg', err.message, true);
+      }
+    });
+
+    if (location.hash === '#redeem-form') {
+      $('tab-login').click();
+      setMsg('auth-msg', '登录后即可兑换激活码。');
+    }
+    window.addEventListener('pagehide', hideRelayKey);
+    void loadMe();
+  </script>
+</body>
+</html>

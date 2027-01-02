@@ -1,0 +1,205 @@
+{
+  "revision": "aada72727856313b19d4a030383c426364931dbf",
+  "files": [
+    {
+      "path": "test/TextGrid/L_R003S01C02.TextGrid",
+      "size": 148034,
+      "hash": "a000813567cc1d09cb5431b54ce3f647b167251d"
+    },
+    {
+      "path": "test/TextGrid/L_R003S02C02.TextGrid",
+      "size": 111287,
+      "hash": "6f72b6e0e458e64415c046b72e0eef85f70b640f"
+    },
+    {
+      "path": "test/TextGrid/L_R003S03C02.TextGrid",
+      "size": 170895,
+      "hash": "72c12cae0857bf46b52f748acafd72fd55299fcd"
+    },
+    {
+      "path": "test/TextGrid/L_R003S04C02.TextGrid",
+      "size": 138145,
+      "hash": "e135362604d40ba6c173c630319e8e1c4d3aa190"
+    },
+    {
+      "path": "test/TextGrid/L_R004S01C01.TextGrid",
+      "size": 159347,
+      "hash": "ea00fe6da840a53ef7e5218001f8b055d21a020a"
+    },
+    {
+      "path": "test/TextGrid/L_R004S02C01.TextGrid",
+      "size": 157049,
+      "hash": "a2371b9924f9d654cde60e3e51345db5b0bc3604"
+    },
+    {
+      "path": "test/TextGrid/L_R004S03C01.TextGrid",
+      "size": 189260,
+      "hash": "72ad65a8cb943f6076c761e1d22d09e8f60399da"
+    },
+    {
+      "path": "test/TextGrid/L_R004S06C01.TextGrid",
+      "size": 87397,
+      "hash": "d75671ccaf124e8f8afc1d9f70e63046f16c2ef8"
+    },
+    {
+      "path": "test/TextGrid/M_R003S01C01.TextGrid",
+      "size": 178461,
+      "hash": "43011b30256fd0c718beade037a1a245a8b86bea"
+    },
+    {
+      "path": "test/TextGrid/M_R003S02C01.TextGrid",
+      "size": 127248,
+      "hash": "c6ef498621724be73b9301efc3f380c4da7649a6"
+    },
+    {
+      "path": "test/TextGrid/M_R003S04C01.TextGrid",
+      "size": 196282,
+      "hash": "ad69e09000630f53661661d0f41f42dd9e97effc"
+    },
+    {
+      "path": "test/TextGrid/M_R003S05C01.TextGrid",
+      "size": 160555,
+      "hash": "2d3014eac04390d21b729543c899aa54ef5dd80f"
+    },
+    {
+      "path": "test/TextGrid/S_R003S01C01.TextGrid",
+      "size": 198779,
+      "hash": "2be87dead5e0095dfcb9cfd988a1e99a76bf12d0"
+    },
+    {
+      "path": "test/TextGrid/S_R003S02C01.TextGrid",
+      "size": 187405,
+      "hash": "73d8846d5c2ff0d8664ae368ee42ee8fb63645b2"
+    },
+    {
+      "path": "test/TextGrid/S_R003S03C01.TextGrid",
+      "size": 189198,
+      "hash": "c25f401a3104ed10f88eaec03771d7ea0a0a49c9"
+    },
+    {
+      "path": "test/TextGrid/S_R003S04C01.TextGrid",
+      "size": 217631,
+      "hash": "13bda45b5845dc6ec06b4044e5e56718e9188010"
+    },
+    {
+      "path": "test/TextGrid/S_R004S01C01.TextGrid",
+      "size": 88876,
+      "hash": "7ee547a0780927143613656e3b6fecbe5ba75e2a"
+    },
+    {
+      "path": "test/TextGrid/S_R004S02C01.TextGrid",
+      "size": 108050,
+      "hash": "f6709a3555d6d107be99fc6be440a3fb17267d6a"
+    },
+    {
+      "path": "test/TextGrid/S_R004S03C01.TextGrid",
+      "size": 75321,
+      "hash": "2b3ecbe988b45505b87a285ca8e63c4283eb3af0"
+    },
+    {
+      "path": "test/TextGrid/S_R004S04C01.TextGrid",
+      "size": 129959,
+      "hash": "7f47fff79086607141ed4b4698e5917f224622f8"
+    },
+    {
+      "path": "test/wav/L_R003S01C02.flac",
+      "size": 286036324,
+      "hash": "93125b2c8f9f73c042ccd63178d1fec6db2d3047af4078834da7c6c1aa118e72"
+    },
+    {
+      "path": "test/wav/L_R003S02C02.flac",
+      "size": 267766747,
+      "hash": "ad156d07c70d0f89a72eee0ebdafbafdcc48d0d156ed2643021298d3ee27d7a3"
+    },
+    {
+      "path": "test/wav/L_R003S03C02.flac",
+      "size": 276387385,
+      "hash": "7c63f8b927cc87d11d292c0f33b3c0c0602967e7bbdfe98f1378105900ee83c6"
+    },
+    {
+      "path": "test/wav/L_R003S04C02.flac",
+      "size": 287142306,
+      "hash": "4704ccbf2ee5d767187b18e6f3ec364f023302727443e44c9d688c47e9f109fe"
+    },
+    {
+      "path": "test/wav/L_R004S01C01.flac",
+      "size": 254827193,
+      "hash": "3c41b70079fb3220e3e8de4bb5dd1c1c54c33978a7d40d58a00332285dbef613"
+    },
+    {
+      "path": "test/wav/L_R004S02C01.flac",
+      "size": 275351087,
+      "hash": "3fc6e1297e1b7c288e2766c6527d4e422594dd14885e42c7da192f9b808e8d9c"
+    },
+    {
+      "path": "test/wav/L_R004S03C01.flac",
+      "size": 275794846,
+      "hash": "ff75477b8f1d061d3ec7fe878b94f815c836e74e3fb694d206c0fd177db7e4a3"
+    },
+    {
+      "path": "test/wav/L_R004S06C01.flac",
+      "size": 262230503,
+      "hash": "62d2f85b5f21ef21db848e4e3f5d5c20e0832d753010a12487b1ceeaeec8b393"
+    },
+    {
+      "path": "test/wav/M_R003S01C01.flac",
+      "size": 252564853,
+      "hash": "26b4cd2045077e3db7170c376db3cb63b469d208e1d474155721911b3fe9866a"
+    },
+    {
+      "path": "test/wav/M_R003S02C01.flac",
+      "size": 258267458,
+      "hash": "b74f2c00c374b899c7b0154a1b492a9429b0dd270e0f236d83abff0f7a2c7e0f"
+    },
+    {
+      "path": "test/wav/M_R003S04C01.flac",
+      "size": 264787277,
+      "hash": "a336572d29edfacc11e8ddec91c2161b0c8593b1c7f2d14dd518eaaaae9da7ff"
+    },
+    {
+      "path": "test/wav/M_R003S05C01.flac",
+      "size": 270608479,
+      "hash": "b908ce1df99adf32753a4b544b346aebf37c4ce9efddccf99d19afd16a8dc90f"
+    },
+    {
+      "path": "test/wav/S_R003S01C01.flac",
+      "size": 255177109,
+      "hash": "e4a8a76315b7dabe63f43e2364486d9dee989ddcf111d73dc3eae47d86838cd0"
+    },
+    {
+      "path": "test/wav/S_R003S02C01.flac",
+      "size": 261789329,
+      "hash": "cfa54c4f87831aeacb2a28af13412a2997324a18ff39707dcccd6d32ee435890"
+    },
+    {
+      "path": "test/wav/S_R003S03C01.flac",
+      "size": 247236065,
+      "hash": "209648e4364e623398d7fe0c87dc7d48fa9f2ad23f4c39526297a583043c94cc"
+    },
+    {
+      "path": "test/wav/S_R003S04C01.flac",
+      "size": 279941415,
+      "hash": "14bfc817867ca9c6226b8650cdd25ef1833a6afd9bbc7f1b769f243acfeeae91"
+    },
+    {
+      "path": "test/wav/S_R004S01C01.flac",
+      "size": 239206836,
+      "hash": "89ce19bfdf94fab9648cf1a67b0d1dd963b118c72080b22241833b56baa42ff7"
+    },
+    {
+      "path": "test/wav/S_R004S02C01.flac",
+      "size": 247234592,
+      "hash": "0222db219625c7834a63f9f8d3a556a04d2ebe3a0c3eb4cadecd0bd41cc7aaba"
+    },
+    {
+      "path": "test/wav/S_R004S03C01.flac",
+      "size": 235113956,
+      "hash": "c21ce5ce455b87926ca6b486431db2889de5d14be91b55f8cffea31cd94c1262"
+    },
+    {
+      "path": "test/wav/S_R004S04C01.flac",
+      "size": 243229853,
+      "hash": "5b092f0ef888e34f0441adaada35a56ac51fd4814887f2afe7eac7e647a26140"
+    }
+  ]
+}
