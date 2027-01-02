@@ -195,7 +195,11 @@ export function installDesktopWindows({ host, active, api, token, windowClient, 
         const once = !!preferred && next.temporary;
         use(s, next, !next.temporary ? 'fixed' : s.policy, once, thread);
         if (options.recovery) return { connected: true, thread: next.thread };
-        return options.ready ? options.ready() : activate(kind, thread, options);
+        // The shared stream can already be live in a different terminal.
+        // A newly assigned window still needs to open the requested thread.
+        const alignWindow = s.single && kind === 'codex' && thread && next.thread !== thread &&
+          host().capabilities.codexSharedDrafts;
+        return options.ready ? options.ready() : activate(kind, thread, { ...options, alignWindow });
       } catch (error) {
         if (!still()) return;
         s.missing = true;
@@ -380,7 +384,7 @@ export function installDesktopWindows({ host, active, api, token, windowClient, 
     if (/^\/api\/threads\/[a-f\d-]+\/send\/[a-f\d-]+$/i.test(path)) return;
     const chatList = path === '/api/chatgpt/chats' && singleWindow() && supports('codex') && state('codex').current?.client;
     const kind = path.startsWith('/api/chatgpt/') ? (chatList || (active() === 'codex' ? undefined : active())) :
-      /^\/api\/threads(?:$|\/[a-f\d-]+\/(?:activate|send|send-draft|settings|approval|answer|interrupt|goal|native-panels|promote|slash-commands)(?:[/?]|$))/i.test(path)
+      /^\/api\/threads(?:$|\/[a-f\d-]+\/(?:activate|send|send-draft|draft|settings|approval|answer|interrupt|goal|native-panels|promote|slash-commands)(?:[/?]|$))/i.test(path)
         ? 'codex' : undefined;
     if (!supports(kind)) return;
     const s = state(kind);
@@ -437,7 +441,8 @@ export function installDesktopWindows({ host, active, api, token, windowClient, 
     const current = () => client === active() && bound(client) && state(client) === s && s.current === pin;
     try {
       const { draft } = await api('/api/control/desktop-draft', { client, threadId }, { signal: AbortSignal.timeout?.(5000) });
-      if (current() && draft && (!draft.plain || draft.token && typeof draft.text === 'string')) return draft;
+      if (current() && draft && (!draft.plain || (draft.token || client === 'codex' && draft.peer) &&
+          typeof draft.text === 'string')) return draft;
     } catch { /* Draft lookup never blocks the switch or triggers a rebind. */ }
   }
   return { supports, show, enter, retry, header, refreshMenu, terminal, interact, singleWindow, readDraft,

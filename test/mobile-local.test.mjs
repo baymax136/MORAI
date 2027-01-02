@@ -457,6 +457,55 @@ test('安卓离线引擎按需下载，可取消、单独删除并继续使用�
     ['install engine', 'install zipformer', 'delete engine', 'install engine']);
 });
 
+test('网页 Live2D 自动补取临时失败的贴图，缓存按电脑隔离且不缓存桌宠列表', { skip: !executablePath }, async t => {
+  const page = await fixture(t, `
+    export function createRelayClient({ hostId }) {
+      return { connect: async () => {}, close() {}, busy: () => false,
+        status: () => ({ state: 'connected', transport: 'relay' }),
+        fetch: async (path, options) => {
+          window.requests.push([hostId, path]);
+          if (requests.length === 1) return new Response('busy', { status: 503 });
+          if (hostId === 'two' && path.endsWith('.png') && !options?.relayOnly) {
+            return new Response('t', { headers: { 'Content-Length': '3' } });
+          }
+          return new Response(hostId);
+        }
+      };
+    }`);
+  await page.route('**/api/relay/info', route => route.fulfill({ json: { mode: 'relay' } }));
+  const asset = '/api/pets/assets/l2d-aabbccdd/model/texture.png';
+  await page.evaluate(async asset => {
+    const { initRelayTransport } = await import('/relay-transport.js');
+    const { generateIdentityKeyPair } = await import('/tunnel-crypto.mjs');
+    const profiles = {};
+    for (const hostId of ['one', 'two']) {
+      profiles[hostId] = { hostId, hostPublicKey: (await generateIdentityKeyPair()).publicKeyB64, relays: [location.origin] };
+    }
+    localStorage.setItem('morai:relay:profiles:v1', JSON.stringify(profiles));
+    localStorage.setItem('morai:relay:active-host:v1', 'one');
+    window.requests = [];
+    window.transport = await initRelayTransport({ onHostChange() {} });
+    window.texture = () => fetch(asset).then(r => r.text());
+  }, asset);
+  assert.equal(await page.evaluate(() => texture()), 'one');
+  await page.waitForFunction(async asset => !!(await caches.match(asset)), asset);
+  assert.equal(await page.evaluate(() => texture()), 'one');
+  assert.equal(await page.evaluate(async () => {
+    transport.switchSavedMachine('two', new URL('/?view=threads', location.origin));
+    await fetch('/api/pets');
+    await fetch('/api/pets');
+    return texture();
+  }), 'two');
+  await page.waitForFunction(async asset => {
+    const keys = await caches.keys();
+    const hits = await Promise.all(keys.map(async key => (await caches.open(key)).match(asset)));
+    return hits.filter(Boolean).length === 2;
+  }, asset);
+  assert.equal(await page.evaluate(() => texture()), 'two');
+  assert.deepEqual(await page.evaluate(() => requests),
+    [['one', asset], ['one', asset], ['two', '/api/pets'], ['two', '/api/pets'], ['two', asset], ['two', asset]]);
+});
+
 test('Android measures both nodes, prefers the faster relay, caches only model assets and defers offscreen images', { skip: !executablePath }, async t => {
   const page = await fixture(t, `
     export function createRelayClient({relays}) {

@@ -40,6 +40,10 @@ function createMockLocalMorai(internalAuthToken, workspace) {
     if (workspace && req.method === 'GET' && url.pathname === '/api/threads/t1/file') {
       return void streamWorkspaceFile(workspace, 'fixture.bin', req, res, true);
     }
+    if (workspace && req.method === 'GET' && url.pathname === '/api/pets/assets/l2d-aabbccdd/model/test.moc3') {
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+      return res.end(Buffer.alloc(192 * 1024, 17));
+    }
     if (req.method === 'GET' && url.pathname === '/api/machine') {
       if (url.searchParams.get('pending') === '1') {
         const timer = setTimeout(() => res.end('{}'), 5000);
@@ -689,6 +693,17 @@ test('E2EE tunnel upgrades automatically to direct WebRTC P2P DataChannel and se
     assert.equal(rest.status, 206);
     assert.deepEqual(Buffer.from(await rest.arrayBuffer()), bytes.subarray(262144));
     assert.equal(client.status().transport, 'p2p');
+
+    await t.test('Live2D 重试走中继时，已建立的直连不能接管模型响应', async () => {
+      const path = '/api/pets/assets/l2d-aabbccdd/model/test.moc3';
+      for (const relayOnly of [false, true]) {
+        receivedDirect = 0;
+        const response = await client.fetch(path, { relayOnly, signal: AbortSignal.timeout(6000) });
+        assert.equal(response.status, 200);
+        assert.deepEqual(Buffer.from(await response.arrayBuffer()), Buffer.alloc(192 * 1024, 17));
+        assert.equal(receivedDirect > 0, !relayOnly);
+      }
+    });
 
     // Wait for an unanswered primary request. A separate authenticated
     // stream must deliver every audio byte once, without changing pairing.

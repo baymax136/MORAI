@@ -185,6 +185,7 @@ function customPetOverlaySvg() {
 }
 
 let l2dModulePromise = null;
+let l2dImportAttempt = 0;
 let l2dCubism2Promise = null;
 function loadL2dCubism2Script() {
   if (typeof window !== 'undefined' && window.Live2D) return Promise.resolve();
@@ -195,6 +196,7 @@ function loadL2dCubism2Script() {
       script.async = true;
       script.onload = () => resolve();
       script.onerror = () => {
+        script.remove();
         l2dCubism2Promise = null;
         reject(new Error('Cubism 2 运行时脚本加载失败'));
       };
@@ -207,7 +209,10 @@ function loadL2dCubism2Script() {
 async function loadL2dModule() {
   await loadL2dCubism2Script();
   if (!l2dModulePromise) {
-    l2dModulePromise = import('/vendor/l2d.js').catch(err => {
+    // Browsers remember rejected module imports for the lifetime of a page.
+    const path = '/vendor/l2d.js' + (l2dImportAttempt ? '?retry=' + l2dImportAttempt : '');
+    l2dModulePromise = import(path).catch(err => {
+      l2dImportAttempt++;
       l2dModulePromise = null;
       throw err;
     });
@@ -824,7 +829,7 @@ export function installFloatingPet({
     };
   }
 
-  async function mountLive2d(pet, seq) {
+  function mountLive2d(pet, seq, attempt) {
     avatar.replaceChildren();
     const stage = element('div', '', 'pet-live2d-stage');
     const canvas = document.createElement('canvas');
@@ -841,6 +846,11 @@ export function installFloatingPet({
 
     let instance = null;
     let destroyed = false;
+    let started = false;
+    let didLoad = false;
+    let loadTimer;
+    let retryTimer;
+    let resizeObserver;
     let paramMeta = new Map();
     let prevForcedIds = new Set();
     let pendingReleaseIds = new Set();
@@ -1236,11 +1246,54 @@ export function installFloatingPet({
       return '';
     }
 
+    function visible() {
+      return !destroyed && seq === renderSeq && !host.hidden && !document.hidden &&
+        canvas.clientWidth > 0 && canvas.clientHeight > 0;
+    }
+
+    function failed(message) {
+      if (destroyed || seq !== renderSeq || ctrl.failed) return;
+      clearTimeout(loadTimer);
+      ctrl.failed = true;
+      loadingBadge.textContent = attempt < 2 ? '正在重新加载 Live2D…' : message;
+      if (!loadingBadge.isConnected) stage.append(loadingBadge);
+      resume();
+    }
+
+    function watchLoad() {
+      clearTimeout(loadTimer);
+      if (!destroyed && !didLoad && !ctrl.failed) {
+        // A missing texture may leave load() pending forever. Allow slow
+        // downloads as long as Cubism still reports progress.
+        loadTimer = setTimeout(() => failed('Live2D 加载超时'), 20000);
+      }
+    }
+
+    function resume() {
+      if (!visible()) return;
+      if (ctrl.failed) {
+        if (attempt < 2 && !retryTimer) {
+          retryTimer = setTimeout(() => {
+            retryTimer = undefined;
+            if (visible() && ctrl.failed) renderAvatar(attempt + 1);
+          }, attempt ? 3000 : 800);
+        }
+      } else if (!started) {
+        started = true;
+        watchLoad();
+        void start().catch(error => failed(error?.message ? 'Live2D：' + error.message.slice(0, 18) : 'Live2D 加载失败'));
+      } else if (didLoad && (!canvas.width || !canvas.height)) {
+        const { width, height } = getPetDimensions();
+        ctrl.resize(width, height);
+      }
+    }
+
     const ctrl = {
+      resume,
       petId: pet.id,
       entry: pet.live2dEntry,
       scale: pet.scale || 1,
-      triggerMood: mood => applyMood(mood),
+      triggerMood: mood => { if (didLoad) applyMood(mood); },
       tap: () => pickRandomExpression(false),
       randomExpression: (withBubble = true) => pickRandomExpression(withBubble),
       randomAction: () => pickRandomAction(),
@@ -1296,21 +1349,19 @@ export function installFloatingPet({
         const ratio = Math.min(window.devicePixelRatio || 1, 2);
         c.style.width = w + 'px';
         c.style.height = h + 'px';
-        c.width = Math.round(w * ratio);
-        c.height = Math.round(h * ratio);
-        try { instance?.resize?.(); } catch {}
-        requestAnimationFrame(() => {
-          if (destroyed) return;
-          const cur = instance?.getCanvas?.() || canvas;
-          cur.style.width = w + 'px';
-          cur.style.height = h + 'px';
-          cur.width = Math.round(w * ratio);
-          cur.height = Math.round(h * ratio);
+        // Assigning an unchanged drawing-buffer size still clears WebGL.
+        const width = Math.round(w * ratio), height = Math.round(h * ratio);
+        if (c.width !== width) c.width = width;
+        if (c.height !== height) c.height = height;
+        if (didLoad && visible()) {
           try { instance?.resize?.(); } catch {}
-        });
+        }
       },
       destroy() {
         destroyed = true;
+        clearTimeout(loadTimer);
+        clearTimeout(retryTimer);
+        resizeObserver?.disconnect();
         clearTimeout(tempExprTimer);
         clearTimeout(tempActionTimer);
         clearTimeout(motionEndTimer);
@@ -1322,35 +1373,49 @@ export function installFloatingPet({
       }
     };
     live2dController = ctrl;
+    canvas.addEventListener('webglcontextlost', () => failed('Live2D 画布已失效'));
+    if (typeof ResizeObserver === 'function') {
+      resizeObserver = new ResizeObserver(resume);
+      resizeObserver.observe(canvas);
+    }
+    requestAnimationFrame(resume);
 
-    try {
+    async function start() {
       const mod = await loadL2dModule();
       if (destroyed || seq !== renderSeq) return;
       const initFn = mod.init || mod.default?.init;
       if (typeof initFn !== 'function') throw new Error('Live2D 运行时初始化失败');
       await new Promise(resolve => requestAnimationFrame(resolve));
-      if (destroyed || seq !== renderSeq) return;
+      if (!visible() || ctrl.failed) {
+        clearTimeout(loadTimer);
+        started = false;
+        return;
+      }
       instance = initFn(canvas);
       if (!instance) throw new Error('Live2D 画布初始化失败');
-      let didLoad = false;
       instance.on?.('loadstart', detachNativePointerListeners);
+      instance.on?.('loadprogress', watchLoad);
       instance.on?.('motionend', group => {
         if (!destroyed && activeMotion && group && (activeMotion.repeat || !/^idle$/i.test(group))) {
           finishActiveMotion(true);
         }
       });
       instance.on?.('loaded', () => {
+        if (destroyed || seq !== renderSeq || didLoad) return;
+        clearTimeout(loadTimer);
+        clearTimeout(retryTimer);
+        retryTimer = undefined;
         didLoad = true;
+        attempt = 0;
         ctrl.failed = false;
-        if (!destroyed) {
-          loadingBadge.remove();
-          detachNativePointerListeners();
-          paramMeta = new Map((instance.getParams?.() || []).map(p => [p.id, { default: p.default, min: p.min, max: p.max }]));
-          applyCompositeParams();
-          applyMood(currentMood);
-          resetPointerTracking();
-          onLive2dReady?.(pet.id);
-        }
+        resume();
+        loadingBadge.remove();
+        detachNativePointerListeners();
+        paramMeta = new Map((instance.getParams?.() || []).map(p => [p.id, { default: p.default, min: p.min, max: p.max }]));
+        applyCompositeParams();
+        applyMood(currentMood);
+        resetPointerTracking();
+        onLive2dReady?.(pet.id);
       });
       const entryUrl = new URL(pet.live2dEntry, location.origin).href;
       await instance.load({
@@ -1362,21 +1427,12 @@ export function installFloatingPet({
       });
       if (!destroyed && seq === renderSeq) {
         detachNativePointerListeners();
-        if (didLoad) loadingBadge.remove();
-        else {
-          ctrl.failed = true;
-          loadingBadge.textContent = 'Live2D 模型解析失败';
-        }
-      }
-    } catch (err) {
-      if (!destroyed && seq === renderSeq) {
-        ctrl.failed = true;
-        loadingBadge.textContent = err?.message ? `Live2D：${err.message.slice(0, 18)}` : 'Live2D 加载失败';
+        if (!didLoad) failed('Live2D 模型解析失败');
       }
     }
   }
 
-  function renderAvatar() {
+  function renderAvatar(attempt = 0) {
     const seq = ++renderSeq;
     teardownDynamicRenderers();
     const custom = findCustomPet(currentSkin);
@@ -1419,7 +1475,7 @@ export function installFloatingPet({
         avatar.replaceChildren(still);
       });
     } else if (isLive2d) {
-      void mountLive2d(custom, seq);
+      mountLive2d(custom, seq, attempt);
     } else if (isSprite) {
       const url = resolveCustomAssetUrl(custom, currentMood);
       const cfg = custom.spriteConfig?.states?.[currentMood] || custom.spriteConfig || { cols: 4, rows: 1, frames: 4, fps: 8 };
@@ -1833,6 +1889,7 @@ export function installFloatingPet({
       layoutSyncRaf = 0;
       if (host.hidden || dragging) return;
       positionPet();
+      live2dController?.resume();
       refreshContextGaze();
       if (!menu.hidden) positionMenu();
     });
@@ -2066,6 +2123,7 @@ export function installFloatingPet({
 
   renderAvatar();
   applyOpacityStyles();
+  document.addEventListener('visibilitychange', () => live2dController?.resume());
   window.addEventListener('resize', () => scheduleLayoutSync({ settle: true }));
   window.addEventListener('orientationchange', () => scheduleLayoutSync({ settle: true }));
   if (window.visualViewport) {
@@ -2631,6 +2689,9 @@ export function installFloatingPet({
 
   const controls = {
     syncVisibility,
+    retryFailedModel() {
+      if (live2dController?.failed && !host.hidden) renderAvatar();
+    },
     reposition() {
       scheduleLayoutSync({ settle: false });
     },

@@ -115,6 +115,7 @@ function saveProfile(profile, { activate = true } = {}) {
 function clearActiveProfile(hostId) {
   const profiles = loadProfiles();
   if (hostId && profiles[hostId]) {
+    try { void window.caches?.delete(webModelCache(profiles[hostId])).catch(() => {}); } catch {}
     delete profiles[hostId];
     writeJsonStorage(PROFILES_STORAGE_KEY, profiles);
   }
@@ -1037,17 +1038,78 @@ export function installRelayStatusUi(controller) {
 }
 
 // Live2D imports get immutable, randomly generated model IDs. Never cache session APIs.
-function withModelCache(fetchRemote) {
+function webModelCache(profile) {
+  return 'morai-live2d-web-v1:' + profile.hostId + ':' + profile.hostPublicKey;
+}
+
+// A tunnel response resolves at the headers. Cubism does not reject load()
+// when a texture fails, so finish and validate each file before exposing it.
+async function readModelFile(fetchRemote, input, init, signal, retry) {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  let timer;
+  const progress = () => {
+    clearTimeout(timer);
+    timer = setTimeout(abort, 8000);
+  };
+  signal?.addEventListener('abort', abort, { once: true });
+  progress();
+  try {
+    const response = await fetchRemote(input, { ...init, signal: controller.signal, relayOnly: retry || init?.relayOnly });
+    if (response.status !== 200) return response;
+    const reader = response.body.getReader();
+    const chunks = [];
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      progress();
+    }
+    const blob = new Blob(chunks, { type: response.headers.get('content-type') || '' });
+    const length = response.headers.get('content-length');
+    if (!blob.size || (length && !response.headers.has('content-encoding') && blob.size !== Number(length))) {
+      throw new Error('Live2D 文件传输不完整');
+    }
+    return new Response(blob, response);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
+  }
+}
+
+function withModelCache(fetchRemote, currentCache = () => 'morai-live2d-v1') {
   return async (input, init) => {
     const url = new URL(input?.url || input, location.origin);
     if (url.origin !== location.origin || !/^\/api\/pets\/assets\/l2d-[0-9a-f]+\/model\//.test(url.pathname) ||
-        (init?.method || input?.method || 'GET').toUpperCase() !== 'GET' || !window.caches) {
+        (init?.method || input?.method || 'GET').toUpperCase() !== 'GET') {
       return fetchRemote(input, init);
     }
-    const cache = await caches.open('morai-live2d-v1').catch(() => null);
-    const hit = await cache?.match(url.href).catch(() => null);
+    const name = currentCache();
+    if (!name) return fetchRemote(input, init);
+    const signal = init?.signal || input?.signal;
+    function checkOwner() {
+      if (signal?.aborted || name !== currentCache()) throw new DOMException('桌宠加载已取消', 'AbortError');
+    }
+    let cache, hit;
+    try {
+      cache = await window.caches?.open(name);
+      hit = await cache?.match(url.href);
+    } catch { /* Browsers may disable storage. Loading must still work. */ }
+    checkOwner();
     if (hit) return hit;
-    const response = await fetchRemote(input, init);
+    let response;
+    try {
+      response = await readModelFile(fetchRemote, input, init, signal, false);
+    } catch (error) {
+      if (signal?.aborted || error?.terminal) throw error;
+    }
+    if (!response || response.status === 408 || response.status >= 500) {
+      void response?.body?.cancel().catch(() => {});
+      await new Promise(resolve => setTimeout(resolve, 500));
+      checkOwner();
+      response = await readModelFile(fetchRemote, input, init, signal, true);
+    }
+    checkOwner();
     if (cache && response.status === 200) void cache.put(url.href, response.clone()).catch(() => {});
     return response;
   };
@@ -1642,7 +1704,10 @@ export async function initRelayTransport({ autoConnect = true, onHostChange, onT
     }
   };
 
-  window.fetch = android ? withModelCache(tunnelFetch) : tunnelFetch;
+  // The Android overlay shares its offline model cache with its WebView. Web
+  // profiles can switch computers on the same origin, even with identical IDs.
+  window.fetch = android ? withModelCache(tunnelFetch) : withModelCache(tunnelFetch, () =>
+    profile && client && !lastAuthError && client.status().state === 'connected' ? webModelCache(profile) : null);
   window.EventSource = createTunnelEventSourceClass(() => client);
   window.WebSocket = createTunnelWebSocketClass(() => client);
   controller.cachedImage = installEncryptedImageInterception(window.fetch, () => profile?.hostId || '');

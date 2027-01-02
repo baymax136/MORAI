@@ -15,7 +15,7 @@
 
 ## Keep your phone and computer in sync
 
-Two devices can work in separate Codex conversations on one desktop over CDP. Open the session picker to sync with the active computer window or handle a blocking dialog. In connection settings, you can follow changes in the original window or reserve the current desktop window for someone at the keyboard. A draft stays with its conversation. If the destination is ambiguous, MORAI pauses before sending.
+Two devices can open the same Codex conversation or work in separate conversations on one desktop over CDP. Each device uses its own window. Authorized devices in the same conversation share messages, progress and text drafts. Attachments and references stay on the original device. Open the session picker to sync with the active computer window or handle a blocking dialog. In connection settings, you can follow changes in the original window or reserve the current desktop window for someone at the keyboard. If the destination is ambiguous, MORAI pauses before sending.
 
 Windows share the same account, quota and filesystem permissions. Pair only trusted devices and use separate working directories for concurrent changes.
 

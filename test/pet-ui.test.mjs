@@ -95,6 +95,65 @@ test('网页桌宠锁定手动拖动后仍能点击和自主移动，刷新保�
   assert.deepEqual(errors, []);
 });
 
+test('网页恢复 Live2D 时等待可见画布，加载停滞和 WebGL 丢失后自动重建，切换形象取消重试', {
+  skip: !executablePath && 'Chromium unavailable'
+}, async t => {
+  const { page, errors } = await openPetPage(t);
+  page.setDefaultTimeout(5000);
+  await page.clock.install();
+  await page.route('**/vendor/l2d.js', route => route.fulfill({
+    contentType: 'text/javascript',
+    body: `export function init(canvas) {
+      const events = {};
+      window.sizes.push([canvas.clientWidth, canvas.clientHeight]);
+      return {
+        on(name, fn) { events[name] = fn; },
+        load() {
+          if (sizes.length === 1) {
+            window.late = events.loaded;
+            events.loadprogress(1, 3, 'model');
+            return new Promise(() => {});
+          }
+          events.loaded();
+        },
+        destroy() { window.disposed++; }
+      };
+    }`
+  }));
+  await page.evaluate(async () => {
+    window.Live2D = {};
+    window.sizes = [];
+    window.ready = window.disposed = 0;
+    window.enabled = false;
+    const { installFloatingPet } = await import('/pet.js');
+    const model = { id: 'l2d-test', kind: 'live2d', live2dEntry: '/test.model3.json' };
+    window.pet = installFloatingPet({
+      getSkin: () => model.id, getEnabled: () => enabled, getCustomPets: () => [model],
+      onLive2dReady: () => { window.ready++; }
+    });
+  });
+  await page.clock.runFor(150);
+  assert.deepEqual(await page.evaluate(() => sizes), []);
+  await page.evaluate(() => { window.enabled = true; pet.syncVisibility(); });
+  await page.waitForFunction(() => window.late);
+  await page.clock.fastForward(20100);
+  await page.clock.fastForward(900);
+  await page.waitForFunction(() => ready === 1);
+  const canvas = page.locator('.pet-live2d-canvas');
+  await page.evaluate(() => { late(); pet.syncVisibility(); pet.updateFromState({ active: true }); });
+  await canvas.dispatchEvent('webglcontextlost');
+  await page.clock.fastForward(900);
+  await page.waitForFunction(() => ready === 2);
+  assert.equal(await page.locator('.pet-live2d-loading').count(), 0);
+  await canvas.dispatchEvent('webglcontextlost');
+  await page.evaluate(() => pet.setSkin('slime'));
+  await page.clock.fastForward(25000);
+  assert.deepEqual(await page.evaluate(() => [sizes, disposed, ready, pet.getSkin()]),
+    [[[136, 168], [136, 168], [136, 168]], 3, 2, 'slime']);
+  assert.equal(await canvas.count(), 0);
+  assert.deepEqual(errors, []);
+});
+
 test('Live2D gaze waits for the canvas to recover after a hidden chat becomes active', {
   skip: !executablePath && 'Chromium unavailable'
 }, async t => {

@@ -26,6 +26,11 @@ import {
 
 const HERE = resolve(fileURLToPath(new URL('.', import.meta.url)));
 const REPO_ROOT = resolve(HERE, '..');
+// A standalone relay gets these two scripts from its prebuilt static tree.
+// Source mode serves public/ directly and needs the same CSP-safe split.
+const l2dEntry = join(REPO_ROOT, 'node_modules', 'l2d', 'dist', 'index.js');
+const l2dVendor = existsSync(l2dEntry) && existsSync(join(REPO_ROOT, 'public', 'index.html'))
+  ? await import('../lib/pet-store.mjs') : null;
 
 const MAX_WS_PAYLOAD = 128 * 1024;
 const MAX_JSON_BODY = 64 * 1024;
@@ -196,6 +201,12 @@ function loadStaticAssets(staticDir) {
     addEntry('/relay-client.mjs', join(REPO_ROOT, 'lib', 'relay-client.mjs'), 'text/javascript; charset=utf-8');
 
     for (const [route, body, type] of previewAssets()) map.set(route, { type, body, gzip: gzipSync(body) });
+    if (l2dVendor) {
+      const { moduleBytes, cubism2Bytes } = l2dVendor.loadL2dVendorAssets(l2dEntry);
+      for (const [route, body] of [['/vendor/l2d.js', moduleBytes], ['/vendor/l2d-cubism2.js', cubism2Bytes]]) {
+        map.set(route, { type: 'text/javascript; charset=utf-8', body, gzip: gzipSync(body) });
+      }
+    }
     const vendorMap = [
       ['/vendor/xlsx.js', join(REPO_ROOT, 'node_modules', '@e965', 'xlsx', 'dist', 'xlsx.full.min.js')],
       ['/vendor/marked.js', join(REPO_ROOT, 'node_modules', 'marked', 'lib', 'marked.esm.js')],

@@ -278,8 +278,34 @@ test('自动连接先跟随已有目标，再复用隐藏空窗，重复点选�
   assert.equal((await open('third')).id, third.id);
   assert.equal(f.windows.length, 3);
   assert.equal(f.registry.claim(home).id, fixed.id);
-  await assert.rejects(f.call('bind', { key: 'auto', temporary: true, thread: 'first' }, 'other'), { status: 409 });
-  assert.equal(f.windows.length, 3);
+  const peer = await f.call('bind', { key: 'auto', temporary: true, thread: 'first' }, 'other');
+  assert.notEqual(peer.id, fixed.id);
+  assert.equal(peer.dedicated, true);
+  assert.equal(f.windows.length, 4);
+  assert.equal(f.registry.claim(home).id, fixed.id);
+  assert.equal(f.registry.claim(hidden).id, third.id);
+});
+
+test('两个终端可以打开同一条 Codex 会话，只绑定各自的窗口，重连和改选互不影响', async () => {
+  const f = setup();
+  const first = f.add('codex');
+  first.state.thread = 'shared';
+  const open = (user, thread, extra) => f.call('bind', {
+    client: 'codex', key: 'auto', singleWindow: true, temporary: true, thread, ...extra
+  }, user);
+  const a = await open('phone', 'shared');
+  const b = await open('browser', 'shared');
+  assert.notEqual(a.id, b.id);
+  assert.equal(f.windows.length, 2);
+  assert.equal(f.registry.claim(first).id, a.id);
+  await assert.rejects(f.run(a, () => {}, 'browser'), { status: 409 });
+  f.windows[1].state.thread = 'shared';
+  for (const [owner, pin] of [['browser', b], ['phone', a]]) {
+    assert.equal((await open(owner, 'shared', { followOnly: true })).id, pin.id);
+    assert.equal((await open(owner, 'next')).id, pin.id);
+    assert.equal((await open(owner, 'shared')).id, pin.id);
+  }
+  assert.equal(f.windows.length, 2);
 });
 
 test('待处理窗口的同一目标不新开副本，已有空白窗口在数量上限也可复用', async () => {
@@ -314,7 +340,7 @@ test('后台重连只跟随已打开的同一条会话，窗口关闭、切换�
   const pin = await request('target');
   assert.equal(pin.number, page.state.number);
   await assert.rejects(f.call('bind', { key: 'auto', temporary: true, followOnly: true, thread: 'target' }, 'other'),
-    { status: 409, retryWindow: true, message: '其他客户端已绑定这条会话。' });
+    { status: 409, retryWindow: true, message: '原窗口未连接，重新打开会话后可继续发送。' });
   assert.equal(f.registry.claim(page).id, pin.id);
   assert.equal(f.windows.length, 2);
 });

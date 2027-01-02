@@ -38,6 +38,7 @@ import { createCdpHistoryReader } from './lib/cdp-history.mjs';
 import { loadCustomWorkspaces, saveCustomWorkspace } from './lib/custom-workspaces.mjs';
 import { createManagedThreads } from './lib/managed-threads.mjs';
 import { cdpDesktopEndpoint, createCdpDesktop, createCodexWindowClients } from './lib/cdp-desktop.mjs';
+import { createCodexDrafts } from './lib/codex-drafts.mjs';
 import { createDesktopDialogs } from './lib/desktop-dialog.mjs';
 import { windowsCaptureBinary } from './lib/windows-capture.mjs';
 import { attachmentStore, composeDocumentInput } from './lib/attachments.mjs';
@@ -289,6 +290,7 @@ if (cdp) {
   machine.capabilities.cdp = true;
   machine.capabilities.codexWindowPresence = true;
   machine.capabilities.codexWindowFocus = true;
+  machine.capabilities.codexSharedDrafts = true;
 }
 machine.capabilities.remoteControl = Boolean(remoteDesktop);
 machine.capabilities.desktopDialogs = true;
@@ -745,7 +747,7 @@ const desktopChatgpt = remoteDesktop && createDesktopChatgpt(remoteDesktop, {
   inUse: id => !!id && (codexWindowPolicy.inUse(id) || codexWindowPolicy.running(id))
 });
 const desktopBindings = remoteDesktop && remoteDesktop.enableBindings(desktopChatgpt,
-  (id, client) => codexWindowInUse(id, client) || codexWindowPolicy.running(id), codexWindowInUse);
+  (id, client) => codexWindowInUse(id, client) || codexWindowPolicy.running(id), codexWindowInUse, codexWindowWriting);
 const browserChatgpt = !desktopChatgpt && createChatgptBridge(join(moraiData, 'chatgpt-browser'));
 const chatgpt = desktopChatgpt || browserChatgpt;
 const chatReplies = createReplyTracker(() => activityFeed.changed(), id => {
@@ -1786,7 +1788,8 @@ function codexClient(request, token) {
 }
 
 const codexClients = createCodexWindowClients();
-function watchCodexWindow(request, endpoint, params, threadId, response) {
+const codexDrafts = createCodexDrafts();
+function watchCodexWindow(request, endpoint, params, threadId, response, draftAccess) {
   const client = codexClient(request, params.get('windowClient'));
   const stream = params.get('windowStream');
   const relay = isInternalRelayRequest(request);
@@ -1795,6 +1798,7 @@ function watchCodexWindow(request, endpoint, params, threadId, response) {
   // A published HTTPS entrance can use a different port from the bridge.
   const origin = new URL(endpoint.origin);
   codexClients.watch(client, threadId, response, {
+    draftAccess,
     stream: client && /^[a-f0-9]{32}$/.test(stream) ? stream : undefined,
     platform: ['android', 'ios-web', 'android-web', 'desktop-web'].includes(platform) ? platform : 'web',
     port: relay ? request.socket.localPort : Number(origin.port || (origin.protocol === 'https:' ? 443 : 80)),
@@ -1803,11 +1807,14 @@ function watchCodexWindow(request, endpoint, params, threadId, response) {
   const track = tracks.get(threadId);
   if (track?.cdpView?.connection === 'live') codexClients.bind(threadId, track.boundWindow);
 }
-function codexWindowInUse(id, except) {
+function codexWindowWriting(id) {
   if (!id) return false;
   const track = tracks.get(id);
   return Boolean(track?.writing || track?.sendHolds || sendingThreads.has(id) || drainingDeferredCodex.has(id) ||
-    deferredCodexSends.get(id)?.length || codexClients.inUse(id, except));
+    deferredCodexSends.get(id)?.length);
+}
+function codexWindowInUse(id, except) {
+  return codexWindowWriting(id) || codexClients.inUse(id, except);
 }
 
 function codexWindowOptions(windowClient) {
@@ -1873,14 +1880,18 @@ async function activateCdpThread(threadId, body, response) {
   }
   const binding = desktopBindings?.current();
   const modeOnly = !binding && body?.recoverModeOnly === true;
-  const previous = desktopActivations.get(threadId);
-  if (previous?.track === track && previous.binding === binding?.id && (modeOnly || !previous.modeOnly)) {
+  // A live transcript has many subscribers. Opening it on one terminal
+  // must not cancel another terminal's pending navigation to the same ID.
+  const activations = desktopActivations.get(threadId) ?? new Map();
+  const previous = activations.get(binding?.id);
+  if (previous?.track === track && (modeOnly || !previous.modeOnly)) {
     previous.waiters.add(subscribed);
     return previous.promise;
   }
-  const entry = { track, modeOnly, binding: binding?.id, waiters: new Set([subscribed]) };
-  desktopActivations.set(threadId, entry);
-  const stillCurrent = () => desktopActivations.get(threadId) === entry && tracks.get(threadId) === track &&
+  const entry = { track, modeOnly, waiters: new Set([subscribed]) };
+  activations.set(binding?.id, entry);
+  desktopActivations.set(threadId, activations);
+  const stillCurrent = () => activations.get(binding?.id) === entry && tracks.get(threadId) === track &&
     Boolean(track.clients.size) && [...entry.waiters].some(current => current());
   const openMissing = async id => {
     if (!mayOpenDesktop) throw Object.assign(new Error('该会话使用独立的 Codex 目录，请先在对应的桌面窗口里打开它。'), { status: 409, code: 'THREAD_NOT_VISIBLE' });
@@ -1909,7 +1920,10 @@ async function activateCdpThread(threadId, body, response) {
         throw Object.assign(Error('绑定窗口未确认目标会话，请重新选择窗口。'), { code: 'WINDOW_BINDING_CHANGED' });
       }
     }
-  })().finally(() => { if (desktopActivations.get(threadId) === entry) desktopActivations.delete(threadId); });
+  })().finally(() => {
+    if (activations.get(binding?.id) === entry) activations.delete(binding?.id);
+    if (!activations.size) desktopActivations.delete(threadId);
+  });
   return entry.promise;
 }
 
@@ -2245,7 +2259,7 @@ async function queueSend(request, response, threadId, endpoint) {
   }
   const desktop = cdp || (track.writerDesktop && remoteDesktop);
   const defer = normalizedDelivery === 'queue' && (isCodexTrackActive(track) || deferredCodexSends.get(threadId)?.length);
-  if (defer && desktop && desktopBindings?.current() && track.boundWindow && desktopBindings.current().page !== track.boundWindow) {
+  if (defer && desktop && desktopBindings?.current() && !await desktop.boundThreadMatches(threadId)) {
     return json(response, 409, { code: 'WINDOW_BINDING_CHANGED', error: '排队目标与绑定窗口不一致，消息尚未提交。' });
   }
   if (body.draftToken && (!desktop || defer)) {
@@ -4481,7 +4495,8 @@ async function handleRequest(request, response, scoped = false) {
       && (!isInternalRelayRequest(request) || relayConfig.policy.allowRemoteControl);
     const machineForClient = () => {
       const view = currentMachine();
-      return windowAccess() ? view : { ...view, capabilities: { ...view.capabilities, desktopBindings: false, desktopDialogs: false } };
+      return windowAccess() ? view : { ...view, capabilities: { ...view.capabilities, desktopBindings: false,
+        desktopDialogs: false, codexSharedDrafts: false } };
     };
     if (!scoped && request.method === 'POST' && (threadRoute || agentUpload)) {
       const operation = new Map([['approval','approval'], ['answer','answer'], ['activate','chooseWindow'],
@@ -4511,7 +4526,7 @@ async function handleRequest(request, response, scoped = false) {
         const pin = desktopBindings.current();
         if (!windowAccess() || response.destroyed || pin.client !== client) return;
         if (!codex) return desktopChatgpt.forBinding(pin).draft(threadId || undefined);
-        if (!sendingThreads.has(threadId) && !tracks.get(threadId)?.writing) return cdp.draftConflict(threadId);
+        if (!sendingThreads.has(threadId) && !tracks.get(threadId)?.writing) return cdp.draftConflict(threadId, { previewPeers: true });
       }, { observe: true });
       if (!windowAccess()) return json(response, 403, { error: '草稿访问授权已失效。' });
       return json(response, 200, { draft: draft?.plain ? draft : draft ? { plain: false } : null });
@@ -5120,6 +5135,21 @@ async function handleRequest(request, response, scoped = false) {
       await readJson(request, 1024);
       return json(response, 200, { suggestions: await recommendFor(threadId) });
     }
+    if (cdp && threadRoute && fileId === undefined && request.method === 'POST' && action === 'draft') {
+      response.setHeader('Cache-Control', 'no-store');
+      const pin = desktopBindings?.current();
+      if (!scoped || pin?.client !== 'codex' || !windowAccess()) return json(response, 403, { error: '请先连接桌面窗口。' });
+      const body = await readJson(request, 40_000);
+      const client = codexClient(request, body?.windowClient);
+      const subscription = () => client && codexClients.subscription(client, threadId, body?.stream);
+      const target = subscription();
+      const current = () => subscription() === target && windowAccess() &&
+        !pin.page.isClosed() && desktopBindings.claim(pin.page)?.id === pin.id;
+      if (!target || !current()) return json(response, 409, { error: '会话连接已变化，草稿已保留在当前终端。' });
+      const draft = body.text === undefined ? codexDrafts.subscribe(threadId, target, current) :
+        codexDrafts.update(threadId, target, body);
+      return json(response, 200, draft);
+    }
     if (cdp && threadRoute && fileId === undefined && request.method === 'POST' && action === 'window-presence') {
       const body = await readJson(request, 1024);
       const client = codexClient(request, body?.windowClient);
@@ -5138,7 +5168,7 @@ async function handleRequest(request, response, scoped = false) {
       taskNotifications.watch(codexNotificationSource, threadId);
       if (searchParams.get('view') !== 'pet') {
         // History viewers must not reserve a terminal and block the active client.
-        if (cdp && searchParams.get('view') !== 'history') watchCodexWindow(request, endpoint, searchParams, threadId, response);
+        if (cdp && searchParams.get('view') !== 'history') watchCodexWindow(request, endpoint, searchParams, threadId, response, windowAccess);
         void autoNames.resumeCodex(codexProviderDescriptor, findThread(threadId), codexHome, sends);
       }
       return stream(threadId, searchParams.get('view') === 'pet' ? petStatusStream(response) : response);

@@ -14,6 +14,7 @@ import { kimiCompatibility, testedKimiVersion } from '../lib/providers/kimi/comp
 import { createThreadReads } from '../lib/thread-reads.mjs';
 import { searchThreadTranscripts } from '../lib/thread-search.mjs';
 import { createDesktopDialogs } from '../lib/desktop-dialog.mjs';
+import { createCodexDrafts } from '../lib/codex-drafts.mjs';
 
 const chrome = [chromium.executablePath(),
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -4097,7 +4098,8 @@ async function openSidebarFixture(t, { holdThreads, threads = [], onStream, setu
       requests.streams++;
       if (onStream) {
         res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-        return onStream(pathname.split('/').at(-2), state => res.write('event: state\ndata: ' + JSON.stringify(state) + '\n\n'), () => res.end());
+        return onStream(pathname.split('/').at(-2), state => res.write('event: state\ndata: ' + JSON.stringify(state) + '\n\n'),
+          () => res.end(), { req, res });
       }
     }
     if (pathname.startsWith('/api/')) return data({});
@@ -4116,6 +4118,89 @@ async function openSidebarFixture(t, { holdThreads, threads = [], onStream, setu
   await page.goto('http://127.0.0.1:' + server.address().port + '/');
   return { page, requests, errors };
 }
+
+test('网页单击切换 Codex 时，桌面旧会话回报不能拦截新选择，连接后仍识别电脑手动切换', { skip: !chrome }, async t => {
+  const threads = ['aaaa', 'bbbb', 'cccc'].map(id => ({ id, title: id, workspace: '项目', workspaceId: 'demo' }));
+  const opened = [], pin = 'd'.repeat(36);
+  let desktop = 'aaaa', publish, hold;
+  const snapshot = id => ({ threadId: id, cdp: true, items: [], turns: [], active: false,
+    ...(desktop === id ? { connection: 'live', canSend: true } :
+      { connection: 'history', canSend: false, activation: 'available', desktopSwitch: desktop }) });
+  const { page, errors } = await openSidebarFixture(t, {
+    threads, capabilities: { cdp: true, desktopBindings: true, desktopSingleWindow: true,
+      desktopWindowReuse: true, codexWindowFocus: true },
+    onStream(id, send) {
+      publish = () => send(snapshot(id));
+      if (id === 'cccc') {
+        // A shared subscription can replay the previous live snapshot first.
+        send({ threadId: id, cdp: true, connection: 'live', canSend: true, items: [], turns: [] });
+      }
+      publish();
+    },
+    async setup(page) {
+      await page.route('**/api/control/desktop-windows', route => route.fulfill({ json: {
+        id: pin, number: '001', mode: 'codex', thread: desktop, temporary: true
+      } }));
+      await page.route('**/api/threads/*/activate', async route => {
+        const req = route.request(), body = req.postDataJSON();
+        const id = new URL(req.url()).pathname.split('/').at(-2);
+        assert.ok(req.headers()['x-morai-window-binding']?.endsWith('.' + pin));
+        assert.ok(!body.separateWindow && !body.recoverModeOnly);
+        if (hold && id === 'bbbb') {
+          await hold.promise;
+          return route.fulfill({ json: { ok: true } });
+        }
+        if (id !== desktop) {
+          opened.push(id);
+          publish(); // A second snapshot from the previous conversation during activation.
+          desktop = id;
+          publish();
+        }
+        await route.fulfill({ json: { ok: true } });
+      });
+    }
+  });
+  const click = id => page.locator('button[data-nav-key="thread-' + id + '"]:visible').first().click();
+  const expectLive = async id => {
+    await page.waitForURL(url => url.searchParams.get('thread') === id);
+    await page.locator('#composer-connection').waitFor({ state: 'hidden' });
+    assert.equal(desktop, id);
+  };
+  await expectLive('aaaa');
+  await page.locator('#input').fill('留在第一条的草稿');
+  await page.locator('#sidebar-content').getByRole('tab', { name: '最近会话' }).click();
+  await page.evaluate(() => {
+    window.moves = [];
+    const banner = document.querySelector('#composer-connection');
+    new MutationObserver(() => {
+      if (!banner.hidden && banner.classList.contains('is-switched')) moves.push(banner.innerText);
+    }).observe(banner, { attributes: true, childList: true, subtree: true });
+  });
+  for (const id of ['bbbb', 'cccc', 'aaaa']) {
+    await click(id);
+    await expectLive(id);
+  }
+  assert.deepEqual(opened, ['bbbb', 'cccc', 'aaaa']);
+  assert.deepEqual(await page.evaluate(() => moves), []);
+  assert.equal(await page.locator('#input').inputValue(), '留在第一条的草稿');
+  hold = Promise.withResolvers();
+  const started = page.waitForRequest('**/api/threads/bbbb/activate');
+  await click('bbbb');
+  await started;
+  try {
+    await click('cccc');
+    await expectLive('cccc');
+  } finally { hold.resolve(); }
+  await click('aaaa');
+  await expectLive('aaaa');
+  assert.deepEqual(await page.evaluate(() => moves), []);
+  desktop = 'bbbb';
+  publish();
+  await page.locator('#composer-follow').waitFor();
+  assert.match(await page.locator('#composer-connection-text').innerText(), /电脑已切换到「bbbb」/);
+  assert.deepEqual(opened, ['bbbb', 'cccc', 'aaaa', 'cccc', 'aaaa']);
+  assert.deepEqual(errors, []);
+});
 
 test('原窗口发送遇到失效绑定时只重连原会话，先查回执，保留新草稿且仅提交一次', { skip: !chrome }, async t => {
   const binds = [], posts = [], checks = [], delivered = [];
@@ -4157,7 +4242,7 @@ test('原窗口发送遇到失效绑定时只重连原会话，先查回执，�
   assert.deepEqual(errors, []);
 });
 
-test('另一终端占用目标窗口时说明原因，解除后原地重连，回执迟到也不会重复投递', { skip: !chrome }, async t => {
+test('原窗口掉线时说明原因，原地重连后回执迟到也不会重复投递', { skip: !chrome }, async t => {
   const requests = [], binds = [];
   let busy = true, received = false;
   const { page, errors } = await openSidebarFixture(t, {
@@ -4171,7 +4256,7 @@ test('另一终端占用目标窗口时说明原因，解除后原地重连，�
         if (body.action !== 'bind') return route.fulfill({ json: { windows: [] } });
         binds.push(body);
         if (busy && binds.length > 1) return route.fulfill({ status: 409, json: {
-          error: '其他客户端已绑定这条会话。', code: 'WINDOW_BINDING_CHANGED' } });
+          error: '原窗口未连接，重新打开会话后可继续发送。', code: 'WINDOW_BINDING_CHANGED' } });
         return route.fulfill({ json: { thread: 'aaaa', id: 'a'.repeat(36), temporary: true } });
       });
       await page.route('**/api/threads/aaaa/send', route => {
@@ -4185,7 +4270,7 @@ test('另一终端占用目标窗口时说明原因，解除后原地重连，�
   });
   await page.locator('#input:enabled').fill('请核对');
   await page.click('#send');
-  await page.locator('.message-status').filter({ hasText: '其他客户端已绑定' }).waitFor();
+  await page.locator('.message-status').filter({ hasText: '原窗口未连接' }).waitFor();
   assert.equal(requests.length, 1);
   busy = false;
   await page.getByRole('button', { name: '重连并发送' }).click();
@@ -4421,6 +4506,97 @@ test('安卓退出重进时沿用本机的 Codex 终端，刷新连接编号，�
     assert.equal(await page.locator('.window-picker:visible, #composer-reconnect:visible').count(), 0);
   }
   assert.equal(new Set(streams.map(s => s.windowStream)).size, 3);
+  assert.deepEqual(errors, []);
+});
+
+test('手机和网页共享同一会话草稿，迟到的修改不覆盖本机输入，发送后同步清空', { skip: !chrome }, async t => {
+  const shared = createCodexDrafts(), streams = new Map(), sent = [], aligned = [];
+  const threads = ['aaaa', 'bbbb'].map(id => ({ id, title: id, workspace: '项目', workspaceId: 'demo' }));
+  let hold;
+  async function setup(page, second = false) {
+    const pin = (second ? 'b' : 'a').repeat(36);
+    await page.route('**/api/control/desktop-windows', route => {
+      const body = route.request().postDataJSON();
+      return route.fulfill({ json: { thread: second ? 'bbbb' : body.thread, id: pin, mode: 'codex',
+        number: second ? '002' : '001', temporary: true } });
+    });
+    await page.route('**/api/threads/*/activate', route => {
+      aligned.push([second, route.request().postDataJSON().focusBound]);
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.route('**/api/threads/*/draft', async route => {
+      const req = route.request(), data = req.postDataJSON();
+      assert.ok(req.headers()['x-morai-window-binding']?.endsWith('.' + pin));
+      const id = new URL(req.url()).pathname.split('/').at(-2);
+      const stream = streams.get(data.stream);
+      assert.ok(stream);
+      if (hold && second && data.text) await hold.promise;
+      const draft = data.text === undefined ? shared.subscribe(id, stream, () => true) : shared.update(id, stream, data);
+      await route.fulfill({ json: draft });
+    });
+    await page.route('**/api/threads/*/send', route => {
+      const body = route.request().postDataJSON();
+      sent.push(body.text);
+      return route.fulfill({ json: { requestId: body.requestId, status: 'confirmed' } });
+    });
+  }
+  const { page, errors } = await openSidebarFixture(t, {
+    threads, setup, capabilities: { cdp: true, desktopBindings: true, desktopWindowReuse: true, desktopSingleWindow: true,
+      codexWindowPresence: true, codexWindowFocus: true, codexSharedDrafts: true },
+    onStream(threadId, send, close, { req, res }) {
+      streams.set(new URL(req.url, 'http://localhost').searchParams.get('windowStream'), res);
+      send({ threadId, cdp: true, connection: 'live', active: false, canSend: true, turns: [], items: [] });
+    }
+  });
+  const phone = await page.context().browser().newPage({ viewport: { width: 390, height: 840 }, hasTouch: true });
+  phone.setDefaultTimeout(6000);
+  phone.on('pageerror', e => errors.push(e.message));
+  await phone.addInitScript(() => localStorage.setItem('morai:client-list:v1:browser:fixture', '["codex"]'));
+  await setup(phone, true);
+  const wait = (p, text) => p.waitForFunction(value => document.querySelector('#input').value === value, text);
+  const saved = page.waitForResponse(r => r.url().endsWith('/draft') && r.request().postDataJSON().text);
+  await page.locator('#input:enabled').fill('网页上的草稿');
+  await saved;
+  await phone.goto(page.url());
+  await wait(phone, '网页上的草稿');
+  assert.deepEqual(aligned, [[true, false]]);
+  await phone.locator('#input').fill('从手机接着写');
+  await wait(page, '从手机接着写');
+  await phone.reload();
+  await wait(phone, '从手机接着写');
+  await phone.locator('#input').fill('重连后继续');
+  await wait(page, '重连后继续');
+  await page.locator('#sidebar-content').getByRole('tab', { name: '最近会话' }).click();
+  const select = id => page.locator('button[data-nav-key="thread-' + id + '"]:visible').first().click();
+  await select('bbbb');
+  await wait(page, '');
+  const updated = phone.waitForResponse('**/api/threads/aaaa/draft');
+  await phone.locator('#input').fill('手机修改了原会话');
+  await updated;
+  assert.equal(await page.locator('#input').inputValue(), '');
+  await select('aaaa');
+  await wait(page, '手机修改了原会话');
+  hold = Promise.withResolvers();
+  const started = phone.waitForRequest('**/api/threads/aaaa/draft');
+  const stale = phone.waitForResponse('**/api/threads/aaaa/draft');
+  try {
+    await phone.locator('#input').fill('手机同时编辑');
+    await started;
+    const posted = page.waitForResponse('**/api/threads/aaaa/draft');
+    await page.locator('#input').fill('网页同时编辑');
+    await posted;
+  } finally { hold.resolve(); }
+  assert.equal((await (await stale).json()).conflict, true);
+  assert.equal(await phone.locator('#input').inputValue(), '手机同时编辑');
+  assert.equal(await page.locator('#input').inputValue(), '网页同时编辑');
+  // The phone's unsynced input stays protected until the phone edits again.
+  await phone.locator('#input').fill('准备发送');
+  await wait(page, '准备发送');
+  const sentRequest = phone.waitForRequest('**/api/threads/aaaa/send');
+  await phone.locator('#send').click();
+  await sentRequest;
+  await wait(page, '');
+  assert.deepEqual(sent, ['准备发送']);
   assert.deepEqual(errors, []);
 });
 

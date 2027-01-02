@@ -1179,6 +1179,53 @@ test('两个终端共用 Codex CDP 时分配独立窗口，并发发送、草稿
     }, id);
     return page;
   }
+  await t.test('同一会话双端分别在自己的窗口打开、发言和切走，订阅持续可读', async () => {
+    const view = createCdpDesktop(origin, { connect: async () => browser, isPage: url => url.startsWith(origin) });
+    const phone = await add(a), web = await add(b);
+    const watching = new Map();
+    const occupied = (id, except) => [...watching].some(([who, thread]) => who !== except && thread === id);
+    const bindings = view.enableBindings({}, occupied, occupied);
+    const run = (who, pin, fn) => bindings.run('codex.' + who.repeat(32) + '.' + pin.id, who, 'codex', fn);
+    const open = async (who, thread) => {
+      const pin = await view.windowRequest(who, { device: who.repeat(32), action: 'bind', singleWindow: true,
+        temporary: true, key: 'auto', windowClient: who, client: 'codex', thread }, () => true);
+      watching.set(who, thread);
+      await run(who, pin, () => view.open(thread, { windowClient: who, isInUse: id => occupied(id, who) }));
+      return pin;
+    };
+    const selected = page => page.locator('[data-above-composer-conversation-id]').getAttribute('data-above-composer-conversation-id');
+    try {
+      const one = await open('a', a);
+      const two = await open('b', a);
+      assert.notEqual(one.id, two.id);
+      assert.deepEqual(await Promise.all([selected(phone), selected(web)]), [a, a]);
+      const list = await view.windowRequest('a', { device: 'a'.repeat(32), action: 'list', singleWindow: true,
+        client: 'codex', windowClient: 'a' }, () => true);
+      assert.equal(list.windows.find(row => row.mine).reason, '');
+      assert.ok((await view.snapshot(a)).canSend);
+      await assert.rejects(view.send(a, { text: '未选择窗口' }));
+      await phone.locator('textarea').fill('电脑端的草稿');
+      assert.equal(await run('b', two, () => view.draftConflict(a)), null);
+      const preview = await run('b', two, () => view.draftConflict(a, { previewPeers: true }));
+      assert.deepEqual(preview, { plain: true, text: '电脑端的草稿', peer: true });
+      assert.ok((await run('a', one, () => view.draftConflict(a))).token);
+      await phone.locator('textarea').fill('');
+      for (const [who, pin, page, text] of [['b', two, web, '网页消息'], ['a', one, phone, '手机消息']]) {
+        await run(who, pin, () => view.send(a, { text }));
+        assert.equal(await page.locator('[data-user-message-bubble]').last().innerText(), text);
+        assert.equal((await view.snapshot(a)).items.at(-1).text, text);
+      }
+      await open('b', c);
+      assert.deepEqual(await Promise.all([selected(phone), selected(web)]), [a, c]);
+      assert.ok((await view.snapshot(a)).canSend);
+      assert.equal((await open('b', a)).id, two.id);
+      assert.equal((await open('a', b)).id, one.id);
+      assert.deepEqual(await Promise.all([selected(phone), selected(web)]), [b, a]);
+      assert.equal(context.pages().length, 2);
+    } finally {
+      await Promise.all([phone.close(), web.close()]);
+    }
+  });
   await t.test('单窗口终端在运行的 A、B、Work、Instant 之间切换，后台审批和完成事件仍可接收', async () => {
     const view = createCdpDesktop(origin, { connect: async () => browser, isPage: url => url.startsWith(origin) });
     const page = await add(a);

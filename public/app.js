@@ -31,7 +31,7 @@ import { installGettingStarted, installSettingsMenu } from './getting-started.js
 import { installMachines } from './machines.js?v=client-tabs-1';
 import { clientMark, clientTabs } from './client-identity.js';
 import { installChatgpt } from './chatgpt.js?v=drafts-1';
-import { codexWindowIdleMs, installDesktopWindows } from './desktop-windows.js?v=8';
+import { codexWindowIdleMs, installDesktopWindows } from './desktop-windows.js?v=9';
 import { installDesktopDialogs } from './desktop-dialog.js?v=1';
 import { defaultConversationId, defaultFromActivity } from './conversation-selection.js';
 import { comparablePrompt, createSendQueue, matchesDesktopPrompt, reconcileOptimisticRows, resolveSentPrompts } from './send-queue.js?v=drafts-1';
@@ -594,7 +594,8 @@ const sendQueue = createSendQueue({
     state?.turns?.some(turn => !turn.queued && turn.promptId === row.id) ||
     state?.items?.some(item => item.kind === 'userMessage' && !item.queueState && (item.requestId || item.id) === row.id)),
   canSend: (id, agentId = 'codex') => !viewOnly && conversationMode === 'codex' && activeAgent === agentId &&
-    (agentId !== 'codex' || !desktopWindows?.needsWindow('codex', id)) && selected === id && state?.connection === 'live' && state?.canSend !== false,
+    (agentId !== 'codex' || !activation.confirmingWindow && !desktopWindows?.needsWindow('codex', id)) &&
+    selected === id && state?.connection === 'live' && state?.canSend !== false,
   onChange(rows) {
     const visible = list => list.filter(r => r.threadId === selected && r.machineId === machine?.id && (r.agent || 'codex') === activeAgent)
       .map(r => [r.id, r.status, r.attempted, r.delivery, r.message, r.confirmedAt, r.createdAt, r.draftToken]);
@@ -2365,12 +2366,131 @@ function hasDraft() {
 function rememberDraft() {
   if (!selected) return;
   const key = draftKey(selected);
+  const shared = historyFeed?.sharedDraft;
+  shared?.flush();
   // An untouched desktop preview belongs to the renderer. Fetch it again
   // on return instead of storing a second copy that can become stale.
   if (historyFeed?.desktopDraft?.text === input.value && !historyFeed.draftEdited &&
       !attachments.length && !references.length) return drafts.delete(key);
-  if (input.value || attachments.length || references.length) drafts.set(key, { text: input.value, attachments, references });
+  if (input.value || attachments.length || references.length) drafts.set(key, {
+    text: input.value, attachments, references, mirrored: shared?.matches(input.value)
+  });
   else drafts.delete(key);
+}
+
+// Keep unsent text on a separate, authorized channel. Never copy an attachment,
+// a native editor token or a half-composed IME value into another terminal.
+function watchSharedDraft(source, id, streamId) {
+  const feed = historyFeed, generation = hostGeneration, key = draftKey(id);
+  const current = () => source === stream && feed === historyFeed && selected === id && generation === hostGeneration &&
+    !viewOnly && activeAgent === 'codex' && conversationMode === 'codex' && desktopWindows.bound('codex');
+  const endpoint = '/api/threads/' + id + '/draft';
+  const exchange = body => api(endpoint, { windowClient: codexWindowClient(), stream: streamId, ...body },
+    { signal: AbortSignal.timeout?.(6000) });
+  const previous = feed.sharedDraft;
+  const mirrored = previous ? previous.matches(input.value) : drafts.get(key)?.mirrored;
+  let local = mirrored ? input.value : '';
+  let latest, pending, saving, timer, retry, subscribing, composing = false;
+  const matches = text => latest && pending === undefined && !saving && text === latest.text && text === local;
+
+  function receive(next) {
+    if (!current() || !Number.isSafeInteger(next?.revision) || typeof next.text !== 'string' ||
+        latest && next.revision <= latest.revision) return;
+    const initial = !latest;
+    latest = next;
+    if (next.text === input.value) {
+      local = next.text;
+      if (pending === local && !saving) pending = undefined;
+      return;
+    }
+    if (pending !== undefined || saving || composing) {
+      // An edit made before the initial read can safely follow an empty draft.
+      // Concurrent edits are resolved by comparing the original revision.
+      if (!saving && !composing && pending !== undefined && (!initial || next.text)) {
+        pending = undefined;
+        showFeedback('另一端也修改了草稿，已保留本机输入。');
+      }
+      return;
+    }
+    const peerPreview = feed.desktopDraft?.peer && feed.desktopDraft.text === input.value && !feed.draftEdited;
+    if ((!peerPreview && (input.value !== local || feed.desktopDraft)) || posting || attachments.length || references.length ||
+        voice.localActive || preparingAttachments.has(id)) return;
+    if (peerPreview) delete feed.desktopDraft;
+    input.value = local = next.text;
+    updateSend();
+    windowPresence?.sync();
+  }
+
+  async function subscribe() {
+    if (!current() || subscribing || source.readyState !== EventSource.OPEN) return;
+    clearTimeout(retry);
+    subscribing = true;
+    try {
+      const before = latest;
+      const snapshot = await exchange();
+      // A restart or an expired draft resets the server's version to zero.
+      // A newer push on this stream always wins over a delayed initial read.
+      if (!current()) return;
+      if (before === latest && snapshot.revision === 0 && latest?.revision) {
+        latest = undefined;
+        if (input.value && !feed.desktopDraft) pending = input.value;
+      }
+      receive(snapshot);
+      void flush();
+    } catch (error) {
+      if (current() && ![401, 403, 404].includes(error.status)) retry = setTimeout(subscribe, 3000);
+    } finally { subscribing = false; }
+  }
+
+  async function flush() {
+    clearTimeout(timer);
+    if (!current() || saving || composing || !latest || pending === undefined || source.readyState !== EventSource.OPEN) return;
+    const text = pending, base = latest.revision;
+    pending = undefined;
+    saving = true;
+    try {
+      const result = await exchange({ text, base });
+      if (!current()) return;
+      if (result.conflict || result.revision < latest.revision) {
+        if (result.revision > latest.revision) latest = result;
+        pending = undefined;
+        if (input.value !== latest.text) showFeedback('另一端也修改了草稿，已保留本机输入。');
+      } else {
+        latest = result;
+        local = text;
+      }
+    } catch {
+      if (!current()) return;
+      if (latest.revision !== base) {
+        pending = undefined;
+        showFeedback('另一端也修改了草稿，已保留本机输入。');
+        return;
+      }
+      pending ??= text;
+      clearTimeout(retry);
+      retry = setTimeout(subscribe, 3000);
+    } finally { saving = false; }
+    if (pending !== undefined) void flush();
+  }
+
+  function edit(inComposition = false) {
+    if (!current()) return;
+    composing = inComposition;
+    clearTimeout(timer);
+    if (composing) return;
+    pending = input.value;
+    timer = setTimeout(flush, pending ? 180 : 0);
+  }
+  feed.sharedDraft = {
+    matches, edit, flush,
+    get dirty() { return pending !== undefined || saving || composing; },
+    sent(text) {
+      if (pending === text || saving || latest?.text === text && local === text) edit();
+    }
+  };
+  if (previous?.dirty || !previous && input.value && !mirrored && !feed.desktopDraft) pending = input.value;
+  source.addEventListener('draft', event => receive(JSON.parse(event.data)));
+  source.addEventListener('open', subscribe);
 }
 
 async function showCodexDraft(feed) {
@@ -2425,6 +2545,7 @@ function renderDraftSuggestion() {
 
 function fillSuggestedReply(text) {
   input.value = text;
+  historyFeed?.sharedDraft?.edit();
   input.focus({ preventScroll: true });
   input.setSelectionRange(input.value.length, input.value.length);
   updateSend();
@@ -3250,6 +3371,7 @@ function rememberLocalPet(skin) {
 }
 
 function updateStudioPets(list) {
+  cancelPetRequest();
   customPets = Array.isArray(list) ? list : [];
   floatingPet.setCustomPets(customPets);
   rememberLocalPet(floatingPet.getSkin());
@@ -3258,19 +3380,43 @@ function updateStudioPets(list) {
 let loadedPetHost;
 let petRevision;
 let petRequest = 0;
-async function loadCustomPets() {
-  const request = ++petRequest;
+let petRetryTimer;
+let petListUnavailable = false;
+function cancelPetRequest() {
+  clearTimeout(petRetryTimer);
+  petListUnavailable = false;
+  petRequest++;
+}
+
+function recoverPet() {
+  if (!paired || document.hidden) return;
+  if (petListUnavailable) void loadCustomPets();
+  else floatingPet.retryFailedModel?.();
+}
+
+async function loadCustomPets(attempt = 0) {
+  cancelPetRequest();
+  const request = petRequest;
+  let res;
   try {
-    const res = await api('/api/pets');
-    if (request !== petRequest) return;
-    loadedPetHost = machine?.id;
-    const skin = floatingPet.getSkin();
-    const local = window.__moraiAndroid && customPets.find(item => item.id === skin && item.kind === 'live2d');
-    customPets = Array.isArray(res?.pets) ? res.pets : [];
-    if (local && !customPets.some(item => item.id === skin)) customPets.unshift(local);
-    rememberLocalPet(skin);
-    floatingPet.setCustomPets(customPets);
-  } catch {}
+    res = await api('/api/pets', undefined, { signal: AbortSignal.timeout?.(20000) });
+    if (!Array.isArray(res?.pets)) throw new Error('桌宠列表未就绪');
+  } catch (error) {
+    if (request !== petRequest || !paired || [401, 403, 404].includes(error.status)) return;
+    petListUnavailable = true;
+    if (attempt < 2) petRetryTimer = setTimeout(() => {
+      if (request === petRequest && paired) void loadCustomPets(attempt + 1);
+    }, attempt ? 3000 : 800);
+    return;
+  }
+  if (request !== petRequest) return;
+  loadedPetHost = machine?.id;
+  const skin = floatingPet.getSkin();
+  const local = window.__moraiAndroid && customPets.find(item => item.id === skin && item.kind === 'live2d');
+  customPets = res.pets;
+  if (local && !customPets.some(item => item.id === skin)) customPets.unshift(local);
+  rememberLocalPet(skin);
+  floatingPet.setCustomPets(customPets);
 }
 
 function savedPetBehavior() {
@@ -3363,7 +3509,7 @@ async function openLive2dPanel(pet, initialTab = 'expr') {
 
 async function openPetStudio() {
   if (isFollowingSetting('pet-skin')) return showFeedback('已经随主机更新');
-  if (window.__moraiAndroid && loadedPetHost !== machine?.id) {
+  if (petListUnavailable || (window.__moraiAndroid && loadedPetHost !== machine?.id)) {
     const generation = hostGeneration;
     await loadCustomPets();
     if (generation !== hostGeneration) return;
@@ -6232,7 +6378,7 @@ async function switchAgent(nextAgent, requestedThread, missingMessage, windowCho
   if (switched) resetSession(nextAgent);
   changeMode('codex');
   const open = id => select(id, { focusDesktop: !windowChoice?.startup, viewOnly: windowChoice?.readOnly,
-    reason: windowChoice?.reason, retryWindow: windowChoice?.retryWindow, resolved: !!windowChoice });
+    alignWindow: windowChoice?.alignWindow, reason: windowChoice?.reason, retryWindow: windowChoice?.retryWindow, resolved: !!windowChoice });
   if (!switched && !requestedThread && selected) {
     if (windowChoice) open(selected);
     return;
@@ -8102,18 +8248,32 @@ function resetActivation({ cancel = true } = {}) {
 
 // Ask for focus only after a deliberate selection becomes live. Polling,
 // restoring a tab and following the desktop must not raise a window.
-function focusCodexWindow() {
+function focusCodexWindow(raise = true) {
   if (viewOnly || !machine?.capabilities?.codexWindowFocus || !usesCodexWindows() || keepCodexWindow() ||
       document.hidden || !configPage.hidden || conversationMode !== 'codex' || desktopModeSync ||
       !selected || !state?.cdp || state.threadId !== selected || state.connection !== 'live') return;
   const attempt = activation;
   attempt.focusController?.abort();
   const controller = attempt.focusController = new AbortController();
+  const bound = desktopWindows.bound('codex');
+  attempt.confirmingWindow = bound;
   void api(agentBase() + '/threads/' + selected + '/activate', {
-    windowClient: codexWindowClient(), ...(desktopWindows.bound('codex') ? { focusBound: true, reopenWindow: true } : { focusOnly: true })
+    windowClient: codexWindowClient(), ...(bound ? { focusBound: raise, reopenWindow: true } : { focusOnly: true })
   }, { signal: controller.signal }).catch(error => {
     if (!controller.signal.aborted && activation === attempt) {
-      showFeedback(desktopWindows.bound('codex') ? error.message : '会话已连接，桌面窗口未能切到前台。', true);
+      showFeedback(bound ? error.message : '会话已连接，桌面窗口未能切到前台。', true);
+    }
+  }).finally(() => {
+    if (controller.signal.aborted || activation !== attempt) return;
+    attempt.focusController = undefined;
+    attempt.confirmingWindow = false;
+    // A shared stream can replay a live snapshot, then the former window's
+    // position, before the bound window has confirmed this selection.
+    if (bound && state?.desktopSwitch && !state.desktopPrompt && !state.cdpUnavailable) {
+      openThreadStream(selected, new AbortController().signal);
+    } else if (bound && historyFeed && state?.connection === 'live') {
+      void showCodexDraft(historyFeed);
+      sendQueue.wake();
     }
   });
 }
@@ -8126,16 +8286,28 @@ function showActivationMessage(text, pending) {
   }
 }
 
+// The first snapshot of a deliberately selected thread can still describe
+// the previous desktop view. Only follow a desktop move after this selection
+// has gone live. Passive restores and "跟到电脑" never drive the desktop back.
+function openingSelectedThread() {
+  return activation.focusDesktop && !activation.connected && !viewOnly && activeAgent === 'codex' &&
+    state?.cdp && state.threadId === selected && !state.readOnly && !state.windowClosed;
+}
+
 function updateActivation() {
   if (viewOnly || activeAgent === 'codex' && desktopWindows?.supports('codex') && !desktopWindows.bound('codex')) return;
   if (state?.desktopPrompt || state?.cdpUnavailable) return;
   if (!selected || conversationMode !== 'codex' || !configPage.hidden || desktopModeSync || chatgpt.importing ||
       state?.connection === 'live') return;
+  if (activation.confirmingWindow) {
+    showActivationMessage('正在确认桌面会话…', true);
+    return;
+  }
   if (state?.windowClosed && !activation.reopenWindow && !desktopWindows.bound('codex')) {
     showActivationMessage('此 Codex 窗口已关闭，点击重试可重新打开。', false);
     return;
   }
-  if (state?.desktopSwitch && !activation.separate) {
+  if (state?.desktopSwitch && !activation.separate && !openingSelectedThread()) {
     if (activation.connected && !activation.syncing && canFollowWithoutInterrupting()) {
       void syncCodexWindow({ moved: state.desktopSwitch, automatic: true });
     }
@@ -8275,13 +8447,14 @@ function render(next, { keepPosition = false } = {}) {
   if (wasLive && !live && !feedbackSource?.startsWith('send:')) resetFeedback();
   if (live && !activation.connected) {
     const focus = activation.focusDesktop;
+    const align = activation.alignWindow;
     resetActivation({ cancel: false });
     activation.connected = true;
-    if (focus) focusCodexWindow();
+    if (focus || align) focusCodexWindow(!!focus);
   }
   if (live) {
     if (historyFeed && next.canSend !== false) historyFeed.activationRebound = false;
-    if (showingCodex && next.cdp && historyFeed && !historyFeed.draftChecked) void showCodexDraft(historyFeed);
+    if (showingCodex && next.cdp && historyFeed && !historyFeed.draftChecked && !activation.confirmingWindow) void showCodexDraft(historyFeed);
     activation.separate = false;
     activation.modeChecked = false;
     activation.error = '';
@@ -8298,7 +8471,7 @@ function render(next, { keepPosition = false } = {}) {
     const showConn = showingCodex && Boolean(selected) && (!live || blocked) && !next.readOnly && !refreshing;
     connBanner.hidden = !showConn;
     const moved = showConn && next.cdp && !next.desktopPrompt && !next.cdpUnavailable && next.desktopSwitch;
-    const switched = Boolean(moved && !activation.pending);
+    const switched = Boolean(moved && !activation.pending && !activation.confirmingWindow && !openingSelectedThread());
     connBanner.classList.toggle('is-switched', switched);
     byId('composer-follow').hidden = !switched;
     if (showConn) {
@@ -8776,7 +8949,7 @@ installAttachmentDrop(composer, () => conversationMode === 'codex' && configPage
 
 for (const [id] of attachmentPickers) byId(id).addEventListener('change', chooseAttachments);
 
-function select(id, { observeOnly = false, focusDesktop = false, viewOnly: preview = false, reason, retryWindow, resolved = false } = {}) {
+function select(id, { observeOnly = false, focusDesktop = false, alignWindow = false, viewOnly: preview = false, reason, retryWindow, resolved = false } = {}) {
   if (!preview && !resolved && activeAgent === 'codex' && desktopWindows?.supports('codex') &&
       (focusDesktop || desktopWindows.needsWindow('codex', id))) {
     return void desktopWindows.enter('codex', id, { switching: true });
@@ -8796,6 +8969,7 @@ function select(id, { observeOnly = false, focusDesktop = false, viewOnly: previ
   resetActivation();
   activation.observeOnly = observeOnly;
   activation.focusDesktop = focusDesktop && !observeOnly;
+  activation.alignWindow = alignWindow && !observeOnly;
   voice.cancel();
   clearTimeout(streamRetry);
   streamFailures = 0;
@@ -8858,6 +9032,9 @@ function openThreadStream(id, refreshSignal) {
   const source = new EventSource(agentBase(streamAgent) + '/threads/' + id + '/stream' + query);
   stream = source;
   windowPresence = streamId ? trackWindowPresence(source, id, streamId) : undefined;
+  if (streamId && historyFeed?.id === id && machine?.capabilities?.codexSharedDrafts && desktopWindows?.bound('codex')) {
+    watchSharedDraft(source, id, streamId);
+  }
   source.addEventListener('heartbeat', () => { if (stream === source) streamActivity = Date.now(); });
   source.addEventListener('state', event => {
     if (stream !== source) return;
@@ -8995,6 +9172,7 @@ function wakeThreadStream(event) {
 }
 
 window.addEventListener('online', () => {
+  recoverPet();
   void refreshClients();
   if (state?.connection !== 'live' && !activation.pending) resetActivation();
   wakeThreadStream({ type: 'online' });
@@ -9009,6 +9187,7 @@ window.addEventListener('morai:relay-status', event => {
   const next = event.detail?.state;
   // Resume a dropped subscription immediately, once per connection, not on each ping.
   if (next === 'connected' && relayReconnecting) {
+    recoverPet();
     wakeThreadStream(event);
     sendQueue.wake(80);
   }
@@ -9021,12 +9200,17 @@ setInterval(async () => {
   updateVoiceButton();
   if (machine?.capabilities?.primary?.scopes?.some(key => ['preferences', 'pets'].includes(key))) void syncUiPreferencesFromHost();
 }, 20000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) sendQueue.wake(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  recoverPet();
+  sendQueue.wake();
+});
 setInterval(() => {
   if (stream && (stream.readyState === EventSource.OPEN || stream.readyState === EventSource.CONNECTING && Date.now() - streamActivity > 35000)) wakeThreadStream();
 }, 15_000);
 
 function requirePairing(message) {
+  cancelPetRequest();
   clearWindowRetry();
   voice.cancel({ releaseMic: true });
   chatgpt.cancelVoice();
@@ -9118,8 +9302,10 @@ function applyThreadList(result, pinChange) {
   if (!sidebar.hidden) sidebarBrowser?.update();
 }
 
-input.addEventListener('input', () => {
+input.addEventListener('compositionend', () => historyFeed?.sharedDraft?.edit());
+input.addEventListener('input', event => {
   if (historyFeed) historyFeed.draftEdited = true;
+  historyFeed?.sharedDraft?.edit(event.isComposing);
   updateSend();
   floatingPet?.notifyTyping?.({ active: Boolean(input.value.trim()), textLength: input.value.length });
 });
@@ -9250,7 +9436,10 @@ composer.addEventListener('submit', async event => {
       for (const entry of source) if (entry.preview) URL.revokeObjectURL(entry.preview);
       if (selected === target) {
         if (historyFeed?.id === target) delete historyFeed.desktopDraft;
-        if (input.value === raw) input.value = '';
+        if (input.value === raw) {
+          input.value = '';
+          historyFeed?.sharedDraft?.sent(raw);
+        }
         if (attachments === source) attachments = [];
         if (references === selectedReferences) references = [];
         scrollToEnd();
@@ -9494,9 +9683,10 @@ async function switchAndroidHost(hostId, previousId) {
   resetSession(cached?.activeAgent ?? 'codex');
   loadedPetHost = undefined;
   petRevision = undefined;
-  petRequest++;
+  cancelPetRequest();
   setFollowing();
-  customPets = customPets.filter(pet => pet.id === floatingPet.getSkin() && pet.kind === 'live2d');
+  customPets = window.__moraiAndroid
+    ? customPets.filter(pet => pet.id === floatingPet.getSkin() && pet.kind === 'live2d') : [];
   floatingPet.setCustomPets(customPets);
   machine = cached?.machine;
   refreshDownloads?.();
